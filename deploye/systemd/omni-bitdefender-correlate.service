@@ -1,0 +1,10 @@
+[Unit]
+Description=OMNI - Bitdefender GravityZone : corrélations (kill-chain, pare-feu, couverture EDR, incidents ouverts)
+# Module bitdefender, opt-in (docs/MODULES.md) : actif seulement si le site le cite dans site.modules.
+ConditionPathExists=/etc/omni-siem/modules.d/bitdefender.enabled
+After=network-online.target opensearch.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/omni-bitdefender correlate
+TimeoutStartSec=10min
+Nice=10

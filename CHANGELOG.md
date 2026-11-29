@@ -11,6 +11,14 @@ numérotée `0.1.0-rc.2`.
 Les entrées antérieures au 21/11/2026 sont reprises de l'ancien journal
 tenu dans le dossier `docs` sans réécriture ; elles sont rédigées en liste libre.
 
+## 29/11/2026 : module Bitdefender GravityZone
+### Ajouté
+- Module `bitdefender` (contrat v2, `preview`) : récepteur HTTPS de l'Event Push Service (jeton, adresses sources,
+  utilisateur éphémère) et/ou relevé de l'API JSON-RPC en lecture seule, normalisation (`host_name`, `bd_*`, sévérité,
+  ATT&CK, utilisateur, processus, hachages, adresses), corrélations (kill-chain Windows/Sysmon, pare-feu, couverture EDR,
+  incidents MDR ↔ tri), vue « OMNI - Bitdefender - EDR et MDR », 12 détections `bd-*` / `ti-bd-*` en rodage et 4 règles TI.
+- Profil `site-pme-bitdefender.example.json`, tests hors ligne `tests/test_bitdefender.py`, section dans `docs/MODULES.md`.
+
 ## 28/11/2026 : contrat de module
 
 ### Ajouté

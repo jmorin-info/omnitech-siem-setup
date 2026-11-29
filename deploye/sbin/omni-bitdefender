@@ -1,0 +1,1317 @@
+#!/usr/bin/env python3
+# =============================================================================
+# omni-bitdefender - Module Bitdefender GravityZone (EDR/XDR, MDR) du SIEM omni-siem.
+#
+#   fetch      relevé par l'API publique JSON-RPC en LECTURE (inventaire des postes, état de la protection,
+#              politique appliquée, quarantaine, incidents si l'API les expose) -> GELF local.
+#   push       récepteur HTTPS de l'Event Push Service (format jsonRPC « addEvents »), jeton obligatoire,
+#              liste des adresses sources -> GELF local.
+#   correlate  corrélations avec le reste du SIEM (kill-chain Windows/Sysmon, pare-feu, couverture EDR,
+#              incidents MDR <-> tri) + table de correspondance des incidents ouverts par poste.
+#   install    objets Graylog du module (index set, entrée GELF locale, stream, table des incidents),
+#              --appliquer / --retour (par ID), simulation par défaut.
+#   normalize  normalise un fichier d'événements (corps addEvents ou liste) et affiche le résultat.
+#
+#   Configuration : /etc/omni-siem/integrations.json, clé integrations.bitdefender (docs/MODULES.md).
+#   Secrets : $CREDENTIALS_DIRECTORY/<nom> (LoadCredential=) sinon chemin de la configuration de site
+#   (root:root 0600). Jamais affichés, jamais en argument. Aucune écriture vers GravityZone.
+# =============================================================================
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import ssl
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+MODULE = "bitdefender"
+SITE_CONFIG = Path(os.environ.get("OMNI_SITE_CONFIG", "/etc/omni-siem/integrations.json"))
+MODULES_DIR = Path(os.environ.get("OMNI_MODULES_DIR", "/etc/omni-siem/modules.d"))
+STATE_DIR = Path(os.environ.get("OMNI_BD_STATE_DIR", "/var/lib/omni-bitdefender"))
+STREAM_TITLE = "OMNI integration - Bitdefender GravityZone"
+INDEX_PREFIX = "omni-bitdefender"
+LOOKUP_NAME = "omni-bitdefender-incidents"
+LOOKUP_CSV = "/etc/graylog/lookup/omni-bitdefender-incidents.csv"
+
+# Adresses sources publiées par Bitdefender pour l'Event Push Service (page setPushEventSettings).
+PUSH_SOURCES = [
+    "34.148.142.174", "34.126.111.12", "34.48.74.208", "35.198.138.109", "35.246.228.213", "35.234.118.64",
+    "34.159.83.241", "34.159.47.15", "34.159.150.228", "34.85.152.87", "34.85.155.173", "34.90.162.143",
+    "34.91.218.129", "35.204.90.200", "34.90.110.196", "34.147.0.186", "34.129.193.31", "35.186.164.19",
+    "34.85.235.116", "5.135.193.99", "35.213.172.248", "35.207.187.103", "35.212.58.191", "37.123.110.206",
+    "81.89.228.11",
+]
+
+# Valeurs par défaut : identiques au schéma du manifeste (test hors ligne).
+DEFAULTS = {
+    "deployment": "cloud",
+    "api_enabled": False,
+    "api_url": "",
+    "api_key_type": "personnelle",
+    "api_services": ["network", "quarantine", "incidents"],
+    "api_min_interval_ms": 250,
+    "push_enabled": False,
+    "push_bind": "0.0.0.0",
+    "push_port": 8443,
+    "push_allowed_sources": PUSH_SOURCES,
+    "push_max_body_mb": 20,
+    "gelf_port": 12215,
+    "retention_indices": 365,
+    "correlate_enabled": True,
+    "correlation_window_min": 60,
+    "opensearch_url": "http://127.0.0.1:9200",
+    "indices": "graylog_*,omni-*",
+    "triage_indices": "omni-interne*",
+    "windows_host_fields": ["source", "winlogbeat_winlog_computer_name"],
+    "killchain_signals": [
+        "connexion_admin|winlogbeat_winlog_event_id:4672 AND NOT winlogbeat_winlog_event_data_SubjectUserName:"
+        "(*$ OR SYSTEM OR \"LOCAL SERVICE\" OR \"NETWORK SERVICE\" OR \"SERVICE LOCAL\" OR \"SERVICE RÉSEAU\")",
+        "creation_service|winlogbeat_winlog_event_id:(7045 OR 4697)",
+        "lecture_lsass|event_source:sysmon AND winlogbeat_winlog_event_id:10 AND "
+        "winlogbeat_winlog_event_data_TargetImage:*lsass.exe",
+    ],
+    "firewall_query": "event_source:(watchguard OR fortigate)",
+    "inventory_sources": [
+        "ninjaone|event_source:ninjaone|host_name",
+        "siem_windows|event_source:(windows_security OR sysmon OR windows)|source",
+    ],
+    "coverage_exclusions": [],
+    "coverage_hour": 7,
+    "critical_modules": ["malware_status", "avc_status"],
+}
+
+# Paramètres dont la valeur par défaut du manifeste est [] (= liste intégrée ci-dessus).
+BUILTIN_LISTS = ("push_allowed_sources", "killchain_signals", "inventory_sources")
+
+DETECTION_CATEGORIES = ("malware", "comportement", "exploit", "ransomware", "incident")
+REMEDIATED = {"deleted", "quarantined", "cleaned", "disinfected", "blocked", "removed", "moved",
+              "access denied", "avc_blocked", "avc_disinfected", "killed", "block", "kill"}
+NOT_REMEDIATED = {"still present", "present", "ignored", "avc_allowed", "allowed", "reported", "report",
+                  "audit", "detected", "none"}
+EVENT_CATEGORY = {
+    "av": "malware", "hd": "malware", "network-sandboxing": "malware", "exchange-malware": "malware",
+    "avc": "comportement", "antiexploit": "exploit", "ransomware-mitigation": "ransomware",
+    "network-monitor": "reseau", "fw": "reseau", "aph": "web", "uc": "controle", "dp": "controle",
+    "new-incident": "incident", "new-extended-incident": "incident", "incident-status-changed": "incident_suivi",
+    "incident-assignee-changed": "incident_suivi", "incident-priority-changed": "incident_suivi",
+    "incident-note-created": "incident_suivi", "incident-note-updated": "incident_suivi",
+    "incident-note-deleted": "incident_suivi", "modules": "etat", "supa-update-status": "etat",
+    "install": "agent", "uninstall": "agent", "registration": "agent", "hwid-change": "agent",
+    "endpoint-moved-in": "agent", "endpoint-moved-out": "agent", "task-status": "tache",
+    "troubleshooting-activity": "tache", "exchange-user-credentials": "identite", "adcloud": "identite",
+}
+MITRE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
+HEX = re.compile(r"^[0-9A-Fa-f]+$")
+
+
+# ----------------------------------------------------------------------------- configuration et secrets
+def load_site(path=None):
+    path = Path(path or SITE_CONFIG)
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc
+
+
+def module_active(doc):
+    """Module opt-in : actif seulement si site.modules le cite (jamais implicite sur un site historique)."""
+    if doc is None:
+        return False
+    if MODULE not in ((doc.get("site") or {}).get("modules") or []):
+        return False
+    if MODULES_DIR.is_dir() and not (MODULES_DIR / f"{MODULE}.enabled").exists():
+        return False
+    return MODULE in (doc.get("integrations") or {})
+
+
+def parameters(doc):
+    params = dict(DEFAULTS)
+    params.update(((doc or {}).get("integrations", {}).get(MODULE, {}) or {}).get("parameters", {}) or {})
+    # Liste vide dans la configuration de site = valeurs intégrées (jamais « toutes les sources » pour le push).
+    for key in BUILTIN_LISTS:
+        if not params.get(key):
+            params[key] = list(DEFAULTS[key])
+    return params
+
+
+def secret_path(doc, name):
+    custom = ((doc or {}).get("integrations", {}).get(MODULE, {}) or {}).get("secrets", {}) or {}
+    return Path(custom.get(name) or f"/etc/omni-siem/secrets/{MODULE}/{name}")
+
+
+def read_secret(doc, name):
+    """Secret lu dans $CREDENTIALS_DIRECTORY (LoadCredential=) ou par chemin (root 0600). Jamais affiché."""
+    cred = os.environ.get("CREDENTIALS_DIRECTORY")
+    candidates = [Path(cred) / name] if cred else []
+    candidates.append(secret_path(doc, name))
+    for path in candidates:
+        try:
+            if path.is_file():
+                if not cred or path.parent != Path(cred):
+                    mode = path.stat().st_mode
+                    if mode & 0o077:
+                        raise SystemExit(f"secret {name} : droits trop ouverts (0600 attendu)")
+                value = path.read_text(encoding="utf-8").strip()
+                if value:
+                    return value
+        except PermissionError:
+            continue
+    return None
+
+
+# ----------------------------------------------------------------------------- normalisation
+def short_host(value):
+    """Nom court en minuscules (corrélation avec Windows, NinjaOne, pare-feu)."""
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    if "\\" in text:
+        text = text.rsplit("\\", 1)[-1]
+    try:
+        ipaddress.ip_address(text)
+        return text
+    except ValueError:
+        return text.split(".", 1)[0]
+
+
+def short_user(value):
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("userName") or value.get("username") or ""
+    text = str(value or "").strip()
+    if "\\" in text:
+        text = text.rsplit("\\", 1)[-1]
+    if "@" in text:
+        text = text.split("@", 1)[0]
+    return text.lower()
+
+
+def snake(key):
+    key = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", str(key)).lower()
+    return re.sub(r"[^a-z0-9_]", "_", key).strip("_")[:60]
+
+
+def epoch(value):
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value / 1000 if value > 10_000_000_000 else value)
+    text = str(value).strip().replace("Z", "+00:00")
+    for fmt in (None, "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            stamp = dt.datetime.fromisoformat(text) if fmt is None else dt.datetime.strptime(text[:19], fmt)
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=dt.timezone.utc)
+        return stamp.timestamp()
+    return None
+
+
+def flat(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, (list, tuple)):
+        parts = []
+        for item in value:
+            if isinstance(item, dict):
+                item = item.get("name") or item.get("id") or json.dumps(item, ensure_ascii=False, sort_keys=True)
+            parts.append(str(item))
+        return ",".join(parts)[:4000]
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)[:4000]
+    return str(value)[:4000]
+
+
+def hashes(fields, *values):
+    for value in values:
+        text = str(value or "").strip()
+        if not text or not HEX.match(text):
+            continue
+        kind = {32: "file_hash_md5", 40: "file_hash_sha1", 64: "file_hash_sha256"}.get(len(text))
+        if kind:
+            fields[kind] = text.lower()
+
+
+def remediation(module, event):
+    """True si Bitdefender a neutralisé la menace, False si elle reste active, None si sans objet."""
+    if module == "ransomware-mitigation":
+        return str(event.get("action")) == "1"
+    if module == "av":
+        if any(int(event.get(k) or 0) > 0 for k in ("present", "ignored")):
+            return False
+    status = str(event.get("final_status") or event.get("status") or event.get("detection_action")
+                 or event.get("actionTaken") or event.get("main_action") or "").strip().lower()
+    if module in ("new-incident", "new-extended-incident"):
+        return None
+    if not status:
+        return None
+    if status in REMEDIATED or any(word in status for word in ("block", "quarantin", "delet", "clean", "kill")):
+        return True
+    if status in NOT_REMEDIATED or any(word in status for word in ("present", "allow", "report", "ignor")):
+        return False
+    return None
+
+
+def severity(module, event, remediated, fields):
+    if module in ("new-incident", "new-extended-incident"):
+        raw = str(event.get("severity") or "").lower()
+        score = event.get("severity_score", event.get("severityScore"))
+        try:
+            score = int(score)
+        except (TypeError, ValueError):
+            score = None
+        if score is not None:
+            fields["severity_score"] = score
+        if score is not None and score >= 90:
+            return "critique"
+        return {"high": "elevee", "medium": "moyenne", "low": "faible"}.get(raw, "moyenne")
+    if module == "ransomware-mitigation":
+        return "critique"
+    if module in ("av", "hd", "avc", "antiexploit", "network-monitor", "network-sandboxing", "exchange-malware"):
+        return "moyenne" if remediated else "elevee"
+    if module == "modules":
+        return "elevee" if fields.get("bd_protection_off") == "true" else "info"
+    if module == "uninstall":
+        return "moyenne" if str(event.get("reason")) == "1" else "info"
+    if module in ("fw", "aph", "uc", "dp"):
+        return "faible"
+    return "info"
+
+
+def normalize_push(event, params=None):
+    """Événement Event Push (jsonRPC) -> champs du SIEM (sans préfixe GELF)."""
+    params = params or DEFAULTS
+    module = str(event.get("module") or "inconnu")
+    fields = {"event_source": MODULE, "bd_event_type": module, "bd_channel": "push",
+              "event_category": EVENT_CATEGORY.get(module, "autre")}
+    name = event.get("computer_name") or event.get("computer_fqdn") or event.get("endpoint_name") or ""
+    fields["host_name"] = short_host(name or event.get("computer_ip"))
+    for src, dst in (("computer_fqdn", "bd_computer_fqdn"), ("computer_id", "bd_endpoint_id"),
+                     ("endpointId", "bd_endpoint_id"), ("endpoint_id", "bd_endpoint_id"),
+                     ("computerId", "bd_endpoint_id"), ("companyId", "bd_company_id"),
+                     ("company_name", "bd_company_name"), ("product_installed", "bd_product")):
+        if event.get(src) not in (None, ""):
+            fields[dst] = flat(event[src])
+    if event.get("computer_ip"):
+        fields["host_ip"] = str(event["computer_ip"])
+    threat = (event.get("malware_name") or event.get("detection_name") or event.get("detection_threatName")
+              or event.get("exploit_type") or event.get("attack_type"))
+    if threat:
+        fields["threat_name"] = str(threat)
+    for src in ("malware_type", "attack_type", "detection_attackTechnique", "detection_exploitTechnique",
+                "attack_entry", "uc_type", "block_type"):
+        if event.get(src):
+            fields.setdefault("bd_threat_type", str(event[src]))
+    for src, dst in (("file_path", "file_path"), ("exploit_path", "process_path"),
+                     ("detection_path", "process_path"), ("process_info_path", "process_path"),
+                     ("process_path", "process_path"), ("process_command_line", "process_command_line"),
+                     ("process_info_command_line", "process_command_line"),
+                     ("command_line_parameters", "process_command_line"), ("detection_pid", "process_pid"),
+                     ("process_pid", "process_pid"), ("parent_process_path", "parent_process_path"),
+                     ("detection_parentPath", "parent_process_path"), ("parent_process_id", "parent_process_pid"),
+                     ("parent_process_pid", "parent_process_pid"), ("detection_parentPid", "parent_process_pid"),
+                     ("application_path", "process_path"), ("file_name", "file_name"),
+                     ("detection_cve", "vulnerability_id"), ("url", "url"), ("port", "dest_port"),
+                     ("local_port", "dest_port"), ("protocol", "network_protocol")):
+        if event.get(src) not in (None, "") and dst not in fields:
+            fields[dst] = flat(event[src])
+    hashes(fields, event.get("hash"), event.get("file_hash_md5"), event.get("file_hash_sha256"))
+    if fields.get("url"):
+        host = urllib.parse.urlsplit(fields["url"] if "//" in fields["url"] else "//" + fields["url"]).hostname
+        if host:
+            fields["url_domain"] = host.lower()
+    if module == "network-monitor":
+        if event.get("source_ip"):
+            fields["src_ip"] = str(event["source_ip"])
+        if event.get("victim_ip"):
+            fields["dest_ip"] = str(event["victim_ip"])
+    elif event.get("source_ip"):
+        fields["src_ip"] = str(event["source_ip"])
+    user = None
+    if not module.startswith("incident-"):
+        user = (event.get("user") or event.get("username") or event.get("detection_username")
+                or event.get("user_name"))
+    if isinstance(user, dict) and (user.get("userSid") or user.get("sid")):
+        fields["user_sid"] = str(user.get("userSid") or user.get("sid"))
+    if event.get("user_sid"):
+        fields["user_sid"] = str(event["user_sid"])
+    if user:
+        fields["user"] = short_user(user)
+    # Incidents EDR / XDR et suivi (dont MDR).
+    for src, dst in (("incident_id", "bd_incident_id"), ("incident_number", "bd_incident_number"),
+                     ("main_action", "bd_main_action"), ("last_killchain_phase", "bd_killchain_phase"),
+                     ("killchain_phases", "bd_killchain_phases"), ("attack_types", "bd_attack_types"),
+                     ("correlated_incidents", "bd_correlated_incidents"), ("status", "bd_status"),
+                     ("priority", "bd_incident_priority"), ("severity", "bd_severity"),
+                     ("assignee_user_name", "bd_assignee"), ("note_id", "bd_note_id"),
+                     ("reason", "bd_reason"), ("detection_level", "bd_detection_level"),
+                     ("is_fileless_attack", "bd_fileless"), ("item_count", "bd_item_count"),
+                     ("attack_source", "bd_attack_source"), ("taskType", "bd_task_type")):
+        if event.get(src) not in (None, ""):
+            fields[dst] = flat(event[src])
+    if module.startswith("incident-"):
+        fields["bd_actor"] = str(event.get("user_name") or "")
+        if module == "incident-status-changed":
+            fields["bd_incident_status"] = str(event.get("status") or "")
+        if event.get("text") and module != "incident-note-deleted":
+            fields["bd_note"] = str(event["text"])[:500]
+    if module in ("new-incident", "new-extended-incident"):
+        fields["bd_incident_kind"] = "xdr" if module == "new-extended-incident" else "edr"
+        fields["bd_incident_status"] = "open"
+        nodes = event.get("nodes") or []
+        names = [n.get("name") if isinstance(n, dict) else str(n) for n in nodes]
+        names = [str(n) for n in names if n]
+        if names:
+            fields["bd_nodes"] = ",".join(names)[:2000]
+            endpoints = [n.get("name") for n in nodes if isinstance(n, dict) and n.get("name")
+                         and re.search(r"endpoint|computer|host|machine", str(n.get("type", "")), re.I)]
+            if not fields["host_name"]:
+                fields["host_name"] = short_host((endpoints or names)[0])
+    actors = " ".join(str(event.get(k) or "") for k in ("user_name", "assignee_user_name", "username"))
+    if "mdr" in actors.lower() or str(event.get("status")) == "closed_mdr_reviewed":
+        fields["bd_mdr"] = "true"
+    techniques = []
+    for src in ("att_ck_id", "killchain_phases", "detection_attackTechnique", "detection_exploitTechnique",
+                "attack_types"):
+        techniques += MITRE.findall(flat(event.get(src) or ""))
+    if techniques:
+        fields["mitre_technique"] = techniques[0]
+        fields["bd_mitre"] = ",".join(dict.fromkeys(techniques))
+    # État des modules de protection.
+    if module == "modules":
+        off = []
+        for key, value in event.items():
+            if key.endswith("_status") or key.startswith("uc_") or key in ("volume_encryption", "patch_management"):
+                fields["bd_module_" + snake(key)] = flat(value)
+                if str(value).strip().lower() in ("0", "false", "disabled", "off") and key in params["critical_modules"]:
+                    off.append(key)
+        fields["bd_protection_off"] = "true" if off else "false"
+        if off:
+            fields["bd_modules_off"] = ",".join(off)
+    remediated = remediation(module, event)
+    if remediated is not None:
+        fields["bd_remediated"] = "true" if remediated else "false"
+        fields["bd_non_remediee"] = "false" if remediated else "true"
+    status = str(event.get("final_status") or event.get("status") or event.get("detection_action")
+                 or event.get("actionTaken") or "").strip().lower()
+    if status:
+        fields["event_action"] = status.replace(" ", "_")
+    fields["severity"] = severity(module, event, remediated, fields)
+    # Toutes les autres valeurs scalaires restent interrogeables (préfixe bd_).
+    used = 0
+    for key, value in event.items():
+        name = "bd_" + snake(key)
+        if name in fields or isinstance(value, (dict, list)) or value in (None, "") or used >= 60:
+            continue
+        fields[name] = flat(value)
+        used += 1
+    stamp = None
+    for key in ("timestamp", "date", "detection_time", "detected_on", "last_updated", "created", "last_blocked"):
+        stamp = epoch(event.get(key))
+        if stamp:
+            break
+    fields["_timestamp"] = stamp
+    what = fields.get("threat_name") or fields.get("bd_incident_status") or fields.get("event_action") or ""
+    fields["_short"] = f"Bitdefender {module} {fields['host_name'] or '?'} {what}".strip()
+    return fields
+
+
+def parse_push_body(body):
+    """Corps jsonRPC addEvents (ou liste d'événements, ou événement seul) -> (id, [événements])."""
+    doc = json.loads(body)
+    if isinstance(doc, list):
+        return None, [e for e in doc if isinstance(e, dict)]
+    if isinstance(doc, dict) and doc.get("method") == "addEvents":
+        events = (doc.get("params") or {}).get("events") or []
+        return doc.get("id"), [e for e in events if isinstance(e, dict)]
+    if isinstance(doc, dict) and doc.get("module"):
+        return None, [doc]
+    raise ValueError("corps non reconnu (attendu : jsonRPC addEvents)")
+
+
+def normalize_endpoint(item, details, policies=None):
+    """Poste de l'inventaire (network.getEndpointsList + getManagedEndpointDetails) -> champs du SIEM."""
+    details = details or {}
+    agent = details.get("agent") or {}
+    malware = details.get("malwareStatus") or {}
+    policy = details.get("policy") or item.get("policy") or {}
+    modules = details.get("modules") or {}
+    name = details.get("name") or item.get("name") or item.get("fqdn") or ""
+    fields = {"event_source": MODULE, "bd_event_type": "inventaire", "bd_channel": "api",
+              "event_category": "inventaire", "host_name": short_host(name),
+              "bd_endpoint_id": str(item.get("id") or details.get("id") or ""),
+              "bd_computer_fqdn": str(item.get("fqdn") or details.get("fqdn") or ""),
+              "bd_managed": flat(bool(item.get("isManaged", True)))}
+    ip = details.get("ip") or item.get("ip")
+    if ip:
+        fields["host_ip"] = str(ip)
+    os_name = details.get("operatingSystem") or item.get("operatingSystemVersion") or item.get("operatingSystem")
+    if os_name:
+        fields["bd_os"] = str(os_name)
+    for src, dst in (("productVersion", "bd_agent_version"), ("engineVersion", "bd_engine_version"),
+                     ("signatureUpdate", "bd_signature_update"), ("lastUpdate", "bd_last_update"),
+                     ("productOutdated", "bd_product_outdated"), ("signatureOutdated", "bd_signature_outdated"),
+                     ("licensed", "bd_licensed"), ("productUpdateDisabled", "bd_product_update_disabled"),
+                     ("signatureUpdateDisabled", "bd_signature_update_disabled"), ("type", "bd_agent_type")):
+        value = agent.get(src, item.get(src) if src == "productOutdated" else None)
+        if value not in (None, ""):
+            fields[dst] = flat(value)
+    for src, dst in (("lastSeen", "bd_last_seen"), ("state", "bd_state"), ("label", "bd_label"),
+                     ("groupId", "bd_group_id"), ("companyId", "bd_company_id"),
+                     ("managedWithBest", "bd_managed_with_best"), ("machineType", "bd_machine_type")):
+        value = details.get(src, item.get(src))
+        if value not in (None, ""):
+            fields[dst] = flat(value)
+    if policy:
+        fields["bd_policy_id"] = str(policy.get("id") or "")
+        fields["bd_policy_name"] = str(policy.get("name") or (policies or {}).get(policy.get("id"), ""))
+        if "applied" in policy:
+            fields["bd_policy_applied"] = flat(bool(policy.get("applied")))
+    if malware:
+        fields["bd_infected"] = flat(bool(malware.get("infected")))
+        fields["bd_detection"] = flat(bool(malware.get("detection")))
+    off = []
+    for key, value in (modules.items() if isinstance(modules, dict) else []):
+        fields["bd_module_" + snake(key)] = flat(value)
+        if key in ("antimalware", "advancedThreatControl") and value is False:
+            off.append(key)
+    risk = details.get("riskScore")
+    if isinstance(risk, dict) and risk.get("value") is not None:
+        fields["bd_risk_score"] = flat(risk.get("value"))
+    outdated = fields.get("bd_product_outdated") == "true" or fields.get("bd_signature_outdated") == "true"
+    fields["bd_outdated"] = "true" if outdated else "false"
+    fields["bd_protection_off"] = "true" if off else "false"
+    if off:
+        fields["bd_modules_off"] = ",".join(off)
+    fields["severity"] = "elevee" if off or fields.get("bd_infected") == "true" else (
+        "moyenne" if outdated else "info")
+    fields["_short"] = (f"Bitdefender inventaire {fields['host_name'] or '?'} politique="
+                        f"{fields.get('bd_policy_name', '?')} obsolete={fields['bd_outdated']}")
+    return fields
+
+
+def normalize_quarantine(item):
+    details = item.get("details") or {}
+    fields = {"event_source": MODULE, "bd_event_type": "quarantaine", "bd_channel": "api",
+              "event_category": "malware", "host_name": short_host(item.get("endpointName") or ""),
+              "bd_quarantine_id": str(item.get("id") or ""), "bd_endpoint_id": str(item.get("endpointId") or ""),
+              "bd_remediated": "true", "bd_non_remediee": "false", "event_action": "quarantined",
+              "severity": "faible"}
+    if item.get("endpointIP"):
+        fields["host_ip"] = str(item["endpointIP"])
+    if item.get("threatName"):
+        fields["threat_name"] = str(item["threatName"])
+    for src, dst in (("filePath", "file_path"), ("threatType", "bd_threat_type"), ("threatStatus", "bd_status")):
+        if details.get(src):
+            fields[dst] = str(details[src])
+    for src in ("actionStatus", "quarantinedOn", "canBeRestored", "canBeRemoved", "companyId"):
+        if item.get(src) not in (None, ""):
+            fields["bd_" + snake(src)] = flat(item[src])
+    fields["_timestamp"] = epoch(item.get("quarantinedOn"))
+    fields["_short"] = f"Bitdefender quarantaine {fields['host_name'] or '?'} {fields.get('threat_name', '')}".strip()
+    return fields
+
+
+def normalize_incident(item):
+    """Incident lu par incidents.getIncidentsList (v1.2, GravityZone Cloud) : même forme que new-incident."""
+    details = item.get("details") or {}
+    event = {k: v for k, v in item.items() if k not in ("details", "company", "assignee")}
+    event["module"] = "new-extended-incident" if item.get("incidentType") == "extendedIncident" else "new-incident"
+    for src, dst in (("incidentId", "incident_id"), ("incidentNumber", "incident_number"),
+                     ("severityScore", "severity_score"), ("mainAction", "main_action"),
+                     ("attackTypes", "attack_types"), ("lastUpdated", "last_updated")):
+        if src in item:
+            event[dst] = item[src]
+    for src, dst in (("computerName", "computer_name"), ("computerFqdn", "computer_fqdn"),
+                     ("computerIp", "computer_ip"), ("computerId", "computer_id"),
+                     ("detectionName", "detection_name")):
+        if details.get(src):
+            event[dst] = details[src]
+    try:
+        score = int(item.get("severityScore"))
+        event["severity"] = "high" if score >= 76 else ("medium" if score >= 51 else "low")
+    except (TypeError, ValueError):
+        pass
+    if isinstance(item.get("company"), dict):
+        event["companyId"] = item["company"].get("id")
+    if isinstance(item.get("assignee"), dict):
+        event["assignee_user_name"] = item["assignee"].get("name") or item["assignee"].get("userName")
+    for key in ("incidentId", "incidentNumber", "severityScore", "mainAction", "attackTypes"):
+        event.pop(key, None)
+    fields = normalize_push(event)
+    fields["bd_channel"] = "api"
+    if item.get("status"):
+        fields["bd_incident_status"] = str(item["status"])
+    if item.get("incidentLink"):
+        fields["bd_incident_link"] = str(item["incidentLink"])
+    return fields
+
+
+# ----------------------------------------------------------------------------- envoi GELF
+class GelfSender:
+    def __init__(self, url, simulate=False):
+        self.url, self.simulate, self.sent, self.samples = url, simulate, 0, []
+
+    def __call__(self, fields):
+        message = {"version": "1.1", "host": fields.get("host_name") or MODULE,
+                   "short_message": fields.get("_short") or "bitdefender"}
+        if fields.get("_timestamp"):
+            message["timestamp"] = fields["_timestamp"]
+        for key, value in fields.items():
+            if key.startswith("_") or value in (None, ""):
+                continue
+            key = re.sub(r"[^\w.\-]", "_", key)
+            if key == "id":
+                key = "bd_id"
+            message["_" + key] = value
+        if self.simulate:
+            if len(self.samples) < 3:
+                self.samples.append(message)
+            self.sent += 1
+            return
+        request = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), method="POST",
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            response.read()
+        self.sent += 1
+
+
+def gelf_url(params):
+    return f"http://127.0.0.1:{int(params['gelf_port'])}/gelf"
+
+
+# ----------------------------------------------------------------------------- état
+def load_state(name):
+    try:
+        return json.loads((STATE_DIR / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(name, data):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_DIR / (name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(STATE_DIR / name)
+
+
+# ----------------------------------------------------------------------------- API JSON-RPC (lecture seule)
+READ_METHODS = {
+    ("network", "getEndpointsList"), ("network", "getManagedEndpointDetails"),
+    ("network", "getNetworkInventoryItems"), ("policies", "getPoliciesList"), ("policies", "getPolicyDetails"),
+    ("quarantine/computers", "getQuarantineItemsList"), ("incidents", "getIncidentsList"),
+    ("reports", "getReportsList"), ("push", "getPushEventSettings"), ("push", "getPushEventStats"),
+}
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+class GravityZone:
+    """Client JSON-RPC 2.0 en lecture : toute méthode hors READ_METHODS est refusée avant l'envoi."""
+
+    def __init__(self, base_url, key, key_type="personnelle", min_interval=0.25, transport=None, sleep=time.sleep):
+        if not re.fullmatch(r"https://[A-Za-z0-9.\-]+(:\d+)?(/[A-Za-z0-9._/\-]*)?", base_url or ""):
+            raise ApiError("api_url invalide (https://… attendu)")
+        self.base, self.key, self.key_type = base_url.rstrip("/"), key, key_type
+        self.min_interval, self.transport, self.sleep, self.last, self.calls = min_interval, transport, sleep, 0.0, 0
+
+    def headers(self):
+        if self.key_type == "service":
+            return {"X-API-Key": self.key}
+        return {"Authorization": "Basic " + base64.b64encode((self.key + ":").encode()).decode()}
+
+    def call(self, service, method, params=None, version="v1.0"):
+        if (service, method) not in READ_METHODS:
+            raise ApiError(f"méthode non autorisée par le module (lecture seule) : {service}.{method}")
+        body = {"jsonrpc": "2.0", "method": method, "params": params or {}, "id": str(uuid.uuid4())}
+        url = f"{self.base}/{version}/jsonrpc/{service}"
+        for attempt in range(4):
+            wait = self.min_interval - (time.monotonic() - self.last)
+            if wait > 0:
+                self.sleep(wait)
+            self.last = time.monotonic()
+            self.calls += 1
+            status, retry_after, payload = self.send(url, body)
+            error = (payload or {}).get("error") if isinstance(payload, dict) else None
+            if status == 429 or (error and error.get("code") == -32003):
+                self.sleep(min(float(retry_after or 2 ** attempt), 60))
+                continue
+            if status in (401, 403):
+                raise ApiError(f"{service}.{method} : HTTP {status} (clé refusée ou API non cochée pour la clé)")
+            if error:
+                raise ApiError(f"{service}.{method} : erreur {error.get('code')} {error.get('message', '')}"[:300])
+            if status >= 400:
+                raise ApiError(f"{service}.{method} : HTTP {status}")
+            return (payload or {}).get("result")
+        raise ApiError(f"{service}.{method} : limite de débit toujours atteinte après 4 essais")
+
+    def send(self, url, body):
+        if self.transport:
+            return self.transport(url, body)
+        request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                         headers=dict(self.headers(), **{"Content-Type": "application/json"}))
+        try:
+            with urllib.request.urlopen(request, timeout=60, context=ssl.create_default_context()) as response:
+                return response.status, None, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            try:
+                payload = json.loads(exc.read() or b"{}")
+            except ValueError:
+                payload = {}
+            return exc.code, exc.headers.get("Retry-After"), payload
+
+    def pages(self, service, method, params=None, per_page=100, limit=200, version="v1.0"):
+        page, items, count = 1, [], 1
+        while page <= limit:
+            result = self.call(service, method, dict(params or {}, page=page, perPage=per_page), version) or {}
+            items += result.get("items") or []
+            count = int(result.get("pagesCount") or count)  # pagesCount peut n'être renvoyé qu'en page 1
+            if page >= count and not result.get("hasMoreRecords"):
+                break
+            page += 1
+        return items
+
+
+def fixture_transport(directory):
+    """Réponses enregistrées (tests, démonstration) : <service>.<méthode>[.<page>].json, aucune requête réseau."""
+    directory = Path(directory)
+
+    def transport(url, body):
+        service = url.split("/jsonrpc/", 1)[1].replace("/", "_")
+        method, params = body["method"], body.get("params") or {}
+        names = [f"{service}.{method}.{params.get('page')}.json", f"{service}.{method}.{params.get('endpointId')}.json",
+                 f"{service}.{method}.json"]
+        for name in names:
+            path = directory / name
+            if path.is_file():
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                return doc.get("_http", 200), doc.get("_retry_after"), doc
+        return 200, None, {"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32601, "message": "Method not found"}}
+    return transport
+
+
+def fetch(doc, params, *, simulate=False, transport=None, sender=None, sleep=time.sleep, out=print):
+    key = read_secret(doc, "api") if transport is None else "cle-fictive"
+    if not key:
+        out("[bitdefender] secret « api » absent : rien à faire (voir docs/MODULES.md, module bitdefender).")
+        return 2
+    client = GravityZone(params["api_url"], key, params["api_key_type"], params["api_min_interval_ms"] / 1000,
+                         transport=transport, sleep=sleep)
+    sender = sender or GelfSender(gelf_url(params), simulate=simulate)
+    state = load_state("collecte.json")
+    services = set(params["api_services"])
+    summary, errors, endpoints = {}, [], {}
+    if "network" in services:
+        try:
+            items = client.pages("network", "getEndpointsList",
+                                 {"filters": {"depth": {"allItemsRecursively": True}}})
+            for item in items:
+                details = None
+                if item.get("isManaged", True) and item.get("id"):
+                    try:
+                        details = client.call("network", "getManagedEndpointDetails", {"endpointId": item["id"]})
+                    except ApiError as exc:
+                        errors.append(str(exc))
+                fields = normalize_endpoint(item, details)
+                sender(fields)
+                endpoints[fields["host_name"]] = {k: fields.get(k) for k in (
+                    "bd_endpoint_id", "bd_os", "bd_last_seen", "bd_outdated", "bd_protection_off", "bd_policy_name")}
+            summary["postes"] = len(items)
+        except ApiError as exc:
+            errors.append(str(exc))
+    if "quarantine" in services:
+        seen = set(state.get("quarantaine_vus", []))
+        try:
+            items = client.pages("quarantine/computers", "getQuarantineItemsList")
+            new = [i for i in items if str(i.get("id")) not in seen]
+            for item in new:
+                sender(normalize_quarantine(item))
+            seen |= {str(i.get("id")) for i in items}
+            state["quarantaine_vus"] = sorted(seen)[-5000:]
+            summary["quarantaine_nouveaux"] = len(new)
+        except ApiError as exc:
+            errors.append(str(exc))
+    if "incidents" in services and params["deployment"] == "cloud":
+        known = state.get("incidents", {})
+        try:
+            # 500 incidents les plus récemment modifiés (tri par défaut : lastUpdated décroissant).
+            items = client.pages("incidents", "getIncidentsList", limit=5, version="v1.2")
+            changed = 0
+            for item in items:
+                ident = str(item.get("incidentId") or item.get("incident_id") or item.get("id") or "")
+                signature = hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()[:16]
+                if ident and known.get(ident) == signature:
+                    continue
+                sender(normalize_incident(item))
+                known[ident] = signature
+                changed += 1
+            state["incidents"] = dict(list(known.items())[-5000:])
+            summary["incidents_nouveaux_ou_modifies"] = changed
+        except ApiError as exc:
+            # Méthode absente selon l'édition (on-premise, licence sans EDR) : les incidents arrivent par le push.
+            errors.append(str(exc))
+    if not simulate:
+        state["dernier_releve"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        save_state("collecte.json", state)
+        if endpoints:
+            save_state("postes.json", {"releve": state["dernier_releve"], "postes": endpoints})
+    out(json.dumps({"module": MODULE, "simulation": simulate, "appels_api": client.calls, "envoyes": sender.sent,
+                    "resume": summary, "erreurs": errors[:20],
+                    "exemples": getattr(sender, "samples", [])[:2] if simulate else []},
+                   ensure_ascii=False, indent=1))
+    return 1 if errors and not summary else 0
+
+
+# ----------------------------------------------------------------------------- récepteur Event Push
+def allowed(address, networks):
+    if not networks:
+        return True
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(ip in ipaddress.ip_network(net, strict=False) for net in networks)
+
+
+def make_handler(token, params, sender, stats):
+    limit = int(params["push_max_body_mb"]) * 1024 * 1024
+    sources = list(params["push_allowed_sources"] or [])
+    expected = token.encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "omni-bitdefender"
+        sys_version = ""
+
+        def log_message(self, fmt, *args):  # journal sans en-têtes (le jeton n'est jamais écrit)
+            sys.stderr.write("[bitdefender-push] %s %s\n" % (self.client_address[0], fmt % args))
+
+        def reply(self, code, body):
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path == "/sante" and self.client_address[0] in ("127.0.0.1", "::1"):
+                return self.reply(200, {"etat": "ok", **stats})
+            return self.reply(404, {"erreur": "inconnu"})
+
+        def do_POST(self):
+            if not allowed(self.client_address[0], sources):
+                stats["refus_source"] += 1
+                return self.reply(403, {"erreur": "source non autorisée"})
+            header = (self.headers.get("Authorization") or "").encode()
+            if not hmac.compare_digest(header, expected):
+                stats["refus_jeton"] += 1
+                return self.reply(401, {"erreur": "jeton invalide"})
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > limit:
+                return self.reply(413, {"erreur": "taille"})
+            try:
+                ident, events = parse_push_body(self.rfile.read(length))
+            except ValueError:
+                stats["corps_invalides"] += 1
+                return self.reply(400, {"jsonrpc": "2.0", "id": None,
+                                        "error": {"code": -32700, "message": "Parse error"}})
+            try:
+                for event in events:
+                    sender(normalize_push(event, params))
+            except (OSError, urllib.error.URLError):
+                stats["echecs_gelf"] += 1
+                # Réponse non 2XX = erreur pour GravityZone (aucun renvoi documenté) : visible dans push.getPushEventStats.
+                return self.reply(503, {"erreur": "SIEM indisponible"})
+            stats["evenements"] += len(events)
+            return self.reply(200, {"jsonrpc": "2.0", "id": ident, "result": True})
+    return Handler
+
+
+def serve_push(doc, params, *, tls=True, sender=None, ready=None):
+    token = read_secret(doc, "push_entete")
+    if not token:
+        print("[bitdefender-push] secret « push_entete » absent : récepteur non démarré.", file=sys.stderr)
+        return 2
+    stats = {"evenements": 0, "refus_jeton": 0, "refus_source": 0, "corps_invalides": 0, "echecs_gelf": 0}
+    sender = sender or GelfSender(gelf_url(params))
+    server = ThreadingHTTPServer((params["push_bind"], int(params["push_port"])),
+                                 make_handler(token, params, sender, stats))
+    server.timeout = 30
+    if tls:
+        cred = os.environ.get("CREDENTIALS_DIRECTORY")
+        cert = Path(cred) / "tls_cert" if cred else secret_path(doc, "tls_cert")
+        key = Path(cred) / "tls_key" if cred else secret_path(doc, "tls_key")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(str(cert), str(key))
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    if ready:
+        ready(server)
+    print(f"[bitdefender-push] écoute {params['push_bind']}:{server.server_address[1]} "
+          f"TLS={'oui' if tls else 'non'} sources={len(params['push_allowed_sources'] or [])}", file=sys.stderr)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+    return 0
+
+
+# ----------------------------------------------------------------------------- corrélations
+class OpenSearch:
+    def __init__(self, url, indices):
+        self.url, self.indices = url.rstrip("/"), indices
+
+    def search(self, query, gte, lte, size=500, indices=None, aggs=None):
+        body = {"size": size, "sort": [{"timestamp": "desc"}],
+                "query": {"bool": {"filter": [{"query_string": {"query": query}},
+                                              {"range": {"timestamp": {"gte": gte, "lte": lte,
+                                                                       "format": "yyyy-MM-dd HH:mm:ss.SSS"}}}]}}}
+        if aggs:
+            body["aggs"] = aggs
+        path = urllib.parse.quote(indices or self.indices, safe=",*")
+        request = urllib.request.Request(f"{self.url}/{path}/_search?ignore_unavailable=true&allow_no_indices=true",
+                                         data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.loads(response.read())
+
+
+def os_time(stamp):
+    return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.000")
+
+
+def hits(result):
+    return [h.get("_source", {}) for h in (result or {}).get("hits", {}).get("hits", [])]
+
+
+def lucene(value):
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def host_clause(host, fields_list):
+    parts = []
+    escaped = re.sub(r"([^A-Za-z0-9_-])", r"\\\1", host)
+    for field in fields_list:
+        parts.append(f"{field}:{lucene(host)}")
+        parts.append(f"{field}:{escaped}.*")
+    return "(" + " OR ".join(parts) + ")"
+
+
+def split_spec(spec, parts):
+    values = str(spec).split("|", parts - 1)
+    return values if len(values) == parts else None
+
+
+def is_external(address):
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved)
+
+
+def correlate(doc, params, *, search=None, sender=None, simulate=False, now=None, out=print):
+    now = now or time.time()
+    window = int(params["correlation_window_min"]) * 60
+    search = search or OpenSearch(params["opensearch_url"], params["indices"]).search
+    sender = sender or GelfSender(gelf_url(params), simulate=simulate)
+    state = load_state("correlation.json")
+    done = {k: v for k, v in state.get("emis", {}).items() if v > now - 3 * 86400}
+    report = {"killchain": 0, "detection_connexion_admin": 0, "pare_feu": 0, "mdr_lien": 0,
+              "couverture_sans_edr": 0, "couverture_muette": 0, "incidents_ouverts": 0}
+
+    def emit(key, fields):
+        if key in done:
+            return
+        done[key] = now
+        fields.update({"event_source": MODULE, "bd_event_type": "correlation", "event_category": "correlation"})
+        sender(fields)
+        report[fields["bd_correlation"]] = report.get(fields["bd_correlation"], 0) + 1
+
+    cats = " OR ".join(DETECTION_CATEGORIES)
+    detections = hits(search(f"event_source:{MODULE} AND event_category:({cats})", os_time(now - 2 * window),
+                             os_time(now), size=500))
+    # 1. Kill-chain : détection Bitdefender + signal Windows/Sysmon sur le même poste à +/- fenêtre.
+    signals = [s for s in (split_spec(x, 2) for x in params["killchain_signals"]) if s]
+    by_host = {}
+    for det in detections:
+        if det.get("host_name"):
+            by_host.setdefault(det["host_name"], []).append(det)
+    for host, dets in by_host.items():
+        first = min(epoch(d.get("timestamp")) or now for d in dets)
+        found = {}
+        for name, query in signals:
+            rows = hits(search(f"({query}) AND {host_clause(host, params['windows_host_fields'])}",
+                               os_time(first - window), os_time(min(now, first + 2 * window)), size=5))
+            if rows:
+                found[name] = rows
+        if not found:
+            continue
+        serious = {"creation_service", "lecture_lsass"} & set(found)
+        kind = "killchain" if serious else "detection_connexion_admin"
+        technique = "T1003.001" if "lecture_lsass" in found else ("T1543.003" if "creation_service" in found
+                                                                   else "T1078")
+        sample = []
+        for name, rows in found.items():
+            row = rows[0]
+            detail = (row.get("winlogbeat_winlog_event_data_SubjectUserName") or row.get("user")
+                      or row.get("winlogbeat_winlog_event_data_ServiceName")
+                      or row.get("winlogbeat_winlog_event_data_SourceImage") or "")
+            sample.append(f"{name}:{detail}"[:200])
+        threats = sorted({str(d.get("threat_name") or d.get("bd_incident_number") or "?") for d in dets})
+        emit(f"{kind}|{host}|{','.join(sorted(found))}|{int(first // 3600)}", {
+            "bd_correlation": kind, "host_name": host, "bd_signaux": ",".join(sorted(found)),
+            "bd_signal_detail": " ; ".join(sample), "threat_name": ",".join(threats)[:500],
+            "severity": "critique" if serious else "elevee", "mitre_technique": technique,
+            "_short": f"Bitdefender corrélation {kind} {host} : {','.join(sorted(found))}"})
+    # 2. Adresses externes vues par Bitdefender et par le pare-feu (autorisées ou non).
+    for det in detections:
+        for field in ("src_ip", "dest_ip"):
+            address = det.get(field)
+            if not address or not is_external(address):
+                continue
+            rows = hits(search(f"({params['firewall_query']}) AND (src_ip:{lucene(address)} OR "
+                               f"dest_ip:{lucene(address)})", os_time(now - 2 * window), os_time(now), size=50))
+            if not rows:
+                continue
+            allowed_rows = [r for r in rows if re.search(r"allow|accept|pass|close",
+                                                         str(r.get("event_action") or r.get("action") or ""), re.I)]
+            emit(f"pare_feu|{det.get('host_name')}|{address}", {
+                "bd_correlation": "pare_feu", "host_name": det.get("host_name") or "", field: address,
+                "bd_fw_count": len(rows), "bd_fw_allowed": len(allowed_rows),
+                "threat_name": str(det.get("threat_name") or ""),
+                "severity": "elevee" if allowed_rows else "moyenne", "mitre_technique": "T1071",
+                "_short": f"Bitdefender corrélation pare-feu {address} ({len(allowed_rows)}/{len(rows)} autorisés)"})
+    # 3. Incidents ouverts (EDR/XDR, MDR) : table de correspondance par poste et lien avec le tri du SIEM.
+    incidents = {}
+    rows = hits(search(f"event_source:{MODULE} AND event_category:(incident OR incident_suivi)",
+                       os_time(now - 30 * 86400), os_time(now), size=5000))
+    for row in sorted(rows, key=lambda r: epoch(r.get("timestamp")) or 0):
+        ident = str(row.get("bd_incident_id") or "")
+        if not ident:
+            continue
+        inc = incidents.setdefault(ident, {"hosts": set(), "status": "open", "mdr": False, "number": "",
+                                           "severity": ""})
+        if row.get("host_name"):
+            inc["hosts"].add(row["host_name"])
+        for src, dst in (("bd_incident_number", "number"), ("bd_severity", "severity")):
+            if row.get(src):
+                inc[dst] = str(row[src])
+        if row.get("bd_incident_status"):
+            inc["status"] = str(row["bd_incident_status"])
+        if str(row.get("bd_mdr")) == "true":
+            inc["mdr"] = True
+    open_by_host = {}
+    for ident, inc in incidents.items():
+        if inc["status"].startswith("closed"):
+            continue
+        for host in inc["hosts"]:
+            open_by_host.setdefault(host, []).append(
+                f"#{inc['number'] or ident[:8]} {inc['severity'] or '?'} {inc['status']}{' mdr' if inc['mdr'] else ''}")
+    report["incidents_ouverts"] = sum(1 for i in incidents.values() if not i["status"].startswith("closed"))
+    if not simulate:
+        write_lookup(open_by_host)
+    if open_by_host:
+        alerts = hits(search("_exists_:triage_decision", os_time(now - 2 * window), os_time(now), size=500,
+                             indices=params["triage_indices"]))
+        for alert in alerts:
+            text = " ".join(str(alert.get(k) or "") for k in ("v5_entite", "alert_title", "source", "host_name"))
+            words = {short_host(w) for w in re.split(r"[\s,;:()\[\]\"']+", text.lower()) if w}
+            for host in sorted(words & set(open_by_host)):
+                title = str(alert.get("alert_title") or alert.get("v5_tag") or "?")[:300]
+                emit(f"mdr_lien|{host}|{title}", {
+                    "bd_correlation": "mdr_lien", "host_name": host, "alert_title": title,
+                    "triage_decision": str(alert.get("triage_decision") or ""),
+                    "bd_incidents": " ; ".join(open_by_host[host])[:1000], "severity": "info",
+                    "mitre_technique": "T1204",
+                    "_short": f"Bitdefender : alerte SIEM « {title[:80]} » liée à un incident ouvert sur {host}"})
+    # 4. Couverture EDR (une fois par jour) : postes vus ailleurs sans Bitdefender, postes Bitdefender muets.
+    today = dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%d")
+    hour = dt.datetime.fromtimestamp(now).hour
+    if state.get("couverture") != today and hour >= int(params["coverage_hour"]):
+        coverage(params, search, emit, now, report)
+        state["couverture"] = today
+    state["emis"] = done
+    if not simulate:
+        save_state("correlation.json", state)
+    out(json.dumps({"module": MODULE, "simulation": simulate, "detections_lues": len(detections),
+                    "envoyes": sender.sent, "resume": report}, ensure_ascii=False, indent=1))
+    return 0
+
+
+def terms(search, query, field, gte, lte, indices=None):
+    result = search(query, gte, lte, size=0, indices=indices,
+                    aggs={"t": {"terms": {"field": field, "size": 5000}}})
+    buckets = (result or {}).get("aggregations", {}).get("t", {}).get("buckets", [])
+    return {short_host(b.get("key")) for b in buckets if b.get("key")}
+
+
+def coverage(params, search, emit, now, report):
+    endpoints = (load_state("postes.json") or {}).get("postes") or {}
+    windows_endpoints = {h for h, v in endpoints.items() if "windows" in str(v.get("bd_os") or "windows").lower()}
+    origin = "api"
+    if not endpoints:
+        origin = "evenements"
+        endpoints = {h: {} for h in terms(search, f"event_source:{MODULE}", "host_name",
+                                          os_time(now - 7 * 86400), os_time(now))}
+        windows_endpoints = set(endpoints)
+    exclusions = [re.compile(x, re.I) for x in params["coverage_exclusions"]]
+    seen = {}
+    for spec in params["inventory_sources"]:
+        parts = split_spec(spec, 3)
+        if not parts:
+            continue
+        name, query, field = parts
+        hosts = terms(search, query, field, os_time(now - 2 * 86400), os_time(now))
+        seen[name] = {h for h in hosts if h and not any(x.search(h) for x in exclusions)}
+    if not endpoints:
+        return
+    missing, silent = {}, set()
+    for name, hosts in seen.items():
+        for host in hosts - set(endpoints):
+            missing.setdefault(host, []).append(name)
+    windows_seen = seen.get("siem_windows")
+    if windows_seen:
+        silent = {h for h in windows_endpoints if h not in windows_seen and h not in missing}
+    for host in sorted(missing)[:200]:
+        emit(f"couverture_sans_edr|{host}|{int(now // 86400)}", {
+            "bd_correlation": "couverture_sans_edr", "host_name": host, "bd_vu_par": ",".join(missing[host]),
+            "bd_inventaire_origine": origin, "severity": "moyenne", "mitre_technique": "T1562.001",
+            "_short": f"Bitdefender couverture : {host} vu par {','.join(missing[host])} sans agent Bitdefender"})
+    for host in sorted(silent)[:200]:
+        emit(f"couverture_muette|{host}|{int(now // 86400)}", {
+            "bd_correlation": "couverture_muette", "host_name": host, "bd_inventaire_origine": origin,
+            "severity": "info", "mitre_technique": "T1562.002",
+            "_short": f"Bitdefender couverture : {host} protégé par Bitdefender mais muet dans le SIEM (journaux Windows)"})
+
+
+def write_lookup(open_by_host, path=LOOKUP_CSV):
+    path = Path(os.environ.get("OMNI_BD_LOOKUP", path))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            handle.write("host_name,incidents\n")
+            for host in sorted(open_by_host):
+                value = " ; ".join(open_by_host[host]).replace('"', "'")
+                handle.write(f'{host},"{value}"\n')
+        os.chmod(tmp, 0o644)
+        tmp.replace(path)
+    except OSError as exc:
+        print("table des incidents non écrite :", exc, file=sys.stderr)
+
+
+# ----------------------------------------------------------------------------- objets Graylog
+def vars_env():
+    for candidate in (os.environ.get("OMNI_VARS"), "/opt/omni-siem/repository/00-vars.env"):
+        if candidate and Path(candidate).is_file():
+            values = {}
+            for line in Path(candidate).read_text(encoding="utf-8", errors="replace").splitlines():
+                match = re.match(r"^([A-Z_0-9]+)=(.*)$", line.strip())
+                if match:
+                    value = match.group(2).strip()
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                        value = value[1:-1]
+                    values[match.group(1)] = value
+            return values
+    return {}
+
+
+class Graylog:
+    def __init__(self):
+        env = vars_env()
+        self.auth = base64.b64encode(f"{env.get('GRAYLOG_ADMIN_USER') or 'admin'}:"
+                                     f"{env.get('GRAYLOG_ADMIN_PASS', '')}".encode()).decode()
+        self.base = os.environ.get("OMNI_GRAYLOG_URL", "https://127.0.0.1:9000/api")
+        self.ctx = ssl._create_unverified_context()  # API locale (127.0.0.1), certificat du site
+
+    def api(self, method, path, body=None):
+        request = urllib.request.Request(self.base + path, method=method,
+                                         data=json.dumps(body).encode() if body is not None else None,
+                                         headers={"Authorization": "Basic " + self.auth, "Accept": "application/json",
+                                                  "Content-Type": "application/json",
+                                                  "X-Requested-By": "omni-bitdefender"})
+        with urllib.request.urlopen(request, context=self.ctx, timeout=60) as response:
+            text = response.read()
+            return json.loads(text) if text else {}
+
+
+def install(doc, params, *, apply=False, rollback=False, client=None, out=print):
+    client = client or Graylog()
+    state = load_state("installation.json")
+    if rollback:
+        steps = []
+        for kind, path in (("table", "/system/lookup/tables/"), ("cache", "/system/lookup/caches/"),
+                           ("adaptateur", "/system/lookup/adapters/"), ("stream", "/streams/"),
+                           ("entree", "/system/inputs/"), ("index_set", "/system/indices/index_sets/")):
+            ident = state.get(kind)
+            if ident:
+                steps.append(f"supprimer {kind} {ident}")
+                if apply:
+                    suffix = "?delete_indices=false" if kind == "index_set" else ""
+                    client.api("DELETE", path + ident + suffix)
+                    state.pop(kind)
+        if apply:
+            save_state("installation.json", state)
+        out(json.dumps({"retour": steps, "simulation": not apply, "index_conserves": True}, ensure_ascii=False,
+                       indent=1))
+        return 0
+    plan = []
+    index_sets = client.api("GET", "/system/indices/index_sets?skip=0&limit=0").get("index_sets", [])
+    index = next((i for i in index_sets if i.get("index_prefix") == INDEX_PREFIX), None)
+    inputs = client.api("GET", "/system/inputs").get("inputs", [])
+    port = int(params["gelf_port"])
+    gelf = next((i for i in inputs if i.get("type", "").endswith("GELFHttpInput")
+                 and int((i.get("attributes") or {}).get("port", 0)) == port), None)
+    streams = [s for s in client.api("GET", "/streams").get("streams", []) if s.get("title") == STREAM_TITLE]
+    tables = client.api("GET", "/system/lookup/tables?per_page=500").get("lookup_tables", [])
+    table = next((t for t in tables if t.get("name") == LOOKUP_NAME), None)
+    plan.append(("index_set", "existe" if index else "à créer"))
+    plan.append(("entree", "existe" if gelf else f"à créer (GELF HTTP 127.0.0.1:{port})"))
+    plan.append(("stream", "existe" if streams else "à créer"))
+    plan.append(("table", "existe" if table else "à créer"))
+    if apply:
+        if not index:
+            index = client.api("POST", "/system/indices/index_sets", index_set_body(params))
+            state["index_set"] = index["id"]
+        if not gelf:
+            gelf = client.api("POST", "/system/inputs", {
+                "title": f"OMNI integration - Bitdefender (GELF local {port})",
+                "type": "org.graylog2.inputs.gelf.http.GELFHttpInput", "global": True,
+                "configuration": {"bind_address": "127.0.0.1", "port": port, "recv_buffer_size": 1048576,
+                                  "enable_bulk_receiving": False, "enable_cors": False, "max_chunk_size": 65536,
+                                  "idle_writer_timeout": 60, "override_source": None,
+                                  "decompress_size_limit": 8388608}})
+            state["entree"] = gelf["id"]
+        if not streams:
+            stream = client.api("POST", "/streams", {
+                "title": STREAM_TITLE, "description": "Module bitdefender : push et relevé API GravityZone",
+                "index_set_id": index["id"], "matching_type": "AND", "remove_matches_from_default_stream": True,
+                "rules": [{"field": "gl2_source_input", "type": 1, "value": gelf["id"], "inverted": False,
+                           "description": "entrée GELF locale du module"}]})
+            state["stream"] = stream["stream_id"]
+            client.api("POST", f"/streams/{stream['stream_id']}/resume")
+        if not table:
+            create_lookup(client, state)
+        save_state("installation.json", state)
+    out(json.dumps({"plan": plan, "simulation": not apply, "cree": {k: v for k, v in state.items()},
+                    "configuration_de_site": {"integrations.bitdefender.inputs.gelf": (gelf or {}).get("id")}},
+                   ensure_ascii=False, indent=1))
+    return 0
+
+
+def index_set_body(params):
+    return {"title": "OMNI - Bitdefender GravityZone", "description": "Module bitdefender", "index_prefix": INDEX_PREFIX,
+            "shards": 1, "replicas": 0,
+            "rotation_strategy_class": "org.graylog2.indexer.rotation.strategies.TimeBasedRotationStrategy",
+            "rotation_strategy": {"type": "org.graylog2.indexer.rotation.strategies.TimeBasedRotationStrategyConfig",
+                                  "rotation_period": "P1D", "rotate_empty_index_set": False},
+            "retention_strategy_class": "org.graylog2.indexer.retention.strategies.DeletionRetentionStrategy",
+            "retention_strategy": {"type": "org.graylog2.indexer.retention.strategies.DeletionRetentionStrategyConfig",
+                                   "max_number_of_indices": int(params["retention_indices"])},
+            "index_analyzer": "standard", "index_optimization_max_num_segments": 1,
+            "index_optimization_disabled": False, "field_type_refresh_interval": 5000, "writable": True,
+            "creation_date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+
+
+def create_lookup(client, state):
+    csv = Path(os.environ.get("OMNI_BD_LOOKUP", LOOKUP_CSV))
+    if not csv.exists():
+        write_lookup({}, csv)
+    adapter = client.api("POST", "/system/lookup/adapters", {
+        "title": LOOKUP_NAME + "-adapter", "name": LOOKUP_NAME + "-adapter", "description": "omni-bitdefender",
+        "custom_error_ttl_enabled": False, "custom_error_ttl": None, "custom_error_ttl_unit": None,
+        "config": {"type": "csvfile", "path": str(csv), "separator": ",", "quotechar": "\"",
+                   "key_column": "host_name", "value_column": "incidents", "check_interval": 60,
+                   "case_insensitive_lookup": True, "cidr_lookup": False}})
+    state["adaptateur"] = adapter["id"]
+    cache = client.api("POST", "/system/lookup/caches", {
+        "title": LOOKUP_NAME + "-cache", "name": LOOKUP_NAME + "-cache", "description": "omni-bitdefender",
+        "config": {"type": "guava_cache", "max_size": 5000, "expire_after_access": 300,
+                   "expire_after_access_unit": "SECONDS", "expire_after_write": 0, "expire_after_write_unit": None}})
+    state["cache"] = cache["id"]
+    table = client.api("POST", "/system/lookup/tables", {
+        "title": LOOKUP_NAME, "name": LOOKUP_NAME, "description": "Incidents Bitdefender ouverts par poste",
+        "cache_id": cache["id"], "data_adapter_id": adapter["id"], "default_single_value": "",
+        "default_single_value_type": "NULL", "default_multi_value": "", "default_multi_value_type": "NULL"})
+    state["table"] = table["id"]
+
+
+# ----------------------------------------------------------------------------- ligne de commande
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="omni-bitdefender", description=__doc__)
+    parser.add_argument("--site-config", type=Path, default=None)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("fetch", "correlate"):
+        command = commands.add_parser(name)
+        command.add_argument("--simuler", action="store_true", help="aucun envoi GELF, aucun état écrit")
+        if name == "fetch":
+            command.add_argument("--reponses", type=Path, help="répertoire de réponses enregistrées (hors ligne)")
+    commands.add_parser("push")
+    command = commands.add_parser("install")
+    command.add_argument("--appliquer", action="store_true")
+    command.add_argument("--retour", action="store_true")
+    command = commands.add_parser("normalize")
+    command.add_argument("fichier", type=Path)
+    args = parser.parse_args(argv)
+    doc = load_site(args.site_config)
+    params = parameters(doc)
+    if args.command == "normalize":
+        _, events = parse_push_body(args.fichier.read_bytes())
+        print(json.dumps([normalize_push(e, params) for e in events], ensure_ascii=False, indent=1))
+        return 0
+    config = args.site_config or SITE_CONFIG
+    if doc is None and Path(config).exists():
+        print(f"[bitdefender] configuration de site illisible ou invalide : {config} (JSON 0644 attendu, sans secret).",
+              file=sys.stderr)
+        return 1
+    if not module_active(doc) and not getattr(args, "reponses", None):
+        print("[bitdefender] module non configuré sur ce site (site.modules / integrations.bitdefender) : rien à faire.")
+        return 0
+    if args.command == "fetch":
+        if not params["api_enabled"] and not args.reponses:
+            print("[bitdefender] relevé API désactivé (api_enabled=false) : rien à faire.")
+            return 0
+        transport = fixture_transport(args.reponses) if args.reponses else None
+        return fetch(doc, params, simulate=args.simuler or bool(args.reponses), transport=transport)
+    if args.command == "push":
+        if not params["push_enabled"]:
+            print("[bitdefender-push] réception désactivée (push_enabled=false).", file=sys.stderr)
+            return 0
+        return serve_push(doc, params)
+    if args.command == "correlate":
+        if not params["correlate_enabled"]:
+            print("[bitdefender] corrélations désactivées (correlate_enabled=false).")
+            return 0
+        return correlate(doc, params, simulate=args.simuler)
+    if args.command == "install":
+        return install(doc, params, apply=args.appliquer, rollback=args.retour)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except threading.ThreadError as exc:  # pragma: no cover
+        print("omni-bitdefender :", exc, file=sys.stderr)
+        sys.exit(1)

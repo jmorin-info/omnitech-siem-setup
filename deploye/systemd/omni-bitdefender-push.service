@@ -1,0 +1,41 @@
+[Unit]
+Description=OMNI - Bitdefender GravityZone : récepteur HTTPS de l'Event Push Service (jeton + adresses Bitdefender)
+# Module bitdefender, opt-in (docs/MODULES.md) : actif seulement si le site le cite dans site.modules.
+ConditionPathExists=/etc/omni-siem/modules.d/bitdefender.enabled
+After=network-online.target graylog-server.service
+Wants=network-online.target
+[Service]
+Type=simple
+# Service exposé au cloud Bitdefender : utilisateur éphémère, aucun droit, secrets par LoadCredential.
+DynamicUser=yes
+LoadCredential=push_entete:/etc/omni-siem/secrets/bitdefender/push_entete
+LoadCredential=tls_cert:/etc/omni-siem/secrets/bitdefender/tls_cert
+LoadCredential=tls_key:/etc/omni-siem/secrets/bitdefender/tls_key
+ExecStart=/usr/local/sbin/omni-bitdefender push
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=512M
+[Install]
+WantedBy=multi-user.target
