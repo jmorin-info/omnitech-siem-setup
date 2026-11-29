@@ -35,6 +35,9 @@ def run_modules(args, parser):
         code = 1 if result["blockers"] else 0
     elif args.action == "apply":
         result = mod.apply(args.site_config, root=args.root, state_dir=args.state_dir, apply=args.apply)
+        if result.get("timer_failures"):
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 1
         code = 1 if result.get("refused") else 0
     elif args.action == "verify":
         client = Graylog(args.api, os.environ.get(args.token_env), args.ca, args.username) if args.api else None
