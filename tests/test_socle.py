@@ -227,3 +227,34 @@ def test_detections_and_threat_intel_pages_follow_the_site_features(tmp_path):
 def test_threat_intel_kpi_is_null_without_the_feature(site_api, monkeypatch):
     monkeypatch.setattr(site_api, "_kpis_raw", lambda: {"alertes_24h": 1, "correspondances_ti_24h": 0})
     assert site_api.get_kpis()["correspondances_ti_24h"] is None
+
+
+def test_optional_complete_dashboard_is_published_only_when_bound(tmp_path):
+    class Client:
+        def call(self, method, path, body=None):
+            if path.startswith("/views?"):
+                return {"views": [{"id": "e" * 24, "title": "OMNI - SOC", "type": "DASHBOARD"}]}
+            if path == "/streams":
+                return {"streams": [{"id": v, "title": k} for k, v in STREAMS.items()]}
+            raise AssertionError(path)
+    plain = socle.plan_socle(Client(), profile(tmp_path))
+    assert [d["key"] for d in plain["dashboards"]] == ["soc"]
+    site = json.loads(json.dumps(SITE))
+    site["site"]["dashboards"] = {"soc-complet": "e" * 24}
+    bound = socle.plan_socle(Client(), profile(tmp_path, site))
+    assert [(d["key"], d["view_id"]) for d in bound["dashboards"]] == [("soc-complet", "e" * 24)]
+
+
+def test_complete_dashboard_keeps_historic_streams_positions_and_included_pages():
+    caps, cat = socle.load_capabilities(), socle.load_socle()
+    spec = next(s for s in cat["dashboards"] if s["key"] == "soc-complet")
+    titles = [p["title"] for p in spec["pages"]]
+    assert {"Collecte et santé", "Menaces (threat intel)"} <= set(titles) and len(titles) == len(set(titles))
+    every = set(caps["sources"]) | set(caps["features"])
+    streams = {t: "%024x" % i for i, t in enumerate(["OMNI - FortiGate", "OMNI - Windows Security", "OMNI - Sysmon", "OMNI - M365",
+                                                      "OMNI - Windows autres", "OMNI - Interne SIEM", "OMNI - Aruba"])}
+    built = socle.build_socle_dashboard(caps, cat, spec, every, streams)
+    page = next(p for p in spec["pages"] if p.get("stream_titles"))
+    state = next(s for s in built["view"]["state"].values() if s["titles"]["tab"]["title"] == page["title"])
+    allowed = {streams[t] for t in page["stream_titles"] if t in streams}
+    assert all(set(w["streams"]) <= allowed and w["streams"] for w in state["widgets"])
