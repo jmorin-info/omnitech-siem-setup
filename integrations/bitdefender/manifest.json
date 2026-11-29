@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "id": "bitdefender",
-  "name": "EDR Bitdefender GravityZone",
+  "name": "Bitdefender GravityZone",
   "summary": "Détections, incidents EDR/XDR et suivi MDR de Bitdefender GravityZone reçus par l'Event Push Service (récepteur HTTPS à jeton) et/ou relevés par l'API JSON-RPC en lecture seule ; normalisation, corrélations avec Windows/Sysmon, pare-feu, threat intel, inventaire et tri.",
   "revision": 1,
   "status": "preview",

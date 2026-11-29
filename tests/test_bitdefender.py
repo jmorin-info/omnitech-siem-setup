@@ -73,6 +73,13 @@ def test_manifest_defaults_match_the_collector():
             assert spec["default"] == bd.DEFAULTS[name], name
 
 
+def test_stream_title_matches_the_manifest_name():
+    # omni-integrations dashboards cherche le stream « OMNI integration - <name> ».
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    assert "OMNI integration - " + manifest["name"] == bd.STREAM_TITLE
+    assert manifest["graylog"]["streams"] == [bd.STREAM_TITLE]
+
+
 def test_manifest_is_valid_and_units_use_credentials():
     module = mod.load_manifest("bitdefender")
     assert mod.validate_manifest(module) == []
