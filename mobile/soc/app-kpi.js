@@ -6,6 +6,7 @@
   "use strict";
   var API_KPI = "/m/api/soc-kpi";
   var state = { days: 30, loading: false };
+  var KPI_TIMEOUT_MS = 20000;   // au-delà, message clair et « Réessayer » (jamais de chargement sans fin)
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -177,16 +178,20 @@
     state.loading = true;
     root.setAttribute("aria-busy", "true");
     if (!root.firstChild) root.appendChild(para("Calcul des indicateurs en cours..."));
-    fetch(API_KPI + "?days=" + state.days, { credentials: "same-origin" }).then(function (r) {
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, KPI_TIMEOUT_MS) : 0;
+    fetch(API_KPI + "?days=" + state.days, { credentials: "same-origin", signal: ctl ? ctl.signal : undefined }).then(function (r) {
       if (r.status === 401) throw "auth";
       if (r.status === 403) throw "role";
       if (!r.ok) throw "http";
       return r.json();
     }).then(function (d) { render(root, d || {}); }).catch(function (e) {
       if (e === "auth") { location.reload(); return; }
+      if (e && e.name === "AbortError") e = "timeout";
       message(root, e === "role" ? "Les indicateurs sont réservés aux rôles analyste et administrateur."
+        : e === "timeout" ? "Le calcul des indicateurs dépasse le délai maximal ; il se poursuit côté serveur. Réessayez dans une minute."
         : "Indicateurs indisponibles : la recherche ou l'outil de calcul ne répond pas.");
-    }).then(function () { state.loading = false; root.removeAttribute("aria-busy"); });
+    }).then(function () { if (timer) clearTimeout(timer); state.loading = false; root.removeAttribute("aria-busy"); });
   }
   window.loadSocKpi = load;
 

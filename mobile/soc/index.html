@@ -73,7 +73,7 @@
   .pill{display:flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--bd);
     border-radius:8px;padding:5px 11px;font-size:11.5px;color:var(--mut);
     font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;letter-spacing:-.1px}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--grn);box-shadow:0 0 6px var(--grn);animation:pulse 2.4s infinite}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--grn)}
   @keyframes pulse{50%{opacity:.45}}
   .iconbtn{background:#0c1525;border:1px solid var(--bd);color:var(--mut);border-radius:9px;padding:7px 11px;cursor:pointer}
   .iconbtn:hover{color:var(--fg);border-color:var(--cy)}
@@ -210,7 +210,7 @@
   .entMore:hover{background:#16304f}
   .emsg{color:var(--mut);font-size:11px;margin-top:3px;line-height:1.4}
   .grip{width:40px;height:4px;background:#2a3654;border-radius:3px;margin:0 0 12px}
-  .livedot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);box-shadow:0 0 8px var(--red);animation:pulse 1.4s infinite;margin-right:5px;vertical-align:middle}
+  .livedot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:5px;vertical-align:middle}
   .live{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto}
   .lrow{display:flex;align-items:center;gap:9px;font-size:12px;padding:7px 9px;border:1px solid var(--bd);border-left:3px solid var(--sev,var(--dim));border-radius:8px;background:#0c1424;cursor:pointer;animation:fade .3s}
   .lrow:hover{background:#13203a}
@@ -257,13 +257,13 @@
   .threat.blu{--tg:rgba(59,130,246,.13);border-color:#3b82f655}
   .threat.grn{--tg:rgba(52,211,153,.1);border-color:#34d39955}
   .tinner{display:flex;align-items:center;gap:16px}
-  .tdot{width:15px;height:15px;border-radius:50%;background:var(--tc,var(--grn));box-shadow:0 0 16px var(--tc,var(--grn));animation:pulse 1.6s infinite}
+  .tdot{width:10px;height:10px;border-radius:50%;background:var(--tc,var(--grn))}
   .threat.red .tdot{--tc:var(--red)}.threat.amb .tdot{--tc:var(--amb)}.threat.blu .tdot{--tc:var(--blu)}.threat.grn .tdot{--tc:var(--grn)}
   .tlvl{font-size:23px;font-weight:800;letter-spacing:1.5px}
   .threat.red .tlvl{color:var(--red)}.threat.amb .tlvl{color:var(--amb)}.threat.blu .tlvl{color:var(--blu)}.threat.grn .tlvl{color:var(--grn)}
   .tsub{font-size:12px;color:var(--mut);margin-top:2px}
   .tstats{display:flex;gap:24px}.tstats>div{text-align:center}.tstats b{font-size:21px;display:block;color:var(--fg)}.tstats span{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.5px}
-  .brand .logo,.appbar .mark{animation:glow 3.5s ease-in-out infinite}
+  .brand .logo,.appbar .mark{animation:none}
   @keyframes glow{50%{box-shadow:0 0 28px rgba(34,211,238,.7)}}
   aside::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(34,211,238,.02) 3px,rgba(34,211,238,.02) 4px)}
   .geo{display:flex;flex-direction:column;gap:9px}
@@ -1030,12 +1030,12 @@
   </div>
 </div>
 
-<script src="/soc/app.js?v=2026112802"></script>
+<script src="/soc/app.js?v=2026112901"></script>
 <script src="/soc/app-soar.js?v=2026112301"></script>
-<script src="/soc/app-v3.js?v=2026112301"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
+<script src="/soc/app-v3.js?v=2026112901"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
 <script src="/soc/app-professional.js?v=2026112401"></script>
 <script src="/soc/app-admin.js?v=2026112302"></script>
-<script src="/soc/app-kpi.js?v=2026112201"></script>
+<script src="/soc/app-kpi.js?v=2026112901"></script>
 <script src="/soc/app-modules.js?v=2026112401"></script>
 <script src="/soc/app-site.js?v=2026112801"></script>
 </body>

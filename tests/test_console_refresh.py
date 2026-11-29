@@ -20,9 +20,9 @@ def execute(script):
 @pytest.mark.parametrize("mode", ["success", "failed", "cached", "risk_failed", "health_failed", "risk_cached", "globe_success", "globe_failed"])
 def test_actual_refresh_only_records_a_success_after_fresh_required_requests(mode):
     source = (ROOT / "mobile/soc/app.js").read_text(encoding="utf-8")
-    controller = source[source.index("async function loadAll(){"):source.index("\nlet TOPE=")]
-    script = '''let RELOADING=false,LAST_REFRESH_FAILED=false,UPD_AT=123,marks=0,events=[],stale=false;
-const document={body:{classList:{remove(){},toggle(name,value){stale=value;}}},dispatchEvent(e){events.push(e.detail);}};
+    controller = source[source.index("async function loadAll("):source.index("\nlet TOPE=")]
+    script = '''let RELOADING=false,QUIET_RELOAD=false,LAST_REFRESH_FAILED=false,UPD_AT=123,marks=0,events=[],stale=false;
+const document={body:{classList:{remove(){},contains(){return false;},toggle(name,value){stale=value;}}},dispatchEvent(e){events.push(e.detail);}};
 function CustomEvent(type,options){this.detail=options.detail;}
 function setSpin(){} function tickUpd(){} function markUpdated(){marks++;UPD_AT=999;}
 function renderUnavailable(){} function toastNet(){} function toastWarn(){} function setTimeout(){} const window={};
@@ -46,7 +46,7 @@ function j(path){if(mode==='failed'||(mode==='risk_failed'&&path==='/risk')||(mo
 
 def test_missing_threat_level_cannot_default_to_nominal():
     source = (ROOT / "mobile/soc/app.js").read_text(encoding="utf-8")
-    renderer = source[source.index("function renderUnavailable(){"):source.index("\nfunction openTopE(")]
+    renderer = source[source.index("function renderUnavailable("):source.index("\nfunction openTopE(")]
     script = '''const LANG="fr",elements={};
 function $(id){return elements[id]||(elements[id]={textContent:'',className:'',classList:{add(){}}});}
 const document={querySelectorAll(){return [];}};
@@ -58,7 +58,7 @@ const document={querySelectorAll(){return [];}};
 
 def test_valid_risk_with_empty_optional_lists_renders_without_masking_translator():
     source = (ROOT / "mobile/soc/app.js").read_text(encoding="utf-8")
-    renderer = source[source.index("function renderUnavailable(){"):source.index("\nfunction openTopE(")]
+    renderer = source[source.index("function renderUnavailable("):source.index("\nfunction openTopE(")]
     script = '''const LANG="fr",elements={};let TOPE=[],MLT=[];
 function $(id){return elements[id]||(elements[id]={textContent:'',className:'',classList:{add(){}}});}
 const document={querySelectorAll(){return [];}};
@@ -72,7 +72,7 @@ const t=key=>key,esc=value=>value;
 @pytest.mark.parametrize("status,passed", [(200, True), (401, False), (500, False), (503, False)])
 def test_json_error_body_cannot_be_used_as_dashboard_metrics(status, passed):
     source = (ROOT / "mobile/soc/app.js").read_text(encoding="utf-8")
-    helper = source[source.index("const j="):source.index("\nconst esc=")]
+    helper = source[source.index("const SOC_FETCH_TIMEOUT_MS"):source.index("\nconst esc=")]
     script = 'const API="/m/api"; const fetch=()=>Promise.resolve({status:' + str(status) + ',ok:' + str(passed).lower() + ''',headers:{get(){return null;}},json(){return Promise.resolve({error:'unavailable'});}});
 ''' + helper + '\nj("/kpis").then(()=>console.log(JSON.stringify({passed:true})),()=>console.log(JSON.stringify({passed:false})));'
     assert execute(script)["passed"] == passed

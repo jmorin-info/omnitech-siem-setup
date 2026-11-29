@@ -1716,14 +1716,23 @@ def get_health():
     dark.sort(key=lambda d: -d["hours"])
     # Référentiel des sources ATTENDUES : detecte une integration entiere qui decroche
     # (ok/stale/missing), distinct du go-dark par hote. Seuil de fraicheur par source (min).
-    ires = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-30d"}}},
-        "aggs": {"src": {"terms": {"field": "event_source", "size": 50},
-                         "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+    # Les sources vues sur 24 h sont connues par l'agrégation ci-dessus (même maximum) ; seules
+    # les autres sont cherchées sur 30 jours, filtrées par nom. L'ancienne agrégation de 30 jours
+    # sur tout omni-* coûtait ~10 s à chaque appel et faisait tourner la console à chaque actualisation.
+    expected = _site_expected_sources()
     seen_last = {b["key"]: (b.get("last", {}) or {}).get("value")
-                 for b in ires.get("aggregations", {}).get("src", {}).get("buckets", [])}
+                 for b in ag.get("src", {}).get("buckets", [])}
+    absent = sorted(s for s in expected if not seen_last.get(s))
+    if absent:
+        ires = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [
+            {"range": {"timestamp": {"gte": "now-30d"}}}, {"terms": {"event_source": absent}}]}},
+            "aggs": {"src": {"terms": {"field": "event_source", "size": len(absent)},
+                             "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+        for b in ires.get("aggregations", {}).get("src", {}).get("buckets", []):
+            seen_last[b["key"]] = (b.get("last", {}) or {}).get("value")
     now_ms = time.time() * 1000
     integrations = []
-    for src, thr in _site_expected_sources().items():
+    for src, thr in expected.items():
         last = seen_last.get(src)
         if not last:
             integrations.append({"k": src, "status": "missing", "age_min": None, "threshold_min": thr})
@@ -4796,13 +4805,51 @@ def cached(ttl=None):
     return deco
 
 
+def cached_swr(fresh, stale):
+    """Décorateur : jusqu'à `fresh` s, valeur mémorisée ; jusqu'à `stale` s, valeur mémorisée rendue
+    tout de suite et recalcul en tâche de fond (un seul à la fois). Une lecture lente ne fait plus
+    attendre la console à chaque actualisation."""
+    def deco(fn):
+        busy = {"on": False}
+        @_functools.wraps(fn)
+        def wrap(*args, **kwargs):
+            key = ("swr",) + _cache_key(fn.__name__, args, kwargs)
+            with _CACHE_LOCK:
+                hit = _CACHE.get(key)
+            if hit is not None:
+                age = time.monotonic() - hit[0]
+                if age < fresh:
+                    return hit[1]
+                if age < stale:
+                    with _CACHE_LOCK:
+                        start = not busy["on"]
+                        busy["on"] = True
+                    if start:
+                        def refresh():
+                            try:
+                                val = fn(*args, **kwargs)
+                                with _CACHE_LOCK:
+                                    _CACHE[key] = (time.monotonic(), val)
+                            except Exception:
+                                pass
+                            finally:
+                                with _CACHE_LOCK:
+                                    busy["on"] = False
+                        threading.Thread(target=refresh, daemon=True).start()
+                    return hit[1]
+            val = fn(*args, **kwargs)
+            with _CACHE_LOCK:
+                _CACHE[key] = (time.monotonic(), val)
+            return val
+        return wrap
+    return deco
 # Ré-assignation APRÈS définition : get_report()/get_kpi_trend()/get_risk() appellent
 # alors les versions enveloppées. NON enveloppés : _sse, flux vivants, écritures.
 get_kpis          = cached()(get_kpis)
 get_kpi_trend     = cached()(get_kpi_trend)
 get_terms         = cached()(get_terms)
 get_attack_matrix = cached()(get_attack_matrix)
-get_health        = cached()(get_health)
+get_health        = cached_swr(30, 600)(get_health)   # ~7 s sans cache : servie tout de suite, recalculée en fond
 get_geo_threats   = cached()(get_geo_threats)
 get_report        = cached()(get_report)
 get_timeseries    = cached(20)(get_timeseries)
@@ -4824,7 +4871,7 @@ def _soc_warm():
     import time as _t
     _t.sleep(20)
     while True:
-        for fn in ("get_deploy", "get_report", "get_siem_ops"):
+        for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
             try:
                 globals()[fn]()
             except Exception:

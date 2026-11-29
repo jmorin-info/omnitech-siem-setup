@@ -299,3 +299,54 @@ def test_soar_admin_must_be_explicit_even_when_configuration_is_empty(api, tmp_p
                 urllib.request.urlopen(request)
             assert error.value.code == 403
     assert len(list((tmp_path / "requests").rglob("*.json"))) == (1 if allowed else 0)
+
+
+def test_health_never_aggregates_thirty_days_over_every_source(api, monkeypatch):
+    """Anti-récidive 29/11 : l'agrégation 30 jours sur tout omni-* coûtait ~10 s à chaque actualisation."""
+    spec = importlib.util.spec_from_file_location("health_cost_api", api.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    calls = []
+    last_ms = int(time.time() * 1000) - 60000
+
+    def fake_search(index, body, *args, **kwargs):
+        calls.append(body)
+        aggs = {}
+        for name in body.get("aggs", {}):
+            if name == "src":
+                aggs[name] = {"buckets": [{"key": "fortigate", "doc_count": 3,
+                                           "last": {"value": last_ms, "value_as_string": "2026-01-01T00:00:00Z"}}]}
+            elif name == "tot":
+                aggs[name] = {"value": 3}
+            else:
+                aggs[name] = {"buckets": []}
+        return {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": aggs}
+
+    monkeypatch.setattr(fresh, "os_search", fake_search)
+    result = fresh.get_health()
+    wide = [c for c in calls if "now-30d" in json.dumps(c) and '"event_source": [' not in json.dumps(c)]
+    assert wide == []
+    status = {item["k"]: item["status"] for item in result["integrations"]}
+    assert status.get("fortigate") == "ok"
+    assert all(v == "missing" for k, v in status.items() if k != "fortigate")
+
+
+def test_slow_reading_is_served_from_memory_while_it_refreshes(api):
+    spec = importlib.util.spec_from_file_location("swr_api", api.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    calls = []
+
+    def slow_reading():
+        calls.append(1)
+        time.sleep(0.3)
+        return {"n": len(calls)}
+
+    reading = fresh.cached_swr(0.05, 60)(slow_reading)
+    assert reading() == {"n": 1}
+    time.sleep(0.1)
+    started = time.time()
+    assert reading() == {"n": 1} and time.time() - started < 0.1
+    time.sleep(0.6)
+    assert reading() == {"n": 2}
+
