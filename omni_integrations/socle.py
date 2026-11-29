@@ -21,6 +21,7 @@ EVENTS_STREAM = "000000000000000000000002"   # Graylog "All events" stream (fixe
 SOCLE_TYPES = WIDGET_TYPES - {"map"}
 SERIES = re.compile(r"(count)\(\)|(card|latest|max|min|avg|sum)\(([A-Za-z_][A-Za-z0-9_.]*)\)")
 SCOPES = {"sources", "all", "events"}
+VISUALIZATIONS = {"numeric", "table", "bar", "line", "area", "pie", "heatmap", "scatter", "map"}
 OBJECT_ID = re.compile(r"[a-f0-9]{24}")
 IDENT = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -53,6 +54,22 @@ def load_socle(path=SOCLE_FILE):
     keys = [spec["key"] for spec in data["dashboards"]]
     if len(keys) != len(set(keys)) or any(not re.fullmatch(r"[a-z][a-z0-9-]*", key) for key in keys):
         raise ValueError("Socle dashboards need unique lowercase keys")
+    # Une page {"include": clé, "title": titre} reprend la page de même titre d'un autre dashboard du catalogue.
+    specs = {spec["key"]: spec for spec in data["dashboards"]}
+    for spec in data["dashboards"]:
+        pages = []
+        for page in spec["pages"]:
+            if "include" in page:
+                source = specs.get(page["include"])
+                found = [p for p in (source or {}).get("pages", []) if p["title"] == page["title"] and "include" not in p]
+                if len(found) != 1:
+                    raise ValueError("Included socle page not found: " + str(page.get("include")) + " / " + str(page.get("title")))
+                page = found[0]
+            pages.append(page)
+        titles = [p["title"] for p in pages]
+        if len(titles) != len(set(titles)):
+            raise ValueError("Duplicate page titles in socle dashboard " + spec["key"])
+        spec["pages"] = pages
     return data
 
 
@@ -78,7 +95,7 @@ def widget_series(widget):
 
 def widget_used_fields(widget):
     fields = query_fields(widget.get("query", ""))
-    fields |= {widget[key] for key in ("field", "split") if widget.get(key)}
+    fields |= {widget[key] for key in ("field", "field2", "split") if widget.get(key)}
     fields |= set(widget.get("fields", []))
     fields |= {field for _, _, field in widget_series(widget) if field}
     return fields - {"timestamp"}
@@ -114,6 +131,11 @@ def check_socle(capabilities, socle):
                     problems.append(where + ("terms widget without field",))
                 if len(widget.get("pos", [])) != 4:
                     problems.append(where + ("pos must be [col, row, width, height]",))
+                if widget.get("viz") and widget["viz"] not in VISUALIZATIONS:
+                    problems.append(where + ("unknown visualization " + str(widget["viz"]),))
+                titles = widget.get("stream_titles", page.get("stream_titles"))
+                if titles is not None and (not isinstance(titles, list) or not titles):
+                    problems.append(where + ("stream_titles must list stream titles",))
                 try:
                     used = widget_used_fields(widget)
                 except ValueError as exc:
@@ -126,6 +148,9 @@ def check_socle(capabilities, socle):
                     fields, more = source_fields(capabilities, capability)
                     allowed |= fields
                     prefixes += more
+                if page.get("stream_titles"):
+                    # Onglet repris d'un dashboard historique : champs relevés sur ses streams, déclarés par la page.
+                    allowed |= set(page.get("fields", []))
                 for field in sorted(used - allowed):
                     if not (prefixes and field.startswith(prefixes)):
                         problems.append(where + ("field never produced by its required sources: " + field,))
@@ -219,7 +244,12 @@ def resolve_scope(capabilities, page, widget, enabled, stream_ids):
         return [], ""
     if scope == "events":
         return [EVENTS_STREAM], ""
-    needs = [c for c in _requires(page, widget) if c in enabled and c in capabilities["sources"]]
+    titles = widget.get("stream_titles", page.get("stream_titles"))
+    if titles:
+        # Page reprise d'un dashboard historique : ses streams, limités à ceux qui existent sur le site.
+        streams = [stream_ids[t] for t in titles if t in stream_ids]
+        return (streams, "") if streams else None
+    needs =[c for c in _requires(page, widget) if c in enabled and c in capabilities["sources"]]
     streams, values = [], []
     for capability in needs:
         spec = capabilities["sources"][capability]
@@ -249,7 +279,9 @@ def build_socle_dashboard(capabilities, socle, spec, enabled, stream_ids):
             if scope is None:
                 continue
             placed.append((item, scope))
-        for (item, (streams, extra)), (col, row, width, height) in zip(placed, _layout([p[0] for p in placed])):
+        layout = ([tuple(p[0]["pos"]) for p in placed] if page.get("keep_positions")
+                  else _layout([p[0] for p in placed]))
+        for (item, (streams, extra)), (col, row, width, height) in zip(placed, layout):
             number = next(i for i, original in enumerate(spec["pages"][page_number]["widgets"]) if original["title"] == item["title"])
             wid = stable_id(slug, f"catalog:{key}:{page_number}:{number}:widget")
             sid = stable_id(slug, f"catalog:{key}:{page_number}:{number}:search")
@@ -265,20 +297,28 @@ def build_socle_dashboard(capabilities, socle, spec, enabled, stream_ids):
                                  "sort": [{"field": "timestamp", "order": "DESC"}], "decorators": []})
             else:
                 rows, row_groups, cols, col_groups = [], [], [], []
-                visualization = {"count": "numeric", "terms": "table", "timeline": "bar"}[item["type"]]
+                visualization = item.get("viz") or {"count": "numeric", "terms": "table", "timeline": "bar"}[item["type"]]
+                time_pivot = ({"type": "time", "fields": ["timestamp"], "config": {"interval": {"type": "auto", "scaling": 1}}},
+                              {"type": "time", "fields": ["timestamp"], "interval": {"type": "auto", "scaling": 1.0}})
                 if item["type"] == "timeline":
-                    rows = [{"type": "time", "fields": ["timestamp"], "config": {"interval": {"type": "auto", "scaling": 1}}}]
-                    row_groups = [{"type": "time", "fields": ["timestamp"], "interval": {"type": "auto", "scaling": 1.0}}]
-                    if item.get("split"):
-                        pivot, group = _pivot(item["split"], 8)
-                        cols, col_groups = [pivot], [group]
+                    rows, row_groups = [time_pivot[0]], [time_pivot[1]]
                 elif item["type"] == "terms":
                     pivot, group = _pivot(item["field"], item.get("limit", 15))
                     rows, row_groups = [pivot], [group]
+                    if item.get("field2"):
+                        pivot, group = _pivot(item["field2"], item.get("limit2", 5))
+                        rows.append(pivot)
+                        row_groups.append(group)
+                if item.get("split"):
+                    pivot, group = _pivot(item["split"], item.get("split_limit", 8))
+                    cols, col_groups = [pivot], [group]
+                elif item.get("split_time"):
+                    cols, col_groups = [time_pivot[0]], [time_pivot[1]]
                 series = widget_series(item)
                 st_series = [{"type": kind, "id": name, **({"field": field} if field else {})} for name, kind, field in series]
                 sort = ([{"type": "series", "field": series[0][0], "direction": "Descending"}] if item["type"] == "terms" else [])
                 widgets.append({"id": wid, "type": "aggregation", **common, "stream_categories": [],
+                                **({"description": item["description"]} if item.get("description") else {}),
                                 "config": {"visualization": visualization, "row_pivots": rows, "column_pivots": cols,
                                            "series": [{"config": {}, "function": name} for name, _, _ in series],
                                            "sort": [{"type": "series", "field": series[0][0], "direction": "Descending"}] if sort else [],
@@ -322,8 +362,13 @@ def plan_socle(client, profile):
         raise ValueError("Unknown socle dashboard keys in site configuration: " + ", ".join(sorted(unknown)))
     stream_ids = _streams_by_title(client)
     items = []
+    bound_titles = {spec["title"] for spec in socle["dashboards"] if spec["key"] in profile["dashboards"]}
     for spec in socle["dashboards"]:
         target = profile["dashboards"].get(spec["key"])
+        # Dashboard optionnel : publié seulement s'il est lié par le site ; un autre dashboard de même
+        # titre déjà lié (variante choisie par le site) n'est jamais publié en double.
+        if not target and (spec.get("opt_in") or spec["title"] in bound_titles):
+            continue
         if target and target not in views:
             raise ValueError("View bound in the site configuration not found: " + target)
         if not target:
