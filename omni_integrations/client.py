@@ -278,8 +278,15 @@ def load_site_config(path, module_id):
     params = site.get("parameters", {})
     if not isinstance(params, dict):
         raise ValueError("parameters must be an object of site values")
-    for item in params.values():
-        site_value(item)  # rejects quotes, operators and empty lists
+    # Seuls les paramètres substitués dans les requêtes des vues ({param}) doivent être des noms littéraux ;
+    # les autres (URL d'API, requêtes, booléens d'un collecteur) appartiennent au module et ne sont pas injectés.
+    from omni_integrations.core import load_module, site_parameters
+    try:
+        used = site_parameters(load_module(module_id))
+    except (OSError, ValueError, KeyError):
+        used = set(params)
+    for name in sorted(used & set(params)):
+        site_value(params[name])  # rejects quotes, operators and empty lists
     return site
 
 

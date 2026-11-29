@@ -64,3 +64,33 @@ def test_parser_only_commands_are_refused_for_a_module_without_parser():
 
 def test_parser_modules_are_unchanged():
     assert has_parser(load_module("watchguard"))
+
+
+def _site_file(tmp_path, module_id, parameters, **extra):
+    import json
+    path = tmp_path / f"{module_id}.json"
+    path.write_text(json.dumps({"schema_version": 1, "site": {"modules": [module_id]},
+                                "integrations": {module_id: dict({"parameters": parameters}, **extra)}}), encoding="utf-8")
+    return path
+
+
+def test_collector_parameters_do_not_block_the_dashboards(tmp_path):
+    from omni_integrations.client import load_site_config
+    # Configuration de site anonymisée d'un module à collecteur (forme réelle : URL, requête Lucene, booléens).
+    parameters = {"deployment": "cloud", "api_enabled": False, "push_enabled": False, "correlate_enabled": True,
+                  "api_url": "https://cloud.gravityzone.example/api", "firewall_query": "event_source:watchguard",
+                  "coverage_exclusions": ["^imprimante-"]}
+    site = load_site_config(_site_file(tmp_path, "bitdefender", parameters, inputs={"gelf": "0" * 24}), "bitdefender")
+    assert site["parameters"]["firewall_query"] == "event_source:watchguard"
+
+
+def test_view_parameters_are_still_checked(tmp_path):
+    from omni_integrations.client import load_site_config
+    from omni_integrations.core import site_parameters
+    used = site_parameters(load_module("watchguard"))
+    assert used, "watchguard doit garder au moins un paramètre de vue"
+    name = sorted(used)[0]
+    with pytest.raises(ValueError):
+        load_site_config(_site_file(tmp_path, "watchguard", {name: ['Zone" OR *']}), "watchguard")
+    site = load_site_config(_site_file(tmp_path, "watchguard", {name: ["Externe"], "note": "http://x/y?z=1"}), "watchguard")
+    assert site["parameters"][name] == ["Externe"]
