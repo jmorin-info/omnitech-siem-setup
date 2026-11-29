@@ -54,13 +54,13 @@
           "widgets": [
             {"title": "Volume et dernier message par entrée (24 h)", "type": "terms", "scope": "all", "field": "gl2_source_input", "series": ["count()", "latest(timestamp)"], "range": 86400, "pos": [1, 1, 6, 4]},
             {"title": "Volume et dernier message par émetteur (24 h)", "type": "terms", "scope": "all", "field": "source", "series": ["count()", "latest(timestamp)"], "limit": 30, "range": 86400, "pos": [7, 1, 6, 4]},
-            {"title": "Volume par entrée (7 j)", "type": "timeline", "scope": "all", "split": "gl2_source_input", "range": 604800, "pos": [1, 5, 12, 4]},
+            {"title": "Volume par entrée (24 h)", "type": "timeline", "scope": "all", "split": "gl2_source_input", "range": 86400, "pos": [1, 5, 12, 4]},
             {"title": "Volume par type de source (24 h)", "type": "terms", "scope": "all", "field": "event_source", "series": ["count()", "latest(timestamp)"], "range": 86400, "pos": [1, 9, 4, 4]},
             {"title": "Messages non normalisés par entrée (24 h)", "type": "terms", "scope": "all", "field": "gl2_source_input", "query": "NOT _exists_:event_source", "range": 86400, "pos": [5, 9, 4, 4], "may_be_empty": "tous les messages reçus sont normalisés"},
             {"title": "Canaux Windows collectés", "type": "terms", "requires": ["windows"], "field": "channel", "range": 86400, "pos": [9, 9, 4, 4]},
-            {"title": "Hôtes envoyant le journal Sécurité (dernier message, 7 j)", "type": "terms", "requires": ["windows_security"], "field": "host", "series": ["count()", "latest(timestamp)"], "limit": 50, "range": 604800, "pos": [1, 13, 4, 4]},
-            {"title": "Hôtes envoyant Sysmon (dernier message, 7 j)", "type": "terms", "requires": ["sysmon"], "field": "host", "series": ["count()", "latest(timestamp)"], "limit": 50, "range": 604800, "pos": [5, 13, 4, 4]},
-            {"title": "Hôtes envoyant les autres journaux Windows (7 j)", "type": "terms", "requires": ["windows"], "field": "host", "series": ["count()", "latest(timestamp)"], "limit": 50, "range": 604800, "pos": [9, 13, 4, 4]},
+            {"title": "Hôtes envoyant le journal Sécurité (dernier message, 24 h)", "type": "terms", "requires": ["windows_security"], "field": "host", "series": ["count()", "latest(timestamp)"], "limit": 50, "range": 86400, "pos": [1, 13, 4, 4]},
+            {"title": "Hôtes envoyant Sysmon (dernier message, 24 h)", "type": "terms", "requires": ["sysmon"], "field": "host", "series": ["count()", "latest(timestamp)"], "limit": 50, "range": 86400, "pos": [5, 13, 4, 4]},
+            {"title": "Hôtes envoyant les autres journaux Windows (24 h)", "type": "terms", "requires": ["windows"], "field": "host", "series": ["count()", "latest(timestamp)"], "limit": 50, "range": 86400, "pos": [9, 13, 4, 4]},
             {"title": "Derniers messages reçus (toutes entrées)", "type": "messages", "scope": "all", "fields": ["timestamp", "source", "gl2_source_input", "event_source", "message"], "range": 3600, "pos": [1, 17, 12, 5]}
           ]
         },
@@ -266,7 +266,7 @@
             {"title": "Abus coffre Vaultwarden (7j)", "pos": [1, 17, 3, 2], "range": 604800, "query": "alert_tag:vault_admin_abuse", "description": "Sondes/brute-force sur le panneau admin du coffre de mots de passe (T1110). Tout pic = tentative d'accès au coffre, à investiguer en priorité.", "type": "count", "viz": "numeric"},
             {"title": "Vulns KEV exploitées (parc)", "pos": [4, 17, 3, 2], "query": "alert_tag:vuln_kev", "description": "Hôtes exposés à une CVE activement EXPLOITÉE (catalogue CISA KEV). File de patch prioritaire (détail page Vulnérabilités).", "type": "count", "viz": "numeric"},
             {"title": "Abus coffre Vaultwarden - sources (7j)", "pos": [7, 17, 6, 3], "range": 604800, "query": "alert_tag:vault_admin_abuse", "description": "IP à l'origine des sondes sur l'admin du coffre. À bloquer si externe / non légitime.", "type": "terms", "field": "src_ip", "limit": 15, "viz": "table"},
-            {"title": "Matrice ATT&CK — détections par tactique (30j)", "pos": [1, 20, 12, 5], "range": 2592000, "query": "_exists_:mitre_tactic", "description": "Couverture ATT&CK : volume de détections par TACTIQUE sur 30j (les phases de la kill-chain). Une tactique absente/à 0 = angle mort de détection à combler. Détail par technique : onglet OMS-XDR.", "type": "terms", "field": "mitre_tactic", "limit": 14, "series": ["count()", "card(mitre_technique)", "card(host)", "card(user)"], "viz": "table"}
+            {"title": "Matrice ATT&CK — détections par tactique (7 j)", "pos": [1, 20, 12, 5], "range": 604800, "query": "_exists_:mitre_tactic", "description": "Couverture ATT&CK : volume de détections par TACTIQUE sur 30j (les phases de la kill-chain). Une tactique absente/à 0 = angle mort de détection à combler. Détail par technique : onglet OMS-XDR.", "type": "terms", "field": "mitre_tactic", "limit": 14, "series": ["count()", "card(mitre_technique)", "card(host)", "card(user)"], "viz": "table"}
           ]
         },
         {

@@ -12,7 +12,8 @@ STREAM_CAP = {"OMNI - FortiGate": "fortigate", "OMNI - Windows Security": "windo
               "OMNI - Aruba": "aruba", "OMNI - Linux": "linux", "OMNI - FortiClient EMS": "fortiems"}
 SERIES = re.compile(r"(count)\(\)|(card|latest|max|min|avg|sum)\(([A-Za-z_][A-Za-z0-9_.]*)\)")
 # Réparations : widgets trop lourds (délai dépassé quand l'onglet s'exécute en entier)
-REPAIRS = {("Hunting", "Nouveaux hôtes - 1re apparition récente (30j)"): {"range": 604800, "title": "Nouveaux hôtes - 1re apparition récente (7 j)"}}
+REPAIRS = {("Hunting", "Nouveaux hôtes - 1re apparition récente (30j)"): {"range": 604800, "title": "Nouveaux hôtes - 1re apparition récente (7 j)"},
+           ("Direction", "Matrice ATT&CK — détections par tactique (30j)"): {"range": 604800, "title": "Matrice ATT&CK — détections par tactique (7 j)"}}
 PAGE_RANGE = {"Investigation": 3600}
 
 view_doc, streams_doc, out_pages, out_fields = sys.argv[1:5]
