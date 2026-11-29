@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "site": {
+    "name": "Exemple (RMM NinjaOne en lecture seule, postes Windows)",
+    "modules": ["ninjaone"],
+    "sources": ["windows_security", "sysmon", "windows", "inventory"],
+    "features": ["detections"],
+    "dashboards": {"soc": "000000000000000000000000"}
+  },
+  "integrations": {
+    "ninjaone": {
+      "parameters": {
+        "instance": "eu.ninjarmm.com",
+        "organisations": [],
+        "correlation_enabled": false,
+        "edr": [{"query": "event_source:eset", "field": "eset_hostname"}]
+      },
+      "secrets": {"api": "/etc/omni-siem/secrets/ninjaone/api", "graylog": "/etc/omni-siem/secrets/ninjaone/graylog"},
+      "inputs": {"gelf": "000000000000000000000000"},
+      "dashboards": {}
+    }
+  }
+}

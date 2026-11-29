@@ -3,21 +3,57 @@
   "schema_version": 1,
   "notification": "OMNI - Triage (mail critique)",
   "sources": {
-    "windows_security": {"stream": "OMNI - Windows Security"},
-    "windows_autres": {"stream": "OMNI - Windows autres"},
-    "sysmon": {"stream": "OMNI - Sysmon"},
-    "watchguard": {"stream": "OMNI integration - WatchGuard Firebox"},
-    "m365": null
+    "windows_security": {
+      "stream": "OMNI - Windows Security"
+    },
+    "windows_autres": {
+      "stream": "OMNI - Windows autres"
+    },
+    "sysmon": {
+      "stream": "OMNI - Sysmon"
+    },
+    "watchguard": {
+      "stream": "OMNI integration - WatchGuard Firebox"
+    },
+    "m365": null,
+    "ninjaone": {
+      "stream": "OMNI integration - NinjaOne"
+    }
   },
-  "ti": {"actif": true},
+  "ti": {
+    "actif": true
+  },
   "parametres": {
-    "comptes_replication": ["dc01$", "dc02$", "msol_0123456789ab"],
-    "hotes_tier0": ["dc01", "dc02"],
-    "reseaux_internes": ["198.51.100.0/24"],
-    "pays_attendus": ["fra"],
-    "exclusions_services": ["\\program files\\exemple-agent\\"],
-    "exclusions_taches": ["\\exemple\\tache-legitime"],
-    "lecteurs_lsass_chemins": ["c:\\program files\\exemple\\"],
-    "lecteurs_lsass_masques": ["0x1410"]
+    "comptes_replication": [
+      "dc01$",
+      "dc02$",
+      "msol_0123456789ab"
+    ],
+    "hotes_tier0": [
+      "dc01",
+      "dc02"
+    ],
+    "reseaux_internes": [
+      "198.51.100.0/24"
+    ],
+    "pays_attendus": [
+      "fra"
+    ],
+    "exclusions_services": [
+      "\\program files\\exemple-agent\\"
+    ],
+    "exclusions_taches": [
+      "\\exemple\\tache-legitime"
+    ],
+    "lecteurs_lsass_chemins": [
+      "c:\\program files\\exemple\\"
+    ],
+    "lecteurs_lsass_masques": [
+      "0x1410"
+    ],
+    "ninja_scripts_connus": [
+      "exemple - inventaire logiciels",
+      "exemple - nettoyage disque"
+    ]
   }
 }

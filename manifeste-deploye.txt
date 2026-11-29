@@ -114,6 +114,10 @@
 /etc/systemd/system/omni-ndr-scan.service	deploye/systemd/omni-ndr-scan.service
 /etc/systemd/system/omni-ndr-scan.service.d/hardening.conf	deploye/systemd/omni-ndr-scan.service.d/hardening.conf
 /etc/systemd/system/omni-ndr-scan.timer	deploye/systemd/omni-ndr-scan.timer
+/etc/systemd/system/omni-ninjaone-correl.service	deploye/systemd/omni-ninjaone-correl.service
+/etc/systemd/system/omni-ninjaone-correl.timer	deploye/systemd/omni-ninjaone-correl.timer
+/etc/systemd/system/omni-ninjaone-fetch.service	deploye/systemd/omni-ninjaone-fetch.service
+/etc/systemd/system/omni-ninjaone-fetch.timer	deploye/systemd/omni-ninjaone-fetch.timer
 /etc/systemd/system/omni-postboot-check.service	deploye/systemd/omni-postboot-check.service
 /etc/systemd/system/omni-postboot-check.service.d/hardening.conf	deploye/systemd/omni-postboot-check.service.d/hardening.conf
 /etc/systemd/system/omni-self-health.service	deploye/systemd/omni-self-health.service
@@ -228,6 +232,7 @@
 /usr/local/sbin/omni-ndr-exfil	deploye/sbin/omni-ndr-exfil
 /usr/local/sbin/omni-ndr-lateral	deploye/sbin/omni-ndr-lateral
 /usr/local/sbin/omni-ndr-scan	deploye/sbin/omni-ndr-scan
+/usr/local/sbin/omni-ninjaone-fetch	deploye/sbin/omni-ninjaone-fetch
 /usr/local/sbin/omni-postboot-check	deploye/sbin/omni-postboot-check
 /usr/local/sbin/omni-self-health	deploye/sbin/omni-self-health
 /usr/local/sbin/omni-siem-coherence	deploye/sbin/omni-siem-coherence
