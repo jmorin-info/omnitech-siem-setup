@@ -329,3 +329,24 @@ def test_health_never_aggregates_thirty_days_over_every_source(api, monkeypatch)
     status = {item["k"]: item["status"] for item in result["integrations"]}
     assert status.get("fortigate") == "ok"
     assert all(v == "missing" for k, v in status.items() if k != "fortigate")
+
+
+def test_slow_reading_is_served_from_memory_while_it_refreshes(api):
+    spec = importlib.util.spec_from_file_location("swr_api", api.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    calls = []
+
+    def slow_reading():
+        calls.append(1)
+        time.sleep(0.3)
+        return {"n": len(calls)}
+
+    reading = fresh.cached_swr(0.05, 60)(slow_reading)
+    assert reading() == {"n": 1}
+    time.sleep(0.1)
+    started = time.time()
+    assert reading() == {"n": 1} and time.time() - started < 0.1
+    time.sleep(0.6)
+    assert reading() == {"n": 2}
+
