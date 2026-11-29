@@ -353,3 +353,42 @@ def test_cli_plan_and_validate(tmp_path):
     assert subprocess.run(cli + ["validate"], capture_output=True, text=True).returncode == 0
     refused = subprocess.run(cli + ["plan", "--apply", "--site-config", str(PME)], capture_output=True, text=True)
     assert refused.returncode != 0
+
+
+class _SystemctlStub:
+    """systemctl simulé (racine système) : enable --now réussit ou non selon « broken »."""
+    simulate = False
+
+    def __init__(self, broken=()):
+        self.calls, self.broken, self.active = [], set(broken), set()
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        verb, unit = argv[1], argv[-1]
+        if verb == "enable" and unit not in self.broken:
+            self.active.add(unit)
+        elif verb == "disable":
+            self.active.discard(unit)
+        elif verb in ("is-active", "is-enabled"):
+            return 0 if unit in self.active else 3
+        return 1 if unit in self.broken else 0
+
+
+def test_apply_reloads_systemd_enables_timers_and_reports_real_state(tmp_path):
+    root = tmp_path / "root"
+    _secret(root)
+    timer = root / "etc/systemd/system/omni-fortidhcp-fetch.timer"
+    timer.parent.mkdir(parents=True)
+    timer.write_text("[Timer]\n", encoding="utf-8")
+    stub = _SystemctlStub()
+    report = mod.apply(MULTISITE, root=root, state_dir=tmp_path / "etat", apply=True, runner=stub)
+    assert stub.calls[0] == ["systemctl", "daemon-reload"]
+    assert stub.calls[1] == ["systemctl", "enable", "--now", "omni-fortidhcp-fetch.timer"]
+    assert report["timers"] == [{"timer": "omni-fortidhcp-fetch.timer", "action": "enable", "rc": 0, "ok": True,
+                                 "etat": "actif, activé"}] and report["timer_failures"] == []
+    broken = _SystemctlStub(broken={"omni-fortidhcp-fetch.timer"})
+    report = mod.apply(MULTISITE, root=root, state_dir=tmp_path / "etat", apply=True, runner=broken)
+    assert report["timer_failures"] == ["omni-fortidhcp-fetch.timer"]
+    timer.unlink()
+    report = mod.apply(MULTISITE, root=root, state_dir=tmp_path / "etat", apply=True, runner=_SystemctlStub())
+    assert report["timer_failures"] == ["omni-fortidhcp-fetch.timer"] and "unité absente" in report["timers"][0]["etat"]

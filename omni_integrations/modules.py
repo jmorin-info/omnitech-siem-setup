@@ -651,15 +651,39 @@ def apply(site_path=SITE_CONFIG, *, root="/", catalog_root=CATALOG, repo_root=No
                  "date": journal["date"], "transaction": journal["transaction"]}, sort_keys=True) + "\n")
         elif kind == "marker":
             _marker_path(root, obj).unlink(missing_ok=True)
-    for kind, obj, action in changes:
-        if kind == "timer" and _under(root, "/etc/systemd/system/" + obj).is_file():
-            journal["timers"].append({"timer": obj, "action": action})
-            runner(["systemctl", action, "--now", obj])
+    report["timers"] = _apply_timers([(o, a) for k, o, a in changes if k == "timer"], root, runner, journal)
+    report["timer_failures"] = [t["timer"] for t in report["timers"] if not t["ok"]]
     state = _state_dir(root, state_dir)
     _write_atomic(state / "transactions" / (journal["transaction"] + ".json"), json.dumps(journal, indent=2) + "\n", 0o600)
     report["transaction"] = journal["transaction"]
     report["commands"] = runner.calls
     return report
+
+
+def _apply_timers(timer_changes, root, runner, journal):
+    """daemon-reload, enable/disable --now, puis état réel de chaque timer (jamais un simple recopiage du plan)."""
+    results, present = [], []
+    for timer, action in timer_changes:
+        if _under(root, "/etc/systemd/system/" + timer).is_file():
+            present.append((timer, action))
+        elif action == "enable":  # un timer absent à désactiver n'a rien à faire
+            results.append({"timer": timer, "action": action, "rc": None, "ok": False,
+                            "etat": "unité absente : lancer omni-deploy deploy systemd --apply puis modules apply"})
+    if present:
+        runner(["systemctl", "daemon-reload"])
+    simulated = getattr(runner, "simulate", False)
+    for timer, action in present:
+        journal["timers"].append({"timer": timer, "action": action})
+        rc = runner(["systemctl", action, "--now", timer])
+        if simulated:
+            results.append({"timer": timer, "action": action, "rc": rc, "ok": True, "etat": "simulation"})
+            continue
+        active = runner(["systemctl", "is-active", "--quiet", timer]) == 0
+        enabled = runner(["systemctl", "is-enabled", "--quiet", timer]) == 0
+        wanted = action == "enable"
+        results.append({"timer": timer, "action": action, "rc": rc, "ok": rc == 0 and active == wanted and enabled == wanted,
+                        "etat": ("actif" if active else "inactif") + ", " + ("activé" if enabled else "désactivé")})
+    return results
 
 
 def rollback(transaction, *, root="/", state_dir=None, apply=False, runner=None):
