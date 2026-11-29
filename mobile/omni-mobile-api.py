@@ -1716,14 +1716,23 @@ def get_health():
     dark.sort(key=lambda d: -d["hours"])
     # Référentiel des sources ATTENDUES : detecte une integration entiere qui decroche
     # (ok/stale/missing), distinct du go-dark par hote. Seuil de fraicheur par source (min).
-    ires = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-30d"}}},
-        "aggs": {"src": {"terms": {"field": "event_source", "size": 50},
-                         "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+    # Les sources vues sur 24 h sont connues par l'agrégation ci-dessus (même maximum) ; seules
+    # les autres sont cherchées sur 30 jours, filtrées par nom. L'ancienne agrégation de 30 jours
+    # sur tout omni-* coûtait ~10 s à chaque appel et faisait tourner la console à chaque actualisation.
+    expected = _site_expected_sources()
     seen_last = {b["key"]: (b.get("last", {}) or {}).get("value")
-                 for b in ires.get("aggregations", {}).get("src", {}).get("buckets", [])}
+                 for b in ag.get("src", {}).get("buckets", [])}
+    absent = sorted(s for s in expected if not seen_last.get(s))
+    if absent:
+        ires = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [
+            {"range": {"timestamp": {"gte": "now-30d"}}}, {"terms": {"event_source": absent}}]}},
+            "aggs": {"src": {"terms": {"field": "event_source", "size": len(absent)},
+                             "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+        for b in ires.get("aggregations", {}).get("src", {}).get("buckets", []):
+            seen_last[b["key"]] = (b.get("last", {}) or {}).get("value")
     now_ms = time.time() * 1000
     integrations = []
-    for src, thr in _site_expected_sources().items():
+    for src, thr in expected.items():
         last = seen_last.get(src)
         if not last:
             integrations.append({"k": src, "status": "missing", "age_min": None, "threshold_min": thr})
