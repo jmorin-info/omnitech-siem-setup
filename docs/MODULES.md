@@ -196,3 +196,34 @@ Deux canaux au choix du site, cumulables ; tout passe par `/usr/local/sbin/omni-
 4. Tests : `tests/test_modules.py` valide le manifeste sans rien ajouter ; ajouter les tests du collecteur (réponses
    d'API synthétiques, aucune écriture vers l'API).
 5. Une section dans ce document (§8).
+
+## Module ninjaone (RMM NinjaOne, API v2 en lecture seule)
+
+Statut `preview`, révision 1. Source `ninjaone`, stream `OMNI integration - NinjaOne`, index set `omni-ninjaone`.
+
+- **Collecteur** `omni-ninjaone-fetch` (stdlib Python) : jeton OAuth2 *client credentials* (scope `monitoring`) gardé en
+  mémoire ; seules requêtes vers NinjaOne : `POST /ws/oauth/token` puis `GET /v2/...` (organisations, `devices-detailed`,
+  `alerts`, `activities`, `queries/os-patches`, `software-patches`, `os-patch-installs`, `software-patch-installs`,
+  `antivirus-status`, `antivirus-threats`, `device-health`). Pagination `after` / curseur, curseur incrémental des
+  activités (identifiant), 429/5xx : nouvel essai avec `Retry-After`. Sortie GELF HTTP locale (`gelf_url`),
+  `event_source=ninjaone`, `host_name` = nom court en minuscules, champs `ninja_*` (`ninja_record_type` : device, alert,
+  activity, patch, patch_install, av_status, av_threat, health, correlation, collecte). Tables
+  `/etc/graylog/lookup/omni-ninjaone-appareils.csv` et `omni-ninjaone-activites.csv` (`cle,valeur`), état dans
+  `/var/lib/omni-ninjaone` (0600).
+- **Unités** : `omni-ninjaone-fetch.timer` (15 min ; inventaire complet toutes les `inventaire_minutes`) et
+  `omni-ninjaone-correl.timer` (1 h, si `correlation_enabled`), conditionnées au seul marqueur `modules.d/ninjaone.enabled` : module **opt-in**, inactif tant que
+  `site.modules` ne le cite pas, y compris sur un site historique (rien n'est posé ni démarré).
+- **Corrélations** (API Graylog en lecture, secret `graylog`) : `gere_sans_siem` (géré par NinjaOne, muet dans le SIEM),
+  `siem_sans_ninja` (+ `ninja_serveur`), `activite_admin_connue` (script/installation NinjaOne suivi de Sysmon 1 / 4688 /
+  7045 sur le même hôte : `ninja_admin_connu=true`, `ninja_explication`), `correctif_kev` (machines KEV de l'index de
+  veille × correctifs en attente), `av_degrade`, `sans_edr` (paramètre `edr`). Une corrélation (type, hôte, clé) au plus
+  une fois par 24 h.
+- **Détections** (catalogue de site, rodage) : `ninja-serveur-sans-agent`, `ninja-script-inconnu` (paramètre
+  `ninja_scripts_connus` de `/etc/omni-siem/detections.json`), `ninja-hors-ligne-long`.
+- **Dashboard** `OMNI - NinjaOne - Parc et corrélations` (4 pages) : `omni-integrations dashboards --module ninjaone`.
+- **Objets Graylog** : `omni-ninjaone-fetch provisionner [--appliquer] --jeton-fichier <jeton admin 0600>` crée l'index
+  set et le stream (par nom, IDs enregistrés) ; `omni-ninjaone-fetch retirer --appliquer` les supprime par ID (index
+  conservés).
+- **Simulation** : `omni-ninjaone-fetch collecter --simuler` / `correler --simuler` (réponses
+  `integrations/ninjaone/exemples-api.json`, aucun appel réseau, aucune écriture).
+- Exemple de site : `integrations/profiles/site-ninjaone.example.json` ; tests : `tests/test_ninjaone.py`.

@@ -3,6 +3,7 @@
   "description": "Capacités d'un site : sources de journaux et fonctions SOC. Le socle des dashboards (integrations/socle) et la console /soc/ n'affichent que ce que la configuration du site active (clé site de /etc/omni-siem/integrations.json). Sans clé site, tout reste actif (comportement historique).",
   "common_fields": ["event_source", "host", "alert_tag", "event_id", "event_action", "event_category", "user", "src_ip", "dest_ip"],
   "sources": {
+    "ninjaone": {"title": "RMM NinjaOne (API en lecture seule)", "module": "ninjaone", "event_source": ["ninjaone"], "streams": ["OMNI integration - NinjaOne"], "expected_minutes": 60, "fields": ["host_name", "ninja_record_type", "ninja_device_id"]},
     "windows_security": {
       "title": "Windows - journal Sécurité",
       "event_source": ["windows_security"],

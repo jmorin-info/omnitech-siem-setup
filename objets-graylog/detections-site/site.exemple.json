@@ -3,6 +3,7 @@
   "schema_version": 1,
   "notification": "OMNI - Triage (mail critique)",
   "sources": {
+    "ninjaone": {"stream": "OMNI integration - NinjaOne"},
     "windows_security": {"stream": "OMNI - Windows Security"},
     "windows_autres": {"stream": "OMNI - Windows autres"},
     "sysmon": {"stream": "OMNI - Sysmon"},
@@ -11,6 +12,7 @@
   },
   "ti": {"actif": true},
   "parametres": {
+    "ninja_scripts_connus": ["exemple - inventaire logiciels", "exemple - nettoyage disque"],
     "comptes_replication": ["dc01$", "dc02$", "msol_0123456789ab"],
     "hotes_tier0": ["dc01", "dc02"],
     "reseaux_internes": ["198.51.100.0/24"],
