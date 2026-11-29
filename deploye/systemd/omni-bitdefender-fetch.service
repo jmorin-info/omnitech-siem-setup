@@ -1,0 +1,15 @@
+[Unit]
+Description=OMNI - Bitdefender GravityZone : relevé API en lecture (postes, protection, quarantaine, incidents)
+# Module bitdefender (docs/MODULES.md) : actif si le site l'active ou sans modules.d (site historique).
+ConditionPathExists=|/etc/omni-siem/modules.d/bitdefender.enabled
+ConditionPathExists=|!/etc/omni-siem/modules.d
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+# Clé API lue dans $CREDENTIALS_DIRECTORY/api (jamais en argument ni en variable d'environnement).
+# Chemin surchargé par le site : drop-in LoadCredential=api:<chemin>.
+LoadCredential=api:/etc/omni-siem/secrets/bitdefender/api
+ExecStart=/usr/local/sbin/omni-bitdefender fetch
+TimeoutStartSec=20min
+Nice=10

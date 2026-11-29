@@ -22,6 +22,13 @@
 /etc/systemd/system/omni-backup-config.service	deploye/systemd/omni-backup-config.service
 /etc/systemd/system/omni-backup-config.service.d/50-depot-reference.conf	deploye/systemd/omni-backup-config.service.d/50-depot-reference.conf
 /etc/systemd/system/omni-backup-config.timer	deploye/systemd/omni-backup-config.timer
+/etc/systemd/system/omni-bitdefender-correlate.service	deploye/systemd/omni-bitdefender-correlate.service
+/etc/systemd/system/omni-bitdefender-correlate.service.d/hardening.conf	deploye/systemd/omni-bitdefender-correlate.service.d/hardening.conf
+/etc/systemd/system/omni-bitdefender-correlate.timer	deploye/systemd/omni-bitdefender-correlate.timer
+/etc/systemd/system/omni-bitdefender-fetch.service	deploye/systemd/omni-bitdefender-fetch.service
+/etc/systemd/system/omni-bitdefender-fetch.service.d/hardening.conf	deploye/systemd/omni-bitdefender-fetch.service.d/hardening.conf
+/etc/systemd/system/omni-bitdefender-fetch.timer	deploye/systemd/omni-bitdefender-fetch.timer
+/etc/systemd/system/omni-bitdefender-push.service	deploye/systemd/omni-bitdefender-push.service
 /etc/systemd/system/omni-cert-check.service	deploye/systemd/omni-cert-check.service
 /etc/systemd/system/omni-cert-check.service.d/hardening.conf	deploye/systemd/omni-cert-check.service.d/hardening.conf
 /etc/systemd/system/omni-cert-check.timer	deploye/systemd/omni-cert-check.timer
@@ -203,6 +210,7 @@
 /usr/local/sbin/omni-alert-digest	triage/omni-alert-digest
 /usr/local/sbin/omni-alert-lot	deploye/sbin/omni-alert-lot
 /usr/local/sbin/omni-alert-triage	triage/omni-alert-triage
+/usr/local/sbin/omni-bitdefender	deploye/sbin/omni-bitdefender
 /usr/local/sbin/omni-cert-check	deploye/sbin/omni-cert-check
 /usr/local/sbin/omni-cert-renew	deploye/sbin/omni-cert-renew
 /usr/local/sbin/omni-collect-health	deploye/sbin/omni-collect-health

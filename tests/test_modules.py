@@ -248,7 +248,7 @@ def test_deploy_engine_skips_files_of_inactive_modules(tmp_path):
     listed, deployer = targets()
     assert "/usr/local/sbin/omni-fortidhcp-fetch" not in listed
     assert "/etc/systemd/system/omni-fortidhcp-fetch.service" not in listed
-    assert {s["module"] for s in deployer.module_skipped} == {"fortigate"}
+    assert {s["module"] for s in deployer.module_skipped} == {"fortigate", "bitdefender"}
     # Un fichier déjà présent reste suivi (mis à jour, jamais supprimé) ; un site historique déploie tout.
     present = root / "usr/local/sbin/omni-fortidhcp-fetch"
     present.parent.mkdir(parents=True)
