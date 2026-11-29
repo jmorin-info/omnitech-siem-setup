@@ -15,7 +15,10 @@ historiques sont adoptés.
 1. **Un module = un dossier** `integrations/<id>/` avec `manifest.json` (+ `fixtures.json` si le module a un analyseur).
    Tout ce que le module installe est déclaré dans le manifeste.
 2. **Activation par la configuration de site**, jamais par le code : clé `site.modules` de
-   `/etc/omni-siem/integrations.json`. Sans cette clé (site historique), **tous les modules restent actifs**, comme avant.
+   `/etc/omni-siem/integrations.json`. Sans cette clé (site historique), seuls les **modules antérieurs au contrat**
+   (`fortigate`, `eset`, `watchguard`, `unifi`, `paloalto`, liste `PRE_CONTRACT_MODULES`) et ceux au statut `legacy`
+   restent actifs, comme avant. **Tout nouveau module est opt-in** (`bitdefender`, `ninjaone`, futurs) : inactif tant que
+   `site.modules` ne le cite pas, fichiers non posés par `omni-deploy`, unités qui ne démarrent pas.
 3. **Module absent ou non configuré = rien ne casse** : unités systemd conditionnées, streams, dashboards, détections et
    pages de console non publiés, contrôles qui répondent « non configuré » au lieu d'échouer.
 4. **Aucune valeur de client dans le dépôt** (nom, IP, ID Graylog, URL de tenant, secret). Exemples fictifs seulement.
@@ -90,14 +93,17 @@ configuré ». Sans `--api` : les contrôles Graylog répondent « non vérifié
 
 - Nommage : `omni-<id>-<rôle>.service|.timer`, exécutable `/usr/local/sbin/omni-<id>-<rôle>`, défauts sans secret dans
   `/etc/default/omni-<id>-<rôle>`.
-- Condition obligatoire dans chaque `.service` d'un module (vérifiée par les tests) :
-
-  ```ini
-  ConditionPathExists=|/etc/omni-siem/modules.d/<id>.enabled
-  ConditionPathExists=|!/etc/omni-siem/modules.d
-  ```
-
-  L'unité démarre si le module est activé, ou si le site n'a pas encore de `modules.d` (site historique).
+- Condition obligatoire dans chaque `.service` d'un module (vérifiée par les tests, selon le module) :
+  - module antérieur au contrat ou `legacy` (repli « site historique ») :
+    ```ini
+    ConditionPathExists=|/etc/omni-siem/modules.d/<id>.enabled
+    ConditionPathExists=|!/etc/omni-siem/modules.d
+    ```
+  - **nouveau module (opt-in)** : le seul marqueur, aucune condition `|` :
+    ```ini
+    ConditionPathExists=/etc/omni-siem/modules.d/<id>.enabled
+    ```
+    L'unité ne démarre que si `modules apply` a écrit le marqueur, donc seulement si `site.modules` cite le module.
 - Secrets : `LoadCredential=api:/etc/omni-siem/secrets/<id>/api`, lu dans `$CREDENTIALS_DIRECTORY/api`.
 - `omni-deploy` ne pose pas les fichiers d'un module inactif (avertissement dans le plan, clé `module_skipped`) ; un
   fichier déjà présent reste mis à jour et n'est jamais supprimé par `deploy`.
@@ -132,7 +138,42 @@ tables `omni-<id>-*`. Un retour arrière retire ses propres objets par ID ou par
 | `watchguard` | 2 | preview | analyseur Fireware, Content Pack, 3 vues, pages, `derived_fields` TI |
 | `fortigate` | 2 | legacy | entrées FortiAnalyzer (07), index set et stream (10), règles et pipeline (12), collecteur DHCP facultatif (56, `omni-fortidhcp-fetch`) |
 | `eset` | 2 | legacy | entrée syslog, stream et index set ESET (52) ; règles `omni-eset-*` dans le pipeline partagé « OMNI - Sources externes » |
+| `fortimanager` | 2 | legacy | entrées brutes TCP/UDP, en-tête RFC 5424 et date FortiManager (`HH:MM:SS:mmmZ`) corrigés par `omni-fmg-00-raw-header`, stream, index set et pipeline « OMNI - FortiManager » (63) |
+| `bitdefender` | 2 | preview | EDR GravityZone : récepteur Event Push (HTTPS + jeton) et/ou relevé API en lecture (`omni-bitdefender`), corrélations (kill-chain, pare-feu, TI, couverture EDR, incidents MDR), 12 détections, 1 vue |
 | `unifi`, `paloalto` | 1 | preview | analyseurs génériques |
+
+**FortiManager, migration d'une entrée Syslog historique.** FortiManager 7.x envoie un en-tête RFC 5424 dont la date
+est invalide (`2026-01-15T09:30:12:045Z`) : une entrée Syslog Graylog rejette chaque message (« Could not deserialize
+Syslog message ») et il est perdu. `63-fortimanager.sh` crée des entrées brutes, mais ne remplace jamais une entrée
+« FortiManager (Syslog <port>) » existante, qui occupe le même port. Migration : exporter l'entrée
+(`GET /system/inputs/<id>`), relancer `63-fortimanager.sh` pour poser les règles, arrêter l'entrée Syslog
+(`DELETE /system/inputstates/<id>`) puis créer aussitôt l'entrée brute sur le même port, vérifier l'horodatage des
+messages indexés, puis supprimer l'entrée Syslog. Retour : supprimer l'entrée brute et recréer l'entrée depuis l'export.
+Le stream est routé par `gl2_remote_ip` : il ne dépend pas de l'ID de l'entrée.
+
+### Module `bitdefender` (EDR Bitdefender GravityZone, MDR)
+Deux canaux au choix du site, cumulables ; tout passe par `/usr/local/sbin/omni-bitdefender` (Python, bibliothèque standard).
+
+| Canal | Paramètre | Unité | Secrets | Ce qui arrive |
+|---|---|---|---|---|
+| Event Push Service | `push_enabled` | `omni-bitdefender-push.service` (permanent, `DynamicUser`, à activer à la main) | `push_entete`, `tls_cert`, `tls_key` | détections (`av`, `avc`, `antiexploit`, `ransomware-mitigation`, `network-monitor`…), incidents EDR/XDR (`new-incident`, `new-extended-incident`), suivi des incidents et actions du MDR (`incident-*`), état des modules, agents |
+| API JSON-RPC (lecture) | `api_enabled` | `omni-bitdefender-fetch.timer` (15 min) | `api` | inventaire, version d'agent, signatures, politique appliquée, modules actifs, quarantaine, incidents (cloud, `getIncidentsList`) |
+| Corrélations | `correlate_enabled` | `omni-bitdefender-correlate.timer` (15 min) | aucun | kill-chain 1 h (détection + 4672 / 7045-4697 / Sysmon 10 LSASS), adresses externes vues par le pare-feu, lien alertes du tri ↔ incidents ouverts (table `omni-bitdefender-incidents`), couverture EDR quotidienne (NinjaOne, journaux Windows) |
+
+- Le récepteur vérifie l'adresse source (liste publiée par Bitdefender, surchargeable par `push_allowed_sources`), l'en-tête
+  `Authorization` (comparaison à temps constant), la taille du lot ; il répond `503` si l'entrée GELF locale est indisponible
+  (toute réponse hors 2XX est une erreur pour GravityZone ; aucun renvoi n'est documenté). Il exige un certificat valide (abonnement avec `requireValidSslCertificate`).
+- Le client API refuse toute méthode hors de sa liste de lecture **avant** l'envoi (`setPushEventSettings`, blocage, tâches,
+  quarantaine : jamais) ; il respecte l'intervalle `api_min_interval_ms` et les réponses 429.
+- Champs : `host_name` (nom court en minuscules), `user`, `src_ip`/`dest_ip`, `threat_name`, `severity`, `mitre_technique`,
+  `file_hash_*`, `process_*`, `url_domain`, champs bruts `bd_*` (`bd_event_type`, `bd_non_remediee`, `bd_protection_off`,
+  `bd_incident_*`, `bd_mdr`, `bd_correlation`…).
+- Objets Graylog : `omni-bitdefender install` (simulation) puis `--appliquer` crée l'index set `omni-bitdefender`, l'entrée
+  GELF HTTP `127.0.0.1:12215`, le stream « OMNI integration - Bitdefender GravityZone » et la table ; `--retour --appliquer`
+  les supprime par ID (index conservés). Détections : catalogue `objets-graylog/detections-site/` (`bd-*`, `ti-bd-*`), créées
+  par `omni-site-detections` si le site déclare la source `bitdefender` dans `/etc/omni-siem/detections.json`.
+- Coexistence ESET / Bitdefender : chaque site n'active que son EDR dans `site.modules` ; les deux modules n'ont aucun objet commun.
+- Profil d'exemple : `integrations/profiles/site-pme-bitdefender.example.json`. Tests : `tests/test_bitdefender.py`.
 
 ## 9. Déployer sur un nouvel environnement
 

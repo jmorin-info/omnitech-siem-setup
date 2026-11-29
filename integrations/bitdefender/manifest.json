@@ -1,0 +1,159 @@
+{
+  "schema_version": 2,
+  "id": "bitdefender",
+  "name": "EDR Bitdefender GravityZone",
+  "summary": "Détections, incidents EDR/XDR et suivi MDR de Bitdefender GravityZone reçus par l'Event Push Service (récepteur HTTPS à jeton) et/ou relevés par l'API JSON-RPC en lecture seule ; normalisation, corrélations avec Windows/Sysmon, pare-feu, threat intel, inventaire et tri.",
+  "revision": 1,
+  "status": "preview",
+  "compat": {"omni_siem_min": "2026-11-29", "graylog": ">=7.0,<8.0"},
+  "depends": [],
+  "conflicts": [],
+  "provides": {"sources": ["bitdefender"], "features": []},
+  "site_config": {
+    "schema": {
+      "deployment": {"type": "string", "default": "cloud", "pattern": "^(cloud|onpremise)$", "description": "GravityZone Cloud ou on-premise (la liste des incidents par l'API n'existe que dans le cloud)."},
+      "api_enabled": {"type": "boolean", "default": false, "description": "Active le relevé par l'API JSON-RPC (omni-bitdefender-fetch.timer, toutes les 15 min)."},
+      "api_url": {"type": "string", "default": "", "pattern": "^(https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?)?$", "description": "URL d'accès de l'API (Mon compte > API Control Center), par exemple https://cloud.gravityzone.example/api."},
+      "api_key_type": {"type": "string", "default": "personnelle", "pattern": "^(personnelle|service)$", "description": "personnelle = authentification Basic (clé suivie de « : ») documentée par Bitdefender ; service = en-tête X-API-Key (à vérifier sur la console)."},
+      "api_services": {"type": "list", "default": ["network", "quarantine", "incidents"], "description": "Relevés effectués : network (inventaire, état de protection, politique), quarantine, incidents."},
+      "api_min_interval_ms": {"type": "integer", "default": 250, "description": "Intervalle minimal entre deux appels (limite publiée : 10 requêtes/s par clé)."},
+      "push_enabled": {"type": "boolean", "default": false, "description": "Active le récepteur HTTPS de l'Event Push Service (omni-bitdefender-push.service)."},
+      "push_bind": {"type": "string", "default": "0.0.0.0", "pattern": "^[0-9a-fA-F.:]+$", "description": "Adresse d'écoute du récepteur."},
+      "push_port": {"type": "integer", "default": 8443, "description": "Port HTTPS du récepteur (exposé au cloud Bitdefender par NAT)."},
+      "push_allowed_sources": {"type": "list", "default": [], "description": "Adresses ou réseaux autorisés à pousser ; vide = liste publiée par Bitdefender embarquée dans le collecteur."},
+      "push_max_body_mb": {"type": "integer", "default": 20, "description": "Taille maximale d'un lot addEvents."},
+      "gelf_port": {"type": "integer", "default": 12215, "description": "Port de l'entrée GELF HTTP locale (127.0.0.1) du module."},
+      "retention_indices": {"type": "integer", "default": 365, "description": "Nombre d'indices quotidiens conservés pour l'index set omni-bitdefender."},
+      "correlate_enabled": {"type": "boolean", "default": true, "description": "Active les corrélations (omni-bitdefender-correlate.timer, toutes les 15 min)."},
+      "correlation_window_min": {"type": "integer", "default": 60, "description": "Fenêtre de la kill-chain (détection Bitdefender + signal Windows/Sysmon sur le même poste)."},
+      "opensearch_url": {"type": "string", "default": "http://127.0.0.1:9200", "description": "OpenSearch local, recherches en lecture seule (_search)."},
+      "indices": {"type": "string", "default": "graylog_*,omni-*", "description": "Index interrogés par les corrélations."},
+      "triage_indices": {"type": "string", "default": "omni-interne*", "description": "Index des décisions du tri (lien alertes SIEM <-> incidents ouverts)."},
+      "windows_host_fields": {"type": "list", "default": ["source", "winlogbeat_winlog_computer_name"], "description": "Champs qui portent le nom du poste dans les journaux Windows/Sysmon."},
+      "killchain_signals": {"type": "list", "default": [], "description": "Signaux nom|requête Lucene ; vide = connexion admin (4672), création de service (7045/4697), lecture LSASS (Sysmon 10)."},
+      "firewall_query": {"type": "string", "default": "event_source:(watchguard OR fortigate)", "description": "Requête des journaux du pare-feu du site."},
+      "inventory_sources": {"type": "list", "default": [], "description": "Inventaires nom|requête|champ hôte ; vide = NinjaOne (event_source:ninjaone) et journaux Windows."},
+      "coverage_exclusions": {"type": "list", "default": [], "description": "Expressions régulières de postes exclus du contrôle de couverture EDR."},
+      "coverage_hour": {"type": "integer", "default": 7, "description": "Heure locale à partir de laquelle le contrôle de couverture quotidien est calculé."},
+      "critical_modules": {"type": "list", "default": ["malware_status", "avc_status"], "description": "Modules dont l'arrêt (événement modules) signale une protection désactivée."}
+    }
+  },
+  "secrets": [
+    {"name": "api", "description": "Clé API GravityZone d'un compte en lecture (APIs Network, Policies, Quarantine, Incidents ; rien d'autre).", "required": false,
+     "default_path": "/etc/omni-siem/secrets/bitdefender/api", "format": "text"},
+    {"name": "push_entete", "description": "Valeur exacte de l'en-tête Authorization déclarée dans setPushEventSettings (serviceSettings.authorization).", "required": false,
+     "default_path": "/etc/omni-siem/secrets/bitdefender/push_entete", "format": "text"},
+    {"name": "tls_cert", "description": "Chaîne de certificats PEM du récepteur (certificat public valide : requireValidSslCertificate).", "required": false,
+     "default_path": "/etc/omni-siem/secrets/bitdefender/tls_cert", "format": "text"},
+    {"name": "tls_key", "description": "Clé privée PEM du récepteur.", "required": false,
+     "default_path": "/etc/omni-siem/secrets/bitdefender/tls_key", "format": "text"}
+  ],
+  "inputs": [
+    {"key": "gelf", "type": "gelf_http", "default_port": 12215, "tls": false, "adopt": true, "legacy_title": "OMNI integration - Bitdefender (GELF local 12215)"}
+  ],
+  "graylog": {
+    "streams": ["OMNI integration - Bitdefender GravityZone"],
+    "index_sets": ["omni-bitdefender"],
+    "pipelines": [],
+    "rule_prefixes": ["omni-v5-bd-", "omni-v5-ti-bd-"],
+    "lookups": ["/etc/graylog/lookup/omni-bitdefender-incidents.csv"]
+  },
+  "collectors": [
+    {"unit": "omni-bitdefender-fetch.service", "timer": "omni-bitdefender-fetch.timer",
+     "files": ["/usr/local/sbin/omni-bitdefender"], "secrets": ["api"], "enabled_by": "api_enabled",
+     "output": "GELF HTTP 127.0.0.1:12215 (event_source=bitdefender, bd_channel=api) + /var/lib/omni-bitdefender/"},
+    {"unit": "omni-bitdefender-push.service",
+     "files": ["/usr/local/sbin/omni-bitdefender"], "secrets": ["push_entete", "tls_cert", "tls_key"], "enabled_by": "push_enabled",
+     "output": "HTTPS 0.0.0.0:8443 (jeton + adresses Bitdefender) -> GELF HTTP 127.0.0.1:12215 (bd_channel=push) ; service permanent activé à la main"},
+    {"unit": "omni-bitdefender-correlate.service", "timer": "omni-bitdefender-correlate.timer",
+     "files": ["/usr/local/sbin/omni-bitdefender"], "secrets": [], "enabled_by": "correlate_enabled",
+     "output": "GELF HTTP 127.0.0.1:12215 (bd_event_type=correlation) + /etc/graylog/lookup/omni-bitdefender-incidents.csv"}
+  ],
+  "fields": ["host_name", "host_ip", "user_sid", "dest_port", "network_protocol", "threat_name", "severity", "severity_score",
+             "mitre_technique", "file_path", "file_name", "file_hash_md5", "file_hash_sha1", "file_hash_sha256", "process_path",
+             "process_pid", "process_command_line", "parent_process_path", "parent_process_pid", "url", "url_domain",
+             "vulnerability_id", "alert_title", "triage_decision"],
+  "field_prefixes": ["bd_"],
+  "derived_fields": {
+    "ti_tag": "omni_v5_ti posé par le pipeline « OMNI v5 - TI enrichissement » (règles ti-bd-* du catalogue des détections)",
+    "ti_match": "indicateur trouvé (hachage, adresse ou domaine vu par Bitdefender)",
+    "ti_source": "flux qui liste l'indicateur (malwarebazaar, threatfox, feodo, urlhaus…)",
+    "ti_type": "type d'indicateur",
+    "ti_malware": "famille de maliciel ou libellé du flux",
+    "ti_confiance": "confiance du flux",
+    "ti_contexte": "edr_fichier ou edr_reseau pour les messages Bitdefender",
+    "ti_direction": "sens du flux pour un indicateur réseau",
+    "v5_tag": "étiquette de la détection v5 bd-* (omni-site-detections)",
+    "v5_severite": "CRITIQUE, ELEVE ou INFO",
+    "v5_mitre": "technique ATT&CK de la détection",
+    "v5_entite": "poste regroupé par la définition",
+    "v5_detail": "phrase lisible de la détection"
+  },
+  "detections": {"catalog": "objets-graylog/detections-site/catalogue.json", "sources": ["bitdefender"]},
+  "dashboards": [
+    {"key": "edr", "title": "OMNI - Bitdefender - EDR et MDR",
+     "summary": "Détections, incidents EDR/XDR/MDR, état du parc et corrélations du module bitdefender",
+     "description": "Vue du stream du module. La période de l'onglet s'applique aux widgets sans période propre ; une page reste vide tant que le canal correspondant (push ou API) n'est pas activé.",
+     "pages": [
+       {"title": "Vue d'ensemble", "range": 86400, "widgets": [
+         {"title": "Détections", "type": "count", "query": "event_category:(malware OR comportement OR exploit OR ransomware)", "pos": [1, 1, 3, 2]},
+         {"title": "Menaces non remédiées", "type": "count", "query": "bd_non_remediee:true", "pos": [4, 1, 3, 2]},
+         {"title": "Incidents EDR/XDR créés", "type": "count", "query": "event_category:incident", "pos": [7, 1, 3, 2]},
+         {"title": "Protection désactivée", "type": "count", "query": "bd_protection_off:true", "pos": [10, 1, 3, 2]},
+         {"title": "Activité par catégorie", "type": "timeline", "split": "event_category", "pos": [1, 3, 12, 4]},
+         {"title": "Postes avec détection", "type": "terms", "field": "host_name", "query": "event_category:(malware OR comportement OR exploit OR ransomware)", "pos": [1, 7, 4, 5]},
+         {"title": "Menaces", "type": "terms", "field": "threat_name", "query": "_exists_:threat_name", "pos": [5, 7, 4, 5]},
+         {"title": "Sévérité", "type": "terms", "field": "severity", "pos": [9, 7, 4, 5]},
+         {"title": "Canal de réception", "type": "terms", "field": "bd_channel", "pos": [1, 12, 4, 4]},
+         {"title": "Types d'événements Bitdefender", "type": "terms", "field": "bd_event_type", "pos": [5, 12, 8, 4]}
+       ]},
+       {"title": "Incidents et MDR", "range": 604800, "may_be_empty": true, "widgets": [
+         {"title": "Incidents suivis par le MDR", "type": "count", "query": "bd_mdr:true", "pos": [1, 1, 4, 2]},
+         {"title": "Changements d'état d'incident", "type": "count", "query": "bd_event_type:\"incident-status-changed\"", "pos": [5, 1, 4, 2]},
+         {"title": "Incidents par type", "type": "terms", "field": "bd_incident_kind", "query": "event_category:incident", "pos": [9, 1, 4, 2]},
+         {"title": "Suivi des incidents", "type": "timeline", "split": "bd_event_type", "query": "event_category:(incident OR incident_suivi)", "pos": [1, 3, 12, 4]},
+         {"title": "États", "type": "terms", "field": "bd_incident_status", "query": "event_category:(incident OR incident_suivi)", "pos": [1, 7, 4, 5]},
+         {"title": "Phase de la kill-chain", "type": "terms", "field": "bd_killchain_phase", "query": "event_category:incident", "pos": [5, 7, 4, 5]},
+         {"title": "Techniques ATT&CK", "type": "terms", "field": "mitre_technique", "query": "_exists_:mitre_technique", "pos": [9, 7, 4, 5]},
+         {"title": "Postes concernés", "type": "terms", "field": "host_name", "query": "event_category:incident", "pos": [1, 12, 6, 5]},
+         {"title": "Intervenants (console, MDR)", "type": "terms", "field": "bd_actor", "query": "event_category:incident_suivi", "pos": [7, 12, 6, 5]}
+       ]},
+       {"title": "Parc et protection", "range": 172800, "may_be_empty": true, "widgets": [
+         {"title": "Postes relevés", "type": "count", "query": "bd_event_type:inventaire", "pos": [1, 1, 4, 2]},
+         {"title": "Agents ou signatures obsolètes", "type": "count", "query": "bd_event_type:inventaire AND bd_outdated:true", "pos": [5, 1, 4, 2]},
+         {"title": "Postes sans protection active", "type": "terms", "field": "host_name", "query": "bd_protection_off:true", "pos": [9, 1, 4, 5]},
+         {"title": "Politiques appliquées", "type": "terms", "field": "bd_policy_name", "query": "bd_event_type:inventaire", "pos": [1, 3, 4, 4]},
+         {"title": "Versions d'agent", "type": "terms", "field": "bd_agent_version", "query": "bd_event_type:inventaire", "pos": [5, 3, 4, 4]},
+         {"title": "Systèmes", "type": "terms", "field": "bd_os", "query": "bd_event_type:inventaire", "pos": [1, 7, 6, 4]},
+         {"title": "Quarantaine", "type": "terms", "field": "threat_name", "query": "bd_event_type:quarantaine", "pos": [7, 7, 6, 4]}
+       ]},
+       {"title": "Corrélations", "range": 604800, "may_be_empty": true, "widgets": [
+         {"title": "Kill-chain (détection + service ou LSASS)", "type": "count", "query": "bd_correlation:killchain", "pos": [1, 1, 4, 2]},
+         {"title": "Indicateurs connus de la threat intel", "type": "count", "query": "_exists_:ti_source", "pos": [5, 1, 4, 2]},
+         {"title": "Postes sans EDR", "type": "count", "query": "bd_correlation:couverture_sans_edr", "pos": [9, 1, 4, 2]},
+         {"title": "Corrélations par type", "type": "timeline", "split": "bd_correlation", "query": "bd_event_type:correlation", "pos": [1, 3, 12, 4]},
+         {"title": "Postes corrélés", "type": "terms", "field": "host_name", "query": "bd_correlation:(killchain OR detection_connexion_admin OR pare_feu)", "pos": [1, 7, 4, 5]},
+         {"title": "Familles (threat intel)", "type": "terms", "field": "ti_malware", "query": "_exists_:ti_source", "pos": [5, 7, 4, 5]},
+         {"title": "Postes sans EDR : vus par", "type": "terms", "field": "bd_vu_par", "query": "bd_correlation:couverture_sans_edr", "pos": [9, 7, 4, 5]},
+         {"title": "Alertes du SIEM liées à un incident ouvert", "type": "terms", "field": "alert_title", "query": "bd_correlation:mdr_lien", "pos": [1, 12, 12, 4]}
+       ]}
+     ]}
+  ],
+  "console_pages": [],
+  "checks": [
+    {"id": "flux", "type": "stream_recent", "stream": "OMNI integration - Bitdefender GravityZone", "minutes": 1440, "severity": "avertissement",
+     "may_fail_reason": "aucune détection ni relevé sur 24 h : normal sur un parc calme si seul le push est actif"},
+    {"id": "entree", "type": "input_running", "input": "gelf", "severity": "critique"},
+    {"id": "champs", "type": "fields_present", "stream": "OMNI integration - Bitdefender GravityZone", "fields": ["host_name", "bd_event_type"], "days": 1, "severity": "avertissement"},
+    {"id": "api_secret", "type": "secret", "secret": "api", "when": "api_enabled", "severity": "critique"},
+    {"id": "api_unite", "type": "unit", "unit": "omni-bitdefender-fetch.service", "when": "api_enabled", "severity": "avertissement"},
+    {"id": "push_jeton", "type": "secret", "secret": "push_entete", "when": "push_enabled", "severity": "critique"},
+    {"id": "push_cert", "type": "secret", "secret": "tls_cert", "when": "push_enabled", "severity": "critique"},
+    {"id": "push_cle", "type": "secret", "secret": "tls_key", "when": "push_enabled", "severity": "critique"},
+    {"id": "push_unite", "type": "unit", "unit": "omni-bitdefender-push.service", "when": "push_enabled", "severity": "critique"},
+    {"id": "correlation_unite", "type": "unit", "unit": "omni-bitdefender-correlate.service", "when": "correlate_enabled", "severity": "avertissement"},
+    {"id": "table_incidents", "type": "lookup", "path": "/etc/graylog/lookup/omni-bitdefender-incidents.csv", "when": "correlate_enabled", "severity": "avertissement"}
+  ],
+  "rollback": {"objects": "by_id", "keeps_data": true, "notes": "omni-bitdefender install --retour --appliquer supprime par ID l'entrée GELF, le stream, la table et l'index set créés (index conservés) ; marqueur et timers par modules rollback ; fichiers par omni-deploy rollback."},
+  "uninstall": {"objects": "by_id", "keeps_data": true, "notes": "Retirer le module de site.modules, modules uninstall bitdefender --apply, arrêter omni-bitdefender-push.service, puis omni-bitdefender install --retour --appliquer ; révoquer la clé API et supprimer l'abonnement push côté GravityZone (setPushEventSettings status=0)."}
+}

@@ -42,6 +42,39 @@ class ModuleError(ValueError):
 
 
 # ----------------------------------------------------------------------------- chargement
+# Modules livrés avant le contrat v2 (28/11/2026) : sur un site historique (sans site.modules), ils restent actifs
+# implicitement, comme avant. Tout autre module (bitdefender, ninjaone, futurs) est opt-in : inactif tant que le site
+# ne le cite pas dans site.modules, fichiers non posés, unités conditionnées au seul marqueur modules.d/<id>.enabled.
+PRE_CONTRACT_MODULES = frozenset({"fortigate", "eset", "watchguard", "unifi", "paloalto"})
+
+
+def opt_in(module):
+    """Vrai si le module doit être cité dans site.modules pour être actif, y compris sur un site historique."""
+    return module.get("id") not in PRE_CONTRACT_MODULES and module.get("status") != "legacy"
+
+
+# Modules livrés avant le contrat v2 (28/11/2026) : sur un site historique (sans site.modules), ils restent actifs
+# implicitement, comme avant. Tout autre module (bitdefender, ninjaone, futurs) est opt-in : inactif tant que le site
+# ne le cite pas dans site.modules, fichiers non posés, unités conditionnées au seul marqueur modules.d/<id>.enabled.
+PRE_CONTRACT_MODULES = frozenset({"fortigate", "eset", "watchguard", "unifi", "paloalto"})
+
+
+def opt_in(module):
+    """Vrai si le module doit être cité dans site.modules pour être actif, y compris sur un site historique."""
+    return module.get("id") not in PRE_CONTRACT_MODULES and module.get("status") != "legacy"
+
+
+# Modules livrés avant le contrat v2 (28/11/2026) : sur un site historique (sans site.modules), ils restent actifs
+# implicitement, comme avant. Tout autre module (bitdefender, ninjaone, futurs) est opt-in : inactif tant que le site
+# ne le cite pas dans site.modules, fichiers non posés, unités conditionnées au seul marqueur modules.d/<id>.enabled.
+PRE_CONTRACT_MODULES = frozenset({"fortigate", "eset", "watchguard", "unifi", "paloalto"})
+
+
+def opt_in(module):
+    """Vrai si le module doit être cité dans site.modules pour être actif, y compris sur un site historique."""
+    return module.get("id") not in PRE_CONTRACT_MODULES and module.get("status") != "legacy"
+
+
 def module_ids(catalog_root=CATALOG):
     root = Path(catalog_root)
     if not root.is_dir():
@@ -251,7 +284,8 @@ def validate_manifest(module, *, all_ids=(), caps=None, repo_root=ROOT, raw=None
                 continue
             text = path.read_text(encoding="utf-8")
             if unit.endswith(".service"):
-                problems.extend(f"{mid} : {p}" for p in unit_condition_problems(text, mid, unit))
+                problems.extend(f"{mid} : {p}" for p in unit_condition_problems(text, mid, unit,
+                                                                                  opt_in=opt_in(module)))
         for target in collector.get("files", []):
             if target not in deploy_pairs:
                 bad(f"fichier {target} absent de manifeste-deploye.txt")
@@ -299,13 +333,20 @@ def validate_manifest(module, *, all_ids=(), caps=None, repo_root=ROOT, raw=None
     return problems
 
 
-def unit_condition_problems(text, module_id, unit="unité"):
+def unit_condition_problems(text, module_id, unit="unité", opt_in=False):
     problems = []
-    marker = f"ConditionPathExists=|{MODULES_DIR}/{module_id}.enabled"
-    legacy = f"ConditionPathExists=|!{MODULES_DIR}"
     lines = [line.strip() for line in text.splitlines()]
-    if marker not in lines or legacy not in lines:
-        problems.append(f"{unit} : conditions d'activation absentes ({marker} + {legacy})")
+    legacy = f"ConditionPathExists=|!{MODULES_DIR}"
+    if opt_in:
+        marker = f"ConditionPathExists={MODULES_DIR}/{module_id}.enabled"
+        if marker not in lines:
+            problems.append(f"{unit} : module opt-in, condition {marker} absente")
+        if any(line.startswith("ConditionPathExists=|") for line in lines):
+            problems.append(f"{unit} : module opt-in, aucune condition « | » (repli {legacy} interdit)")
+    else:
+        marker = f"ConditionPathExists=|{MODULES_DIR}/{module_id}.enabled"
+        if marker not in lines or legacy not in lines:
+            problems.append(f"{unit} : conditions d'activation absentes ({marker} + {legacy})")
     if re.search(r"(?im)^\s*Environment=.*(pass|secret|token|key)", text):
         problems.append(f"{unit} : secret passé en Environment= (utiliser LoadCredential=)")
     return problems
@@ -378,7 +419,7 @@ def resolve_site(site_doc, mods, root="/"):
     site = site_doc.get("site") or {}
     integrations = site_doc.get("integrations") or {}
     legacy = "modules" not in site
-    requested = set(mods) if legacy else set(site.get("modules") or [])
+    requested = {mid for mid, m in mods.items() if not opt_in(m)} if legacy else set(site.get("modules") or [])
     unknown = requested - set(mods)
     if unknown:
         raise ModuleError("site.modules cite des modules inconnus : " + ", ".join(sorted(unknown)))
@@ -528,7 +569,10 @@ def plan(site_path=SITE_CONFIG, *, root="/", catalog_root=CATALOG, repo_root=Non
     if not resolved["legacy"] and not has_dir:
         notes = [f"{MODULES_DIR} sera créé : les unités des modules inactifs ne démarreront plus (conditions)"]
     elif resolved["legacy"]:
-        notes = ["site historique (pas de site.modules) : tous les modules restent actifs, aucun marqueur écrit"]
+        opt = sorted(mid for mid, m in mods.items() if opt_in(m))
+        notes = ["site historique (pas de site.modules) : les modules antérieurs au contrat restent actifs, aucun "
+                 "marqueur écrit" + (" ; modules opt-in inactifs tant que site.modules ne les cite pas : "
+                                     + ", ".join(opt) if opt else "")]
     else:
         notes = []
     return {"mode": "plan", "site_config": str(site_path), "root": str(root), "legacy": resolved["legacy"],
@@ -775,16 +819,17 @@ def _check_stream(check, client):
 
 # ----------------------------------------------------------------------------- outils
 def inactive_targets(site_path, repo_root):
-    """{cible: module} des fichiers de modules inactifs (vide sur un site historique ou sans catalogue)."""
+    """{cible: module} des fichiers de modules inactifs ; site historique ou sans fichier : modules opt-in."""
     catalog_root = Path(repo_root) / "integrations"
-    if not module_ids(catalog_root) or not Path(site_path).is_file():
+    if not module_ids(catalog_root):
         return {}
     site = load_site(site_path).get("site") or {}
-    if "modules" not in site:
-        return {}
     mods = manifests(catalog_root)
     pairs = parse_deploy_manifest(repo_root)
-    enabled = set(site.get("modules") or [])
+    if "modules" in site:
+        enabled = set(site.get("modules") or [])
+    else:
+        enabled = {mid for mid, module in mods.items() if not opt_in(module)}
     return {target: mid for mid, module in mods.items() if mid not in enabled
             for target in collector_targets(module, pairs)}
 

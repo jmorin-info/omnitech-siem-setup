@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "site": {
+    "name": "Exemple PME (pare-feu WatchGuard, EDR Bitdefender GravityZone avec MDR, postes Windows, inventaire NinjaOne)",
+    "modules": ["watchguard", "bitdefender"],
+    "sources": ["windows_security", "sysmon", "windows", "inventory"],
+    "features": ["deploy_kit", "detections", "threat_intel"],
+    "dashboards": {"soc": "000000000000000000000000"},
+    "inputs": {"000000000000000000000000": "Winlogbeat (Beats TLS 5044)"}
+  },
+  "integrations": {
+    "watchguard": {
+      "source_input": "000000000000000000000000",
+      "parameters": {"external_zones": ["External"]}
+    },
+    "bitdefender": {
+      "parameters": {
+        "deployment": "cloud",
+        "api_enabled": true,
+        "api_url": "https://cloud.gravityzone.example/api",
+        "push_enabled": false,
+        "correlate_enabled": true,
+        "firewall_query": "event_source:watchguard",
+        "coverage_exclusions": ["^imprimante-", "^exemple-kiosque"]
+      },
+      "secrets": {"api": "/etc/omni-siem/secrets/bitdefender/api"},
+      "inputs": {"gelf": "000000000000000000000000"},
+      "dashboards": {"edr": "000000000000000000000000"}
+    }
+  }
+}

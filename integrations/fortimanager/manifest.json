@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "id": "fortimanager",
+  "name": "FortiManager",
+  "summary": "Journaux d'administration FortiManager (connexions, changements de configuration, installations) reçus sur des entrées brutes ; en-tête RFC 5424 et date FortiManager corrigés par pipeline.",
+  "revision": 1,
+  "status": "legacy",
+  "compat": {"omni_siem_min": "2026-11-29", "graylog": ">=7.0,<8.0"},
+  "depends": [],
+  "conflicts": [],
+  "provides": {"sources": ["fortimanager"], "features": []},
+  "site_config": {
+    "schema": {
+      "device_ip": {"type": "string", "required": false, "pattern": "^[0-9a-fA-F:.]+$", "description": "Adresse du FortiManager, qui route le stream par gl2_remote_ip (variable historique FMG_IP de 00-vars.env)."},
+      "syslog_port": {"type": "integer", "default": 1517, "description": "Port des entrées brutes TCP et UDP (variable historique FMG_PORT)."}
+    }
+  },
+  "secrets": [],
+  "inputs": [
+    {"key": "raw_tcp", "type": "raw_tcp", "default_port": 1517, "tls": false, "adopt": true, "legacy_title": "FortiManager (Raw TCP 1517)"},
+    {"key": "raw_udp", "type": "raw_udp", "default_port": 1517, "tls": false, "adopt": true, "legacy_title": "FortiManager (Raw UDP 1517)"}
+  ],
+  "graylog": {
+    "streams": ["OMNI - FortiManager"],
+    "index_sets": ["omni-fortimanager"],
+    "pipelines": ["OMNI - FortiManager"],
+    "rule_prefixes": ["omni-fmg-"],
+    "lookups": []
+  },
+  "collectors": [],
+  "fields": ["syslog_host", "devname", "device_id", "log_id", "subtype", "user", "userfrom", "msg", "desc", "operation", "performed_on", "changes", "adom", "src_ip", "event_action", "event_category", "alert_tag"],
+  "field_prefixes": [],
+  "derived_fields": {},
+  "detections": {"sources": ["fortimanager"], "legacy_scripts": ["63-fortimanager.sh"]},
+  "dashboards": [],
+  "console_pages": [],
+  "checks": [
+    {"id": "flux", "type": "stream_recent", "stream": "OMNI - FortiManager", "minutes": 1440, "severity": "critique"},
+    {"id": "entree", "type": "input_running", "input": "raw_tcp", "severity": "critique"},
+    {"id": "champs", "type": "fields_present", "stream": "OMNI - FortiManager", "fields": ["devname", "user", "operation"], "days": 1, "severity": "avertissement"}
+  ],
+  "rollback": {"objects": "by_name", "keeps_data": true, "notes": "Aucun fichier système : retour = marqueur (modules rollback). Migration d'une entrée Syslog historique : retour par l'export de l'entrée (docs/MODULES.md §8)."},
+  "uninstall": {"objects": "by_name", "keeps_data": true, "notes": "Entrées FortiManager (Raw …), stream et pipeline OMNI - FortiManager et règles omni-fmg-* retirés à la main par nom après export ; l'index omni-fortimanager est conservé jusqu'à sa rétention."},
+  "legacy": {
+    "scripts": ["63-fortimanager.sh"],
+    "to_split": ["74-source-watchdog.sh", "83-retention-consolidee.sh"]
+  }
+}

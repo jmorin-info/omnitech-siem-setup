@@ -68,6 +68,7 @@
       "expected_minutes": 1440,
       "fields": ["net_segment"]
     },
+    "fortimanager": {"title": "FortiManager", "module": "fortimanager", "event_source": ["fortimanager"], "streams": ["OMNI - FortiManager"], "expected_minutes": 1440, "fields": ["devname", "user"]},
     "eset": {
       "title": "Antivirus ESET PROTECT", "module": "eset",
       "event_source": ["eset"],
@@ -75,6 +76,7 @@
       "expected_minutes": 1440,
       "fields": ["eset_threat_name", "eset_hostname", "eset_severity"]
     },
+    "bitdefender": {"title": "EDR Bitdefender GravityZone", "module": "bitdefender", "event_source": ["bitdefender"], "streams": ["OMNI integration - Bitdefender GravityZone"], "expected_minutes": 1440, "fields": ["host_name", "bd_event_type", "severity"]},
     "fortiems": {"title": "FortiClient EMS", "event_source": ["fortiems"], "streams": ["OMNI - FortiClient EMS"], "expected_minutes": 2880},
     "aruba": {"title": "Commutateurs Aruba", "event_source": ["aruba"], "streams": ["OMNI - Aruba"], "expected_minutes": 240},
     "vsphere": {"title": "VMware vSphere", "event_source": ["vsphere"], "streams": ["OMNI - vSphere"], "expected_minutes": 1440},
