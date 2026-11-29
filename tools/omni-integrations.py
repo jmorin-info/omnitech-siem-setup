@@ -139,6 +139,8 @@ def main(argv=None):
             result.append({"modules": contract["modules"]})
     elif args.command == "export":
         module = load_module(args.module)
+        if not module.get("parser"):
+            parser.error(f"{args.module} : module sans analyseur, pas de Content Pack (vues : dashboards, restore-dashboards, check)")
         validate_module(module)
         result = build_existing_input_pack(module) if args.existing_input else build_pack(module)
         if args.output:
@@ -149,6 +151,9 @@ def main(argv=None):
             result = {"exported": str(args.output), "module": args.module, "revision": module["revision"]}
     else:
         module = load_module(args.module)
+        if not module.get("parser") and args.command not in ("dashboards", "restore-dashboards", "check"):
+            parser.error(f"{args.module} : module sans analyseur ; cet outil ne publie que ses vues "
+                         "(dashboards, restore-dashboards, check) — objets Graylog : voir le collecteur du module")
         validate_module(module)
         if args.command == "plan" and args.apply:
             parser.error("plan is read-only; use install --apply for an explicit installation")

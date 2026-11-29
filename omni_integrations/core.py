@@ -39,6 +39,8 @@ def load_module(module_id):
     data = json.loads((CATALOG / module_id / "manifest.json").read_text(encoding="utf-8"))
     if data.get("id") != module_id or data.get("schema_version") not in (1, 2):
         raise ValueError("Manifest identifier/schema mismatch")
+    if "parser" not in data:
+        return _load_without_parser(data)
     if data["parser"]["type"] not in SUPPORTED or type(data["revision"]) is not int or data["revision"] < 1:
         raise ValueError("Unsupported parser or revision")
     parser = data["parser"]
@@ -55,6 +57,25 @@ def load_module(module_id):
             raise ValueError("Regex capture count does not match fields")
     if not 1024 <= data["default_port"] <= 65535:
         raise ValueError("Invalid nonprivileged input port")
+    keys = [spec.get("key") for spec in data.get("dashboards", [])]
+    if any(not re.fullmatch(r"[a-z][a-z0-9-]*", str(key)) for key in keys) or len(keys) != len(set(keys)):
+        raise ValueError("Catalog dashboards need unique lowercase keys")
+    return data
+
+
+def has_parser(module):
+    return bool(module.get("parser"))
+
+
+def _load_without_parser(data):
+    """Module v2 sans analyseur (collecteur, API) : seules ses vues de catalogue passent par cet outil."""
+    if data.get("schema_version") != 2:
+        raise ValueError("A module without parser needs a schema_version 2 manifest")
+    if type(data.get("revision")) is not int or data["revision"] < 1:
+        raise ValueError("Unsupported revision")
+    names = list(data.get("fields", [])) + list(data.get("derived_fields", {}))
+    if any(not IDENTIFIER.fullmatch(field) for field in names):
+        raise ValueError("Declared fields must be valid pipeline identifiers")
     keys = [spec.get("key") for spec in data.get("dashboards", [])]
     if any(not re.fullmatch(r"[a-z][a-z0-9-]*", str(key)) for key in keys) or len(keys) != len(set(keys)):
         raise ValueError("Catalog dashboards need unique lowercase keys")
@@ -391,6 +412,11 @@ def parse_sample(module, message, existing_fields=None):
 
 def produced_fields(module):
     """Fields a module can write; dashboards must reference nothing else."""
+    if not has_parser(module):
+        # Module sans analyseur : champs déclarés par le manifeste et champs communs du contrat (préfixes à part).
+        from omni_integrations.modules import COMMON_FIELDS
+        return (set(module.get("fields", [])) | set(module.get("derived_fields", {})) | COMMON_FIELDS
+                | {"host_name"} | GRAYLOG_FIELDS)
     parser = module["parser"]
     fields = {"event_source", "omni_parse_status", "host"} | set(parser["mapping"].values())
     fields |= set(parser.get("existing_fields", {}).values()) | set(module.get("derived_fields", {}))
@@ -452,7 +478,8 @@ def site_parameters(module):
 def check_dashboard_fields(module):
     """Offline contract: every widget of every dashboard uses produced fields only."""
     allowed, problems = produced_fields(module), []
-    view = dashboard(module, "stream")
+    prefixes = tuple(module.get("field_prefixes", [])) if not has_parser(module) else ()
+    view = dashboard(module, "stream") if has_parser(module) else {"state": {}}
     for state in view["state"].values():
         for widget in state["widgets"]:
             used = query_fields(widget["query"]["query_string"]) | set(widget["config"].get("fields", []))
@@ -464,7 +491,8 @@ def check_dashboard_fields(module):
             for widget in page["widgets"]:
                 if widget["type"] not in WIDGET_TYPES:
                     raise ValueError("Unknown catalog widget type: " + str(widget["type"]))
-                problems += [(spec["title"], widget["title"], field) for field in sorted(widget_fields(widget) - allowed)]
+                problems += [(spec["title"], widget["title"], field) for field in sorted(widget_fields(widget) - allowed)
+                             if not (prefixes and field.startswith(prefixes))]
     return problems
 
 
@@ -565,31 +593,36 @@ def catalog_search_types(module, spec, params=None):
 
 
 def validate_module(module):
-    fixtures = json.loads((CATALOG / module["id"] / "fixtures.json").read_text(encoding="utf-8"))
-    for fixture in fixtures:
-        result = parse_sample(module, fixture["message"], fixture.get("fields"))
-        for key, expected in fixture["expected"].items():
-            if result.get(key) != expected:
-                raise ValueError(f"{module['id']} fixture mismatch for {key}: {result.get(key)!r} != {expected!r}")
+    if has_parser(module):
+        fixtures = json.loads((CATALOG / module["id"] / "fixtures.json").read_text(encoding="utf-8"))
+        for fixture in fixtures:
+            result = parse_sample(module, fixture["message"], fixture.get("fields"))
+            for key, expected in fixture["expected"].items():
+                if result.get(key) != expected:
+                    raise ValueError(f"{module['id']} fixture mismatch for {key}: {result.get(key)!r} != {expected!r}")
     problems = check_dashboard_fields(module)
     if problems:
         raise ValueError(module["id"] + " dashboards reference fields never produced: "
                          + "; ".join(f"{d} / {w} / {f}" for d, w, f in problems))
-    pack = build_pack(module)
-    ids = [entity["id"] for entity in pack["entities"]]
-    if len(ids) != len(set(ids)):
-        raise ValueError("Duplicate native pack entity identifiers")
     stream = stable_id(module["id"], "stream")
-    view = next(e["data"] for e in pack["entities"] if e["type"]["name"] == "dashboard")
-    for state in view["state"].values():
-        for widget in state["widgets"]:
-            if widget["streams"] != [stream]:
-                raise ValueError("Dashboard widget is not scoped to its module stream")
+    if has_parser(module):
+        pack = build_pack(module)
+        ids = [entity["id"] for entity in pack["entities"]]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate native pack entity identifiers")
+        view = next(e["data"] for e in pack["entities"] if e["type"]["name"] == "dashboard")
+        for state in view["state"].values():
+            for widget in state["widgets"]:
+                if widget["streams"] != [stream]:
+                    raise ValueError("Dashboard widget is not scoped to its module stream")
     dummy = {name: "site" for name in site_parameters(module)}
     for spec in module.get("dashboards", []):
         built = catalog_dashboard(module, spec, stream, dummy)
         for state in built["view"]["state"].values():
             if set(state["positions"]) != {w["id"] for w in state["widgets"]}:
                 raise ValueError("Catalog widget positions do not match widgets")
+    if not has_parser(module):
+        return {"module": module["id"], "revision": module["revision"], "parser": None,
+                "dashboards": len(module.get("dashboards", []))}
     return {"id": module["id"], "status": module["status"], "fixtures": len(fixtures), "entities": len(ids),
             "dashboards": len(module.get("dashboards", [])), "sha256": digest(pack)}
