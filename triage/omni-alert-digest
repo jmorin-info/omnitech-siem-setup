@@ -466,9 +466,38 @@ def collect_indicateurs(jours=7):
         out["cases_maj"] = ""
     return out
 
+SEALR = []
+def collect_seal(hours):
+    """v5 29/11/2026 : alarmes SEAL traitées par la règle « récapitulatif sauf ouverture prolongée », regroupées par alarme."""
+    q = {"bool": {"filter": [{"term": {"event_source": "alert_triage"}}, {"exists": {"field": "seal_alarme_id"}},
+                             {"range": {"timestamp": {"gte": f"now-{hours}h"}}}]}}
+    try:
+        r = _search_dec({"size": 0, "query": q, "aggs": {"a": {"terms": {"field": "seal_alarme_id", "size": 60, "order": {"last": "desc"}},
+              "aggs": {"last": {"max": {"field": "timestamp"}}, "age": {"max": {"field": "seal_age_min"}},
+                       "mail": {"filter": {"term": {"triage_decision": "mail"}}},
+                       "d": {"top_hits": {"size": 1, "sort": [{"timestamp": "desc"}],
+                             "_source": ["alert_title", "seal_site", "seal_porte", "seal_ouverture", "seal_etat", "seal_type"]}}}}}})
+        out = []
+        for b in r["aggregations"]["a"]["buckets"]:
+            s = b["d"]["hits"]["hits"][0]["_source"] if b["d"]["hits"]["hits"] else {}
+            out.append({"id": b["key"], "n": b["doc_count"], "mails": b["mail"]["doc_count"], "age": int(b["age"]["value"] or 0),
+                        "titre": s.get("alert_title", ""), "site": s.get("seal_site", ""), "porte": s.get("seal_porte", ""),
+                        "ouv": s.get("seal_ouverture", ""), "etat": s.get("seal_etat", ""), "type": s.get("seal_type", ""),
+                        "last": b["last"].get("value_as_string", "")})
+        return out
+    except Exception as ex:
+        print(f"[v5] alarmes SEAL indisponibles ({ex!r})", file=sys.stderr); return []
+
+def _duree(m):
+    j, r = divmod(int(m or 0), 1440); h, mi = divmod(r, 60)
+    return (f"{j} j " if j else "") + (f"{h} h " if h or j else "") + f"{mi:02d} min"
+
 def v5_txt():
     """Lignes texte (version texte du mail et gabarit v2)."""
     t = []
+    if SEALR:
+        t += ["", f"ALARMES SEAL (sans mail sauf ouverture >= {E.get('OMNI_SEAL_MAIL_DUREE_MIN', '240')} min) :"]
+        t += [f"  alarme {a['id']} | {a['site'] or '-'} | porte {a['porte'] or 'non transmise'} | ouverte {a['ouv'] or '?'} | {_duree(a['age'])} | etat {a['etat'] or '-'} | {a['n']} notif., {a['mails']} mail(s)" for a in SEALR]
     if ROD:
         t += ["", "NOUVELLES DETECTIONS EN RODAGE (sans mail unitaire jusqu'au " + _rodage_fin() + ") :"]
         t += [f"  {r['n']}x  {re.sub(r'^OMNI\s*v5\s*-\s*', '', r['titre'])}  ({r['ne']} entite(s), {('CRITIQUE' if r['tier'] == 'CRITICAL' else 'a qualifier')})" for r in ROD]
@@ -504,6 +533,18 @@ def v5_sections_v3():
                         f"Détections « OMNI v5 » mises en service cette semaine : regroupées ici, sans mail unitaire, jusqu'au "
                         f"{e3(_rodage_fin())} (hors CRITIQUE à très haute confiance comme DCSync). À relire pour valider ou corriger "
                         f"chaque règle avant sa sortie de rodage.")
+    if SEALR:   # v5 29/11/2026 : alarmes SEAL regroupées par alarme
+        lig = []
+        for a in SEALR:
+            ouv = M3.quand(a["ouv"]) if a["ouv"] else "?"
+            etat = a["etat"] or "-"
+            lig.append([f"<b>{e3(a['id'])}</b>" + (f"<div style='color:#6b7280;font-size:12px'>{e3(M3.titre_lisible(a['titre'])[0])}</div>" if a["titre"] else ""),
+                        e3(a["site"] or "-"), e3(a["porte"] or "non transmise"), e3(ouv), e3(_duree(a["age"])),
+                        M3.badge("ATTENTION" if etat == "open" else "OK", etat), f"{a['n']}" + (f" · <b>{a['mails']} mail(s)</b>" if a["mails"] else "")])
+        h += M3.section("Alarmes SEAL (sûreté physique)", M3.table(["Alarme", "Site", "Porte", "Ouverture", "Durée", "État", "Notifications"], lig),
+                        f"Plus de mail pour les alarmes SEAL, sauf une alarme encore ouverte depuis au moins "
+                        f"{e3(_duree(E.get('OMNI_SEAL_MAIL_DUREE_MIN', '240')))} (puis au plus un rappel toutes les "
+                        f"{e3(_duree(E.get('OMNI_SEAL_RAPPEL_MIN', '480')))}). Durée = la plus longue observée sur la période.")
     if IND.get("jours_l"):
         jl = IND["jours_l"]
         tot = {k: sum(x[k] for x in jl) for k in ("critique", "attention", "recap", "ecartees", "mails")}
@@ -634,12 +675,13 @@ def render_v3(rows, hours, since_txt, prev_rows=None, dropped=0):
 
 def main():
     hours = int(os.environ.get("DIGEST_HOURS") or window_hours())
-    global RECAP, FPSIG, FPV4, ROD, IND
+    global RECAP, FPSIG, FPV4, ROD, IND, SEALR
     RECAP = collect_recap(hours)
     FPSIG = collect_fp(hours)
     FPV4 = collect_fp_v4(hours)
     if str(E.get("OMNI_V5_DIGEST", "1")) != "0":   # v5 27/11/2026 : rodage + indicateurs
         ROD = collect_rodage(hours)
+        SEALR = collect_seal(hours)
         IND = collect_indicateurs(int(E.get("OMNI_V5_INDICATEURS_JOURS", "7") or 7))
     rows = collect(hours)
     prev_rows = collect(hours, offset=hours)
