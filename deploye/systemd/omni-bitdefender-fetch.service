@@ -1,8 +1,7 @@
 [Unit]
 Description=OMNI - Bitdefender GravityZone : relevé API en lecture (postes, protection, quarantaine, incidents)
-# Module bitdefender (docs/MODULES.md) : actif si le site l'active ou sans modules.d (site historique).
-ConditionPathExists=|/etc/omni-siem/modules.d/bitdefender.enabled
-ConditionPathExists=|!/etc/omni-siem/modules.d
+# Module bitdefender, opt-in (docs/MODULES.md) : actif seulement si le site le cite dans site.modules.
+ConditionPathExists=/etc/omni-siem/modules.d/bitdefender.enabled
 After=network-online.target
 Wants=network-online.target
 [Service]

@@ -338,6 +338,20 @@ def test_cli_does_nothing_when_the_site_does_not_enable_the_module(tmp_path, cap
     assert bd.main(["--site-config", str(broken), "correlate", "--simuler"]) == 1
 
 
+def test_module_is_never_implicit_on_a_legacy_site(tmp_path, capsys):
+    legacy = {"schema_version": 1, "site": {"name": "historique"},
+              "integrations": {"bitdefender": {"parameters": {"api_enabled": True, "push_enabled": True}}}}
+    assert bd.module_active(legacy) is False and bd.module_active({"schema_version": 1}) is False
+    path = tmp_path / "historique.json"
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    assert bd.main(["--site-config", str(path), "push"]) == 0
+    assert "non configuré" in capsys.readouterr().out
+    for unit in ("fetch", "correlate", "push"):
+        text = (ROOT / "deploye" / "systemd" / f"omni-bitdefender-{unit}.service").read_text(encoding="utf-8")
+        assert "ConditionPathExists=/etc/omni-siem/modules.d/bitdefender.enabled" in text
+        assert "ConditionPathExists=|" not in text
+
+
 def test_cli_simulation_with_recorded_answers_sends_nothing(tmp_path, capsys):
     path, _ = _site(tmp_path, {"api_enabled": True, "api_url": "https://cloud.gravityzone.example/api"})
     assert bd.main(["--site-config", str(path), "fetch", "--reponses", str(_fixtures(tmp_path / "rep"))]) == 0

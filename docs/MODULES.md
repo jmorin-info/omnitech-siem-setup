@@ -15,7 +15,10 @@ historiques sont adoptés.
 1. **Un module = un dossier** `integrations/<id>/` avec `manifest.json` (+ `fixtures.json` si le module a un analyseur).
    Tout ce que le module installe est déclaré dans le manifeste.
 2. **Activation par la configuration de site**, jamais par le code : clé `site.modules` de
-   `/etc/omni-siem/integrations.json`. Sans cette clé (site historique), **tous les modules restent actifs**, comme avant.
+   `/etc/omni-siem/integrations.json`. Sans cette clé (site historique), seuls les **modules antérieurs au contrat**
+   (`fortigate`, `eset`, `watchguard`, `unifi`, `paloalto`, liste `PRE_CONTRACT_MODULES`) et ceux au statut `legacy`
+   restent actifs, comme avant. **Tout nouveau module est opt-in** (`bitdefender`, `ninjaone`, futurs) : inactif tant que
+   `site.modules` ne le cite pas, fichiers non posés par `omni-deploy`, unités qui ne démarrent pas.
 3. **Module absent ou non configuré = rien ne casse** : unités systemd conditionnées, streams, dashboards, détections et
    pages de console non publiés, contrôles qui répondent « non configuré » au lieu d'échouer.
 4. **Aucune valeur de client dans le dépôt** (nom, IP, ID Graylog, URL de tenant, secret). Exemples fictifs seulement.
@@ -90,14 +93,17 @@ configuré ». Sans `--api` : les contrôles Graylog répondent « non vérifié
 
 - Nommage : `omni-<id>-<rôle>.service|.timer`, exécutable `/usr/local/sbin/omni-<id>-<rôle>`, défauts sans secret dans
   `/etc/default/omni-<id>-<rôle>`.
-- Condition obligatoire dans chaque `.service` d'un module (vérifiée par les tests) :
-
-  ```ini
-  ConditionPathExists=|/etc/omni-siem/modules.d/<id>.enabled
-  ConditionPathExists=|!/etc/omni-siem/modules.d
-  ```
-
-  L'unité démarre si le module est activé, ou si le site n'a pas encore de `modules.d` (site historique).
+- Condition obligatoire dans chaque `.service` d'un module (vérifiée par les tests, selon le module) :
+  - module antérieur au contrat ou `legacy` (repli « site historique ») :
+    ```ini
+    ConditionPathExists=|/etc/omni-siem/modules.d/<id>.enabled
+    ConditionPathExists=|!/etc/omni-siem/modules.d
+    ```
+  - **nouveau module (opt-in)** : le seul marqueur, aucune condition `|` :
+    ```ini
+    ConditionPathExists=/etc/omni-siem/modules.d/<id>.enabled
+    ```
+    L'unité ne démarre que si `modules apply` a écrit le marqueur, donc seulement si `site.modules` cite le module.
 - Secrets : `LoadCredential=api:/etc/omni-siem/secrets/<id>/api`, lu dans `$CREDENTIALS_DIRECTORY/api`.
 - `omni-deploy` ne pose pas les fichiers d'un module inactif (avertissement dans le plan, clé `module_skipped`) ; un
   fichier déjà présent reste mis à jour et n'est jamais supprimé par `deploy`.

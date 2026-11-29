@@ -56,7 +56,7 @@ def test_collector_units_are_conditioned_and_secret_free(module_id):
     pairs = mod.parse_deploy_manifest(ROOT)
     for collector in module["collectors"]:
         text = (ROOT / pairs["/etc/systemd/system/" + collector["unit"]]).read_text(encoding="utf-8")
-        assert mod.unit_condition_problems(text, module_id, collector["unit"]) == []
+        assert mod.unit_condition_problems(text, module_id, collector["unit"], opt_in=mod.opt_in(module)) == []
 
 
 def test_unconditioned_unit_and_literal_secret_are_refused():
@@ -127,8 +127,82 @@ def test_legacy_site_keeps_every_module_and_writes_nothing(tmp_path):
     site.write_text('{"schema_version": 1}', encoding="utf-8")
     report = mod.apply(site, root=tmp_path / "root", apply=True)
     assert report["legacy"] and report["changes"] == []
-    assert set(report["enabled"]) == set(mod.module_ids())
+    implicit = {m for m in mod.module_ids() if not mod.opt_in(mod.load_manifest(m))}
+    assert set(report["enabled"]) == implicit and {"fortigate", "eset", "watchguard"} <= implicit
+    assert "bitdefender" not in report["enabled"]
     assert not (tmp_path / "root" / "etc/omni-siem/modules.d").exists()
+
+
+def test_new_modules_are_opt_in_on_a_legacy_site(tmp_path):
+    for site in (tmp_path / "absent.json", tmp_path / "historique.json"):
+        if site.name == "historique.json":
+            site.write_text('{"schema_version": 1, "site": {"name": "historique"}}', encoding="utf-8")
+        report = mod.plan(site, root=tmp_path / "root")
+        bd = next(m for m in report["modules"] if m["id"] == "bitdefender")
+        assert bd["action"] == "inactif" and bd["timers_enable"] == [] and bd["files"] == []
+        assert "/usr/local/sbin/omni-bitdefender" in bd["files_skipped"]
+        assert "/etc/systemd/system/omni-bitdefender-push.service" in bd["files_skipped"]
+        assert "fortigate" in report["enabled"] and "bitdefender" not in report["effective_sources"]
+        assert "bitdefender" in report["notes"][0]
+    assert not mod.opt_in(mod.load_manifest("fortigate")) and mod.opt_in(mod.load_manifest("bitdefender"))
+
+
+def test_opt_in_units_have_no_legacy_fallback():
+    legacy_style = ("[Unit]\nConditionPathExists=|/etc/omni-siem/modules.d/demo.enabled\n"
+                    "ConditionPathExists=|!/etc/omni-siem/modules.d\n[Service]\nExecStart=/bin/true\n")
+    strict = "[Unit]\nConditionPathExists=/etc/omni-siem/modules.d/demo.enabled\n[Service]\nExecStart=/bin/true\n"
+    assert mod.unit_condition_problems(legacy_style, "demo") == []
+    assert mod.unit_condition_problems(legacy_style, "demo", opt_in=True)
+    assert mod.unit_condition_problems(strict, "demo", opt_in=True) == []
+    assert mod.unit_condition_problems(strict, "demo")
+
+
+def test_new_modules_are_opt_in_on_a_legacy_site(tmp_path):
+    for site in (tmp_path / "absent.json", tmp_path / "historique.json"):
+        if site.name == "historique.json":
+            site.write_text('{"schema_version": 1, "site": {"name": "historique"}}', encoding="utf-8")
+        report = mod.plan(site, root=tmp_path / "root")
+        bd = next(m for m in report["modules"] if m["id"] == "bitdefender")
+        assert bd["action"] == "inactif" and bd["timers_enable"] == [] and bd["files"] == []
+        assert "/usr/local/sbin/omni-bitdefender" in bd["files_skipped"]
+        assert "/etc/systemd/system/omni-bitdefender-push.service" in bd["files_skipped"]
+        assert "fortigate" in report["enabled"] and "bitdefender" not in report["effective_sources"]
+        assert "bitdefender" in report["notes"][0]
+    assert not mod.opt_in(mod.load_manifest("fortigate")) and mod.opt_in(mod.load_manifest("bitdefender"))
+
+
+def test_opt_in_units_have_no_legacy_fallback():
+    legacy_style = ("[Unit]\nConditionPathExists=|/etc/omni-siem/modules.d/demo.enabled\n"
+                    "ConditionPathExists=|!/etc/omni-siem/modules.d\n[Service]\nExecStart=/bin/true\n")
+    strict = "[Unit]\nConditionPathExists=/etc/omni-siem/modules.d/demo.enabled\n[Service]\nExecStart=/bin/true\n"
+    assert mod.unit_condition_problems(legacy_style, "demo") == []
+    assert mod.unit_condition_problems(legacy_style, "demo", opt_in=True)
+    assert mod.unit_condition_problems(strict, "demo", opt_in=True) == []
+    assert mod.unit_condition_problems(strict, "demo")
+
+
+def test_new_modules_are_opt_in_on_a_legacy_site(tmp_path):
+    for site in (tmp_path / "absent.json", tmp_path / "historique.json"):
+        if site.name == "historique.json":
+            site.write_text('{"schema_version": 1, "site": {"name": "historique"}}', encoding="utf-8")
+        report = mod.plan(site, root=tmp_path / "root")
+        bd = next(m for m in report["modules"] if m["id"] == "bitdefender")
+        assert bd["action"] == "inactif" and bd["timers_enable"] == [] and bd["files"] == []
+        assert "/usr/local/sbin/omni-bitdefender" in bd["files_skipped"]
+        assert "/etc/systemd/system/omni-bitdefender-push.service" in bd["files_skipped"]
+        assert "fortigate" in report["enabled"] and "bitdefender" not in report["effective_sources"]
+        assert "bitdefender" in report["notes"][0]
+    assert not mod.opt_in(mod.load_manifest("fortigate")) and mod.opt_in(mod.load_manifest("bitdefender"))
+
+
+def test_opt_in_units_have_no_legacy_fallback():
+    legacy_style = ("[Unit]\nConditionPathExists=|/etc/omni-siem/modules.d/demo.enabled\n"
+                    "ConditionPathExists=|!/etc/omni-siem/modules.d\n[Service]\nExecStart=/bin/true\n")
+    strict = "[Unit]\nConditionPathExists=/etc/omni-siem/modules.d/demo.enabled\n[Service]\nExecStart=/bin/true\n"
+    assert mod.unit_condition_problems(legacy_style, "demo") == []
+    assert mod.unit_condition_problems(legacy_style, "demo", opt_in=True)
+    assert mod.unit_condition_problems(strict, "demo", opt_in=True) == []
+    assert mod.unit_condition_problems(strict, "demo")
 
 
 def test_pme_profile_dry_run_installs_only_watchguard(tmp_path):
@@ -255,7 +329,15 @@ def test_deploy_engine_skips_files_of_inactive_modules(tmp_path):
     present.write_text("ancien", encoding="utf-8")
     assert "/usr/local/sbin/omni-fortidhcp-fetch" in targets()[0]
     config.write_text('{"schema_version": 1}', encoding="utf-8")
-    assert "/etc/systemd/system/omni-fortidhcp-fetch.service" in targets()[0]
+    listed, deployer = targets()
+    assert "/etc/systemd/system/omni-fortidhcp-fetch.service" in listed
+    # Site historique : un module opt-in (bitdefender) n'est jamais posé, avec ou sans fichier de site.
+    assert not {t for t in listed if "bitdefender" in t}
+    assert {s["module"] for s in deployer.module_skipped} == {"bitdefender"}
+    config.unlink()
+    listed, deployer = targets()
+    assert "/etc/systemd/system/omni-fortidhcp-fetch.service" in listed
+    assert not {t for t in listed if "bitdefender" in t}
 
 
 def test_manifest_revision_helper():

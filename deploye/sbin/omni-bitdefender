@@ -127,11 +127,10 @@ def load_site(path=None):
 
 
 def module_active(doc):
-    """Actif si le site l'active (site.modules) ; site historique sans site.modules : actif mais sans paramètres."""
+    """Module opt-in : actif seulement si site.modules le cite (jamais implicite sur un site historique)."""
     if doc is None:
         return False
-    modules = (doc.get("site") or {}).get("modules")
-    if modules is not None and MODULE not in modules:
+    if MODULE not in ((doc.get("site") or {}).get("modules") or []):
         return False
     if MODULES_DIR.is_dir() and not (MODULES_DIR / f"{MODULE}.enabled").exists():
         return False
