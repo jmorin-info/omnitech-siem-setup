@@ -138,8 +138,18 @@ tables `omni-<id>-*`. Un retour arrière retire ses propres objets par ID ou par
 | `watchguard` | 2 | preview | analyseur Fireware, Content Pack, 3 vues, pages, `derived_fields` TI |
 | `fortigate` | 2 | legacy | entrées FortiAnalyzer (07), index set et stream (10), règles et pipeline (12), collecteur DHCP facultatif (56, `omni-fortidhcp-fetch`) |
 | `eset` | 2 | legacy | entrée syslog, stream et index set ESET (52) ; règles `omni-eset-*` dans le pipeline partagé « OMNI - Sources externes » |
+| `fortimanager` | 2 | legacy | entrées brutes TCP/UDP, en-tête RFC 5424 et date FortiManager (`HH:MM:SS:mmmZ`) corrigés par `omni-fmg-00-raw-header`, stream, index set et pipeline « OMNI - FortiManager » (63) |
 | `bitdefender` | 2 | preview | EDR GravityZone : récepteur Event Push (HTTPS + jeton) et/ou relevé API en lecture (`omni-bitdefender`), corrélations (kill-chain, pare-feu, TI, couverture EDR, incidents MDR), 12 détections, 1 vue |
 | `unifi`, `paloalto` | 1 | preview | analyseurs génériques |
+
+**FortiManager, migration d'une entrée Syslog historique.** FortiManager 7.x envoie un en-tête RFC 5424 dont la date
+est invalide (`2026-01-15T09:30:12:045Z`) : une entrée Syslog Graylog rejette chaque message (« Could not deserialize
+Syslog message ») et il est perdu. `63-fortimanager.sh` crée des entrées brutes, mais ne remplace jamais une entrée
+« FortiManager (Syslog <port>) » existante, qui occupe le même port. Migration : exporter l'entrée
+(`GET /system/inputs/<id>`), relancer `63-fortimanager.sh` pour poser les règles, arrêter l'entrée Syslog
+(`DELETE /system/inputstates/<id>`) puis créer aussitôt l'entrée brute sur le même port, vérifier l'horodatage des
+messages indexés, puis supprimer l'entrée Syslog. Retour : supprimer l'entrée brute et recréer l'entrée depuis l'export.
+Le stream est routé par `gl2_remote_ip` : il ne dépend pas de l'ID de l'entrée.
 
 ### Module `bitdefender` (EDR Bitdefender GravityZone, MDR)
 Deux canaux au choix du site, cumulables ; tout passe par `/usr/local/sbin/omni-bitdefender` (Python, bibliothèque standard).

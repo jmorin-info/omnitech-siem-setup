@@ -128,7 +128,7 @@ def test_legacy_site_keeps_every_module_and_writes_nothing(tmp_path):
     report = mod.apply(site, root=tmp_path / "root", apply=True)
     assert report["legacy"] and report["changes"] == []
     implicit = {m for m in mod.module_ids() if not mod.opt_in(mod.load_manifest(m))}
-    assert set(report["enabled"]) == implicit and {"fortigate", "eset", "watchguard"} <= implicit
+    assert set(report["enabled"]) == implicit and {"fortigate", "eset", "watchguard", "fortimanager"} <= implicit
     assert "bitdefender" not in report["enabled"]
     assert not (tmp_path / "root" / "etc/omni-siem/modules.d").exists()
 
@@ -142,7 +142,7 @@ def test_new_modules_are_opt_in_on_a_legacy_site(tmp_path):
         assert bd["action"] == "inactif" and bd["timers_enable"] == [] and bd["files"] == []
         assert "/usr/local/sbin/omni-bitdefender" in bd["files_skipped"]
         assert "/etc/systemd/system/omni-bitdefender-push.service" in bd["files_skipped"]
-        assert "fortigate" in report["enabled"] and "bitdefender" not in report["effective_sources"]
+        assert {"fortigate", "fortimanager"} <= set(report["enabled"]) and "bitdefender" not in report["effective_sources"]
         assert "bitdefender" in report["notes"][0]
     assert not mod.opt_in(mod.load_manifest("fortigate")) and mod.opt_in(mod.load_manifest("bitdefender"))
 

@@ -67,6 +67,7 @@
       "expected_minutes": 1440,
       "fields": ["net_segment"]
     },
+    "fortimanager": {"title": "FortiManager", "module": "fortimanager", "event_source": ["fortimanager"], "streams": ["OMNI - FortiManager"], "expected_minutes": 1440, "fields": ["devname", "user"]},
     "eset": {
       "title": "Antivirus ESET PROTECT", "module": "eset",
       "event_source": ["eset"],
