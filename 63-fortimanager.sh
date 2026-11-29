@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
 # 63-fortimanager.sh - Integration des logs FortiManager (10.33.80.252)
-#   - Input Syslog TCP+UDP dedie (port ${FMG_PORT}, defaut 1517)
+#   - Entrees BRUTES (Raw) TCP+UDP dediees (port ${FMG_PORT}, defaut 1517) :
+#     FortiManager 7.x emet un en-tete RFC 5424 dont la date est invalide
+#     ("2026-01-15T09:30:12:045Z", deux-points avant les ms). Une entree Syslog
+#     Graylog le rejette ("Could not deserialize Syslog message") : message perdu.
+#     La regle omni-fmg-00-raw-header decoupe l'en-tete et corrige la date.
 #   - Stream "OMNI - FortiManager" (route par gl2_remote_ip = FMG) + index set
 #     omni-fortimanager (365j : audit des changements de config = ISO A.8.32)
 #   - Pipeline "OMNI - FortiManager" : parse key=value -> normalise (user,
@@ -18,14 +22,15 @@ set -uo pipefail
 cd "$(dirname "$0")"
 source ./00-vars.env
 source ./lib-graylog.sh
+source ./lib-modules.sh
 [[ $EUID -eq 0 ]] || die "root requis"
+omni_module_enabled fortimanager || { skip "module fortimanager inactif (docs/MODULES.md)"; exit 0; }
 require_api
 
 FMG_IP="${FMG_IP:-10.33.80.252}"
 FMG_PORT="${FMG_PORT:-1517}"
-FMG_INPUT="FortiManager (Syslog ${FMG_PORT})"
-
-echo "==> [1/4] Inputs Syslog TCP+UDP FortiManager (port ${FMG_PORT})"
+FMG_INPUT_LEGACY="FortiManager (Syslog ${FMG_PORT})"
+echo "==> [1/4] Entrees brutes TCP+UDP FortiManager (port ${FMG_PORT})"
 create_input() {  # titre json
   local T="$1" J="$2"
   if api_get "/system/inputs" | jq -e --arg t "$T" '.inputs[]|select(.title==$t)' >/dev/null; then
@@ -35,14 +40,20 @@ create_input() {  # titre json
   fi
 }
 for PROTO in tcp udp; do
-  TYPE="org.graylog2.inputs.syslog.${PROTO}.Syslog$( [[ $PROTO == tcp ]] && echo TCP || echo UDP )Input"
-  create_input "${FMG_INPUT} ${PROTO^^}" "$(cat <<EOF
-{ "title": "${FMG_INPUT} ${PROTO^^}",
+  # Une entree Syslog historique occupe deja le port : jamais remplacee ici
+  # (procedure de migration avec export et retour : docs/MODULES.md, module fortimanager).
+  if api_get "/system/inputs" | jq -e --arg t "${FMG_INPUT_LEGACY} ${PROTO^^}" '.inputs[]|select(.title==$t)' >/dev/null; then
+    warn "entree historique '${FMG_INPUT_LEGACY} ${PROTO^^}' presente : entree brute ${PROTO^^} non creee (migration : docs/MODULES.md)"
+    continue
+  fi
+  TYPE="org.graylog2.inputs.raw.${PROTO}.Raw${PROTO^^}Input"
+  TITLE="FortiManager (Raw ${PROTO^^} ${FMG_PORT})"
+  create_input "${TITLE}" "$(cat <<EOF
+{ "title": "${TITLE}",
   "type": "${TYPE}", "global": true,
   "configuration": { "bind_address": "0.0.0.0", "port": ${FMG_PORT},
     "recv_buffer_size": 1048576, "number_worker_threads": 2,
-    "force_rdns": false, "allow_override_date": true, "store_full_message": true,
-    "expand_structured_data": true $( [[ $PROTO == tcp ]] && echo ', "tls_enable": false' ) } }
+    "charset_name": "UTF-8" $( [[ $PROTO == tcp ]] && echo ', "tls_enable": false, "tcp_keepalive": true, "use_null_delimiter": false, "max_message_size": 2097152' ) } }
 EOF
 )"
 done
@@ -76,6 +87,42 @@ if [[ -n "$ST_FMG" && -n "$IDX_FMG" && "$IDX_FMG" != null ]]; then
 fi
 
 echo "==> [3/4] Pipeline 'OMNI - FortiManager' (parse + normalise + tags)"
+# Stage -1 : entree brute -> en-tete RFC 5424 (PRI -> level, date, hote -> syslog_host),
+# date FortiManager corrigee ("HH:MM:SS:mmmZ" -> "HH:MM:SS.mmmZ"), message = corps
+# key=value, full_message = ligne brute. Garde anti-HALT : omni-fmg-00-raw-pass.
+ensure_rule "omni-fmg-00-raw-header" <<'EOF'
+rule "omni-fmg-00-raw-header"
+when
+  has_field("message")
+  AND regex("^<\\d{1,3}>1 \\S+ ", to_string($message.message)).matches == true
+then
+  let m = to_string($message.message);
+  let h = regex(
+    pattern: "^<(\\d{1,3})>1 (\\S+) (\\S+) (\\S+) (\\S+) (\\S+) (-|\\[.*?\\]) ?(.*)$",
+    value: m,
+    group_names: ["pri", "ts", "host", "app", "procid", "msgid", "sd", "body"]);
+  let pri = to_long(h["pri"]);
+  set_field("level", pri % 8);
+  set_field("facility_num", pri / 8);
+  set_field("syslog_host", to_string(h["host"]));
+  set_field("full_message", m);
+  set_field("message", to_string(h["body"]));
+  set_field("omni_raw_header", "rfc5424");
+  // FortiManager 7.x : "HH:MM:SS:mmmZ" (deux-points avant les ms) -> "HH:MM:SS.mmmZ"
+  let ts = regex_replace(
+    pattern: "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}):(\\d{1,9})",
+    value: to_string(h["ts"]), replacement: "$1.$2");
+  set_field("timestamp", parse_date(value: ts, pattern: "yyyy-MM-dd'T'HH:mm:ss.SSSZZ", timezone: "UTC"));
+end
+EOF
+ensure_rule "omni-fmg-00-raw-pass" <<'EOF'
+rule "omni-fmg-00-raw-pass"
+when
+  has_field("message")
+then
+  let noop = true;
+end
+EOF
 # Stage 0 : parse key=value (format FortiManager, comme FortiOS) + event_source.
 # La regle matche TOUTE message -> sert aussi de garde anti-HALT du stage 0.
 ensure_rule "omni-fmg-00-parse" <<'EOF'
@@ -154,6 +201,9 @@ EOF
 
 PL="$(ensure_pipeline "OMNI - FortiManager" <<'PIPE'
 pipeline "OMNI - FortiManager"
+stage -1 match either
+rule "omni-fmg-00-raw-header"
+rule "omni-fmg-00-raw-pass"
 stage 0 match either
 rule "omni-fmg-00-parse"
 stage 5 match either
@@ -205,6 +255,7 @@ echo "    1) Pare-feu : autoriser ${FMG_IP} -> ${SIEM_IP}:${FMG_PORT} (TCP+UDP) 
 echo "       nftables : ajouter ${FMG_PORT} a la regle d'entree du VLAN admin."
 echo "    2) FortiManager (${FMG_IP}) : System Settings > Advanced > Syslog Server"
 echo "       -> ${SIEM_IP} port ${FMG_PORT} (ou: config system locallog syslogd setting ;"
-echo "       set status enable ; set server ${SIEM_IP} ; set port ${FMG_PORT} ; end)."
+echo "       set status enable ; set server ${SIEM_IP} ; set port ${FMG_PORT} ;"
+echo "       set reliable enable : TCP, conseille ; end)."
 echo "    3) Relancer 14-graylog-dashboards.sh (page Reseau/Sources) + 21-alert-hygiene.sh."
 echo "    Verif : tag alert_tag:fmg_* visible des que le FMG forwarde. ==="
