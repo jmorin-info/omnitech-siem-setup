@@ -505,18 +505,20 @@ def save(d):
     tmp = STATE + ".tmp"; json.dump(d, open(tmp, "w")); os.replace(tmp, STATE)
 
 def gelf(decision, title, tier, score, signals, reason,
-         entity="", tac="", corr_key="", tspan=0):
+         entity="", tac="", corr_key="", tspan=0, extra=None):
     """Trace la decision de triage dans le SIEM. entite/tactique ajoutees le
     23/09/2026 : sans elles, le recap periodique ne pouvait regrouper les alertes
-    retenues ni par machine/compte concerne ni par phase ATT&CK."""
+    retenues ni par machine/compte concerne ni par phase ATT&CK.
+    extra (v5 SEAL 29/11) : champs supplementaires {nom: valeur} -> _nom."""
     try:
-        data = json.dumps({"version":"1.1","host":"bx-it-graylog-vm",
+        _x = {("_" + k): v for k, v in (extra or {}).items() if v not in (None, "")}
+        data = json.dumps(dict({"version":"1.1","host":"bx-it-graylog-vm",
             "short_message": f"TRIAGE {decision}: {title} [{tier} score={score}]",
             "_event_source":"alert_triage","_triage_decision":decision,
             "_triage_tier":tier,"_triage_score":score,"_triage_signals":",".join(signals),
             "_triage_reason":reason,"_alert_title":title,
             "_triage_entity":str(entity or ""), "_triage_tactic":str(tac or ""),
-            "_triage_corr_key":str(corr_key or ""), "_triage_tactic_span":int(tspan or 0)}).encode()
+            "_triage_corr_key":str(corr_key or ""), "_triage_tactic_span":int(tspan or 0)}, **_x)).encode()
         urllib.request.urlopen(urllib.request.Request(GELF_URL, data=data,
             headers={"Content-Type":"application/json"}), timeout=8)
     except Exception: pass
@@ -1606,6 +1608,10 @@ def admin_connu(e, title, entity):
 #  - Chaque mail porte le detail de l'alarme (id, site, porte/zone, type, ouverture, duree, SLA, rappels).
 # Retour sans redemarrage : OMNI_SEAL_V4B=0 dans /etc/omni-alert-triage.env.
 # =============================================================================
+# v5 29/11/2026 : alarmes SEAL concernées par la règle « récapitulatif sauf ouverture prolongée » (surcharge : OMNI_SEAL_V5_TITRES)
+SEAL_V5_TITRES = r"\bSEAL\s+(?:ALM|SLA)-\d{3}\b"
+SEAL_V5_FERME = ("closed", "close", "clos", "closure", "ferme", "fermee", "fermée", "resolved", "resolu", "résolu",
+                 "acknowledged", "ack", "acquitte", "acquittée", "acquitté", "done", "termine", "terminé")
 _SEAL_OS = "http://127.0.0.1:9200/omni-seal-alarm*/_search"
 def _seal_regle(title):
     t = title or ""
@@ -1965,6 +1971,59 @@ class Handler(BaseHTTPRequestHandler):
                      or str(f.get("dest_ip_threat_indicated","")).lower()=="true")}
 
         ctx["hist7"], ctx["hist7_total"] = hist7(entity)   # v2-20261111
+        # --- v5 29/11/2026 (demande jmorin « je me fais spammer ») : ALARMES SEAL hors mail, sauf alarme ouverte
+        # depuis au moins OMNI_SEAL_MAIL_DUREE_MIN (240) : un mail CRITIQUE au franchissement, puis au plus un rappel
+        # toutes les OMNI_SEAL_RAPPEL_MIN (480) tant qu'elle reste ouverte. Tout le reste -> récapitulatif (seal_recap).
+        # La corrélation a déjà été alimentée ci-dessus (inchangée). Retour à chaud : OMNI_SEAL_V5=0 (v4b).
+        if (str(e.get("OMNI_SEAL_V5", "1")).strip() != "0"
+                and re.search(e.get("OMNI_SEAL_V5_TITRES") or SEAL_V5_TITRES, title or "", re.I)):
+            _si5 = _seal_infos(payload, ev) or {"ids": [], "ctx": {}}
+            ctx.update(_si5["ctx"]); _c5 = _si5["ctx"]; _ids5 = _si5["ids"]
+            _age5 = 0.0
+            try:
+                if _c5.get("seal_age_min") not in (None, ""): _age5 = float(_c5["seal_age_min"])
+                elif _c5.get("seal_ouverture"): _age5 = (now - float(_c5["seal_ouverture"])) / 60.0
+            except Exception: _age5 = 0.0
+            _etat5 = str(_c5.get("seal_sla_etat") or "").strip().lower()
+            _ouv5 = _etat5 not in SEAL_V5_FERME
+            _seuil5 = int(e.get("OMNI_SEAL_MAIL_DUREE_MIN", "240") or 240)
+            _rap5 = int(e.get("OMNI_SEAL_RAPPEL_MIN", "480") or 480)
+            _cle5 = ",".join(_ids5)
+            # « sauf les critiques » (jmorin) : seule une alarme de classe critique peut déclencher le mail
+            _cls5 = str(_c5.get("seal_sla_classe") or "").strip().lower()
+            _okcls5 = (_cls5 in [x.strip().lower() for x in (e.get("OMNI_SEAL_MAIL_CLASSES") or "critical").split(",") if x.strip()]
+                       or (not _cls5 and re.search(r"\bSEAL\s+(?:ALM-003|SLA-001)\b", title or "", re.I)))
+            _st5 = d.get("seal5:" + _cle5) if _cle5 and isinstance(d.get("seal5:" + _cle5), dict) else {}
+            _mail5 = bool(_cle5 and _okcls5 and _ouv5 and _age5 >= _seuil5
+                          and (not _st5 or now - float(_st5.get("last", 0) or 0) >= _rap5 * 60 - 300))
+            decision = "seal_recap"
+            reason = f"seal_v5(alarme={_cle5 or '-'};classe={_cls5 or '-'};age={int(_age5)}min;etat={_etat5 or '-'};seuil={_seuil5})"
+            if _mail5:
+                ctx["tier"] = "CRITICAL"
+                ctx["seal_rappels"] = int(_st5.get("n", 0) or 0)
+                ctx["seal_premier_mail"] = _st5.get("first", "")
+                ctx["seal_rappel_h"] = max(1, int(round(_rap5 / 60.0)))
+                try:
+                    send_mail(e, ctx, "critical|" + reason); decision = "mail"
+                    d["seal5:" + _cle5] = {"n": int(_st5.get("n", 0) or 0) + 1, "first": _st5.get("first", now), "last": now}
+                except Exception as ex:
+                    decision, reason = "mail_echec", f"{reason}|smtp:{type(ex).__name__}"
+            d = {k: v for k, v in d.items() if not (k.startswith("seal5:") and isinstance(v, dict)
+                 and now - float(v.get("last", 0) or 0) > 7 * 86400)}
+            bump(d, decision); save(d)
+            _ouvtxt = ""
+            try:
+                if _c5.get("seal_ouverture"): _ouvtxt = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(_c5["seal_ouverture"])))
+                else: _ouvtxt = str(_c5.get("seal_ouverture_txt") or "")
+            except Exception: pass
+            gelf(decision, title, tier, score, signals, reason, entity, f.get("mitre_tactic", ""), corr_key, tspan,
+                 extra={"seal_alarme_id": _cle5, "seal_site": _c5.get("seal_site") or f.get("seal_site", ""),
+                        "seal_porte": _c5.get("seal_porte", ""), "seal_type": _c5.get("seal_type") or f.get("event_action", ""),
+                        "seal_ouverture": _ouvtxt, "seal_age_min": int(_age5), "seal_etat": _etat5,
+                        "seal_rappel_n": (int(_st5.get("n", 0) or 0) if decision == "mail" else None)})
+            self.send_response(200); self.end_headers()
+            self.wfile.write(json.dumps({"decision": decision, "tier": tier, "score": score, "reason": reason}).encode())
+            return
         mail_thr = int(e.get("MAIL_SCORE_THRESHOLD","80"))
         # Sans LLM, la zone grise est CONSERVATRICE : ne maile que sur forte
         # corroboration (actif critique + threat-intel + prio...). Le vrai tri fin
