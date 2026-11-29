@@ -328,6 +328,48 @@ def test_correlations_killchain_firewall_mdr_link_and_coverage(tmp_path):
     assert again.messages == []  # chaque corrélation n'est émise qu'une fois
 
 
+# ----------------------------------------------------------------------------- objets Graylog
+def test_graylog_url_comes_from_the_site_configuration(monkeypatch):
+    monkeypatch.delenv("OMNI_GRAYLOG_URL", raising=False)
+    never = lambda base: pytest.fail("aucune sonde attendue")  # noqa: E731
+    assert bd.graylog_url({"GRAYLOG_API_URL": "http://127.0.0.1:9000/api/"}, never) == "http://127.0.0.1:9000/api"
+    assert bd.graylog_url({"GRAYLOG_API_URL": "http://127.0.0.1:9000"}, never) == "http://127.0.0.1:9000/api"
+    assert bd.graylog_url({}, lambda base: base.startswith("http:")) == "http://127.0.0.1:9000/api"
+    monkeypatch.setenv("OMNI_GRAYLOG_URL", "https://graylog.example:9000/api")
+    assert bd.graylog_url({"GRAYLOG_API_URL": "http://127.0.0.1:9000/api"}, never) == "https://graylog.example:9000/api"
+
+
+class FakeGraylog:
+    """Graylog 7 simulé : l'entrée et l'index set existent déjà (installation interrompue), le stream manque."""
+
+    def __init__(self):
+        self.posts = []
+
+    def api(self, method, path, body=None):
+        if method == "GET":
+            return {"/system/indices/index_sets?skip=0&limit=0": {"index_sets": [
+                        {"id": "is1", "title": "OMNI - Bitdefender GravityZone", "index_prefix": "omni-bitdefender"}]},
+                    "/system/inputs": {"inputs": [{"id": "in1", "title": "OMNI integration - Bitdefender (GELF local 12215)",
+                                                   "type": "org.graylog2.inputs.gelf.http.GELFHttpInput",
+                                                   "attributes": {"port": 12215}}]},
+                    "/streams": {"streams": []}, "/system/lookup/tables?per_page=500": {"lookup_tables": [
+                        {"id": "lt1", "name": "omni-bitdefender-incidents"}]}}[path]
+        self.posts.append((path, body))
+        if path == "/streams":
+            assert set(body) == {"entity"} and body["entity"]["index_set_id"] == "is1"
+            assert body["entity"]["rules"][0]["value"] == "in1"
+            return {"stream_id": "st1"}
+        return {}
+
+
+def test_install_resumes_and_creates_the_stream_with_the_graylog7_envelope():
+    client = FakeGraylog()
+    assert bd.install({}, dict(bd.DEFAULTS), apply=True, client=client, out=lambda s: None) == 0
+    assert [p for p, _ in client.posts] == ["/streams", "/streams/st1/resume"]
+    state = bd.load_state("installation.json")
+    assert state == {"index_set": "is1", "entree": "in1", "stream": "st1", "table": "lt1"}
+
+
 # ----------------------------------------------------------------------------- ligne de commande
 def test_cli_does_nothing_when_the_site_does_not_enable_the_module(tmp_path, capsys):
     path, _ = _site(tmp_path, {"api_enabled": True}, modules=("watchguard",))

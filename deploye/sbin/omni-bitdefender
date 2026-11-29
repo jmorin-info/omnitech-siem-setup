@@ -1135,13 +1135,35 @@ def vars_env():
     return {}
 
 
+def graylog_url(env, probe):
+    """URL de l'API Graylog : OMNI_GRAYLOG_URL (forçage), sinon GRAYLOG_API_URL de 00-vars.env, sinon sonde locale."""
+    forced = (os.environ.get("OMNI_GRAYLOG_URL") or "").strip().rstrip("/")
+    if forced:
+        return forced
+    configured = (env.get("GRAYLOG_API_URL") or "").strip().rstrip("/")
+    if configured:
+        return configured if configured.endswith("/api") else configured + "/api"
+    for base in ("http://127.0.0.1:9000/api", "https://127.0.0.1:9000/api"):
+        if probe(base):
+            return base
+    raise SystemExit("API Graylog injoignable : GRAYLOG_API_URL absent de 00-vars.env et 127.0.0.1:9000 ne répond pas")
+
+
 class Graylog:
     def __init__(self):
         env = vars_env()
         self.auth = base64.b64encode(f"{env.get('GRAYLOG_ADMIN_USER') or 'admin'}:"
                                      f"{env.get('GRAYLOG_ADMIN_PASS', '')}".encode()).decode()
-        self.base = os.environ.get("OMNI_GRAYLOG_URL", "https://127.0.0.1:9000/api")
         self.ctx = ssl._create_unverified_context()  # API locale (127.0.0.1), certificat du site
+        self.base = graylog_url(env, self.probe)
+
+    def probe(self, base):
+        self.base = base
+        try:
+            self.api("GET", "/system")
+            return True
+        except (OSError, ValueError):
+            return False
 
     def api(self, method, path, body=None):
         request = urllib.request.Request(self.base + path, method=method,
@@ -1184,14 +1206,22 @@ def install(doc, params, *, apply=False, rollback=False, client=None, out=print)
     streams = [s for s in client.api("GET", "/streams").get("streams", []) if s.get("title") == STREAM_TITLE]
     tables = client.api("GET", "/system/lookup/tables?per_page=500").get("lookup_tables", [])
     table = next((t for t in tables if t.get("name") == LOOKUP_NAME), None)
+    owned = {"index_set": index if index and index.get("title") == "OMNI - Bitdefender GravityZone" else None,
+             "entree": gelf if gelf and str(gelf.get("title", "")).startswith("OMNI integration - Bitdefender") else None,
+             "stream": streams[0] if streams else None, "table": table}
     plan.append(("index_set", "existe" if index else "à créer"))
     plan.append(("entree", "existe" if gelf else f"à créer (GELF HTTP 127.0.0.1:{port})"))
     plan.append(("stream", "existe" if streams else "à créer"))
     plan.append(("table", "existe" if table else "à créer"))
     if apply:
+        for kind, item in owned.items():
+            if item and kind not in state:
+                state[kind] = item.get("id")
+        save_state("installation.json", state)
         if not index:
             index = client.api("POST", "/system/indices/index_sets", index_set_body(params))
             state["index_set"] = index["id"]
+            save_state("installation.json", state)
         if not gelf:
             gelf = client.api("POST", "/system/inputs", {
                 "title": f"OMNI integration - Bitdefender (GELF local {port})",
@@ -1201,13 +1231,15 @@ def install(doc, params, *, apply=False, rollback=False, client=None, out=print)
                                   "idle_writer_timeout": 60, "override_source": None,
                                   "decompress_size_limit": 8388608}})
             state["entree"] = gelf["id"]
+            save_state("installation.json", state)
         if not streams:
-            stream = client.api("POST", "/streams", {
+            stream = client.api("POST", "/streams", {"entity": {
                 "title": STREAM_TITLE, "description": "Module bitdefender : push et relevé API GravityZone",
                 "index_set_id": index["id"], "matching_type": "AND", "remove_matches_from_default_stream": True,
                 "rules": [{"field": "gl2_source_input", "type": 1, "value": gelf["id"], "inverted": False,
-                           "description": "entrée GELF locale du module"}]})
+                           "description": "entrée GELF locale du module"}]}})
             state["stream"] = stream["stream_id"]
+            save_state("installation.json", state)
             client.api("POST", f"/streams/{stream['stream_id']}/resume")
         if not table:
             create_lookup(client, state)
