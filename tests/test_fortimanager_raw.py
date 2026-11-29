@@ -86,3 +86,20 @@ def test_stage_minus_one_has_a_pass_guard():
     assert 'when\n  has_field("message")\nthen\n  let noop = true;' in _rule("omni-fmg-00-raw-pass")
     assert ('stage -1 match either\nrule "omni-fmg-00-raw-header"\nrule "omni-fmg-00-raw-pass"\n'
             'stage 0 match either\nrule "omni-fmg-00-parse"') in SCRIPT
+
+
+def test_config_change_reads_operation_without_automatic_writes():
+    rule = _rule("omni-fmg-10-config-change")
+    verbs = _pattern(rule, "^(edit|")
+    for op in ("edit", "add", "delete", "install", "import"):
+        assert re.match(verbs, op)
+    # FortiGuard et connecteurs : « Update Response », « Connector Auto-update » ne sont pas des changements.
+    for op in ("update response", "connector auto-update"):
+        assert not re.match(verbs, op)
+    assert 'to_string($message.userfrom) != ""' in rule
+    assert 'lowercase(to_string($message.userfrom)) != "system"' in rule
+
+
+def test_login_rules_read_action_or_operation():
+    for name in ("omni-fmg-10-login-fail", "omni-fmg-10-login-ok"):
+        assert "to_string($message.action, to_string($message.operation))" in _rule(name)

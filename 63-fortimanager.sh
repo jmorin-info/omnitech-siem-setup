@@ -159,7 +159,8 @@ when
   to_string($message.event_source) == "fortimanager"
   AND ( contains(lowercase(to_string($message.msg)), "login failed")
      OR contains(lowercase(to_string($message.logdesc)), "login fail")
-     OR ( contains(lowercase(to_string($message.action)), "login")
+     OR contains(lowercase(to_string($message.desc)), "login fail")
+     OR ( contains(lowercase(to_string($message.action, to_string($message.operation))), "login")
           AND ( contains(lowercase(to_string($message.status)), "fail")
              OR contains(lowercase(to_string($message.result)), "fail") ) ) )
 then
@@ -170,9 +171,10 @@ ensure_rule "omni-fmg-10-login-ok" <<'EOF'
 rule "omni-fmg-10-login-ok"
 when
   to_string($message.event_source) == "fortimanager"
-  AND contains(lowercase(to_string($message.action)), "login")
+  AND contains(lowercase(to_string($message.action, to_string($message.operation))), "login")
   AND ( contains(lowercase(to_string($message.status)), "success")
-     OR contains(lowercase(to_string($message.result)), "success") )
+     OR contains(lowercase(to_string($message.result)), "success")
+     OR contains(lowercase(to_string($message.desc)), "login success") )
 then
   set_field("alert_tag", "fmg_admin_login");
 end
@@ -186,8 +188,13 @@ when
      OR contains(lowercase(to_string($message.action)), "delete")
      OR contains(lowercase(to_string($message.action)), "update")
      OR contains(lowercase(to_string($message.action)), "install")
-     OR contains(lowercase(to_string($message.action)), "import") )
+     OR contains(lowercase(to_string($message.action)), "import")
+     OR ( regex("^(edit|add|delete|install|reinstall|import|rename|move|clone|assign)\\b", lowercase(to_string($message.operation))).matches == true
+          AND to_string($message.userfrom) != ""
+          AND lowercase(to_string($message.userfrom)) != "system" ) )
 then
+  // FortiManager 7.6 : champ operation (action absent). Les ecritures automatiques
+  // (synchronisation des connecteurs : userfrom vide ou system) ne sont pas des changements.
   set_field("alert_tag", "fmg_config_change");
 end
 EOF
