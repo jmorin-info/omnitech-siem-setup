@@ -558,8 +558,10 @@ def plan(site_path=SITE_CONFIG, *, root="/", catalog_root=CATALOG, repo_root=Non
             "files": targets if entry["enabled"] else [],
             "files_skipped": [] if entry["enabled"] else targets,
             "timers_enable": timers if entry["enabled"] and not entry["blockers"] else [],
-            "timers_disable": [c["timer"] for c in module["collectors"] if c.get("timer")]
-            if not entry["enabled"] or len(timers) < len([c for c in module["collectors"] if c.get("timer")]) else [],
+            # Seuls les timers qui ne seront PAS activés sont à désactiver : un module actif dont une
+            # partie des collecteurs est éteinte (ex. relevé API sans clé) garde ses autres timers.
+            "timers_disable": [c["timer"] for c in module["collectors"] if c.get("timer")
+                               and not (entry["enabled"] and not entry["blockers"] and c["timer"] in timers)],
             "graylog": module.get("graylog", {}) if entry["enabled"] else {},
             "dashboards": [d.get("key") for d in module.get("dashboards", [])] if entry["enabled"] else [],
             "console_pages": module.get("console_pages", []) if entry["enabled"] else [],

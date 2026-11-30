@@ -406,3 +406,18 @@ def test_cli_simulation_with_recorded_answers_sends_nothing(tmp_path, capsys):
     assert bd.main(["--site-config", str(path), "fetch", "--reponses", str(_fixtures(tmp_path / "rep"))]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["simulation"] is True and report["envoyes"] == 4 and not (bd.STATE_DIR / "collecte.json").exists()
+
+
+def test_partially_enabled_module_never_disables_its_active_timers(tmp_path):
+    """Relevé API éteint (pas de clé) : la corrélation reste active, seul le relevé est désactivé."""
+    import json
+    site = json.loads(Path(PROFILE).read_text(encoding="utf-8"))
+    site.setdefault("integrations", {}).setdefault("bitdefender", {}).setdefault("parameters", {})["api_enabled"] = False
+    cfg = tmp_path / "site.json"
+    cfg.write_text(json.dumps(site), encoding="utf-8")
+    report = mod.plan(cfg, root=tmp_path / "root")
+    bd = {m["id"]: m for m in report["modules"]}["bitdefender"]
+    assert "omni-bitdefender-correlate.timer" in bd["timers_enable"]
+    assert "omni-bitdefender-correlate.timer" not in bd["timers_disable"]
+    assert "omni-bitdefender-fetch.timer" in bd["timers_disable"]
+    assert not set(bd["timers_enable"]) & set(bd["timers_disable"])
