@@ -392,3 +392,35 @@ def test_apply_reloads_systemd_enables_timers_and_reports_real_state(tmp_path):
     timer.unlink()
     report = mod.apply(MULTISITE, root=root, state_dir=tmp_path / "etat", apply=True, runner=_SystemctlStub())
     assert report["timer_failures"] == ["omni-fortidhcp-fetch.timer"] and "unité absente" in report["timers"][0]["etat"]
+
+
+def _bitdefender_site(tmp_path, modules):
+    path = tmp_path / "site.json"
+    path.write_text(json.dumps({"schema_version": 1, "site": {"modules": modules}, "integrations": {"bitdefender": {
+        "parameters": {"api_enabled": False, "push_enabled": False, "correlate_enabled": True}}}}), encoding="utf-8")
+    return path
+
+
+def test_a_retained_timer_is_never_disabled_in_the_same_transaction(tmp_path):
+    root = tmp_path / "root"
+    units = root / "etc/systemd/system"
+    units.mkdir(parents=True)
+    for name in ("omni-bitdefender-fetch.timer", "omni-bitdefender-correlate.timer"):
+        (units / name).write_text("[Timer]\n", encoding="utf-8")
+    site = _bitdefender_site(tmp_path, ["bitdefender"])
+    entry = next(m for m in mod.plan(site, root=root)["modules"] if m["id"] == "bitdefender")
+    assert entry["timers_enable"] == ["omni-bitdefender-correlate.timer"]
+    assert entry["timers_disable"] == ["omni-bitdefender-fetch.timer"]
+    stub = _SystemctlStub()
+    stub.active.add("omni-bitdefender-fetch.timer")
+    report = mod.apply(site, root=root, state_dir=tmp_path / "etat", apply=True, runner=stub)
+    assert report["timer_failures"] == []
+    assert stub.active == {"omni-bitdefender-correlate.timer"}
+    assert ["systemctl", "disable", "--now", "omni-bitdefender-correlate.timer"] not in stub.calls
+
+
+def test_inactive_module_disables_every_timer_and_enables_none(tmp_path):
+    entry = next(m for m in mod.plan(_bitdefender_site(tmp_path, ["watchguard"]), root=tmp_path / "root")["modules"]
+                 if m["id"] == "bitdefender")
+    assert entry["timers_enable"] == []
+    assert sorted(entry["timers_disable"]) == ["omni-bitdefender-correlate.timer", "omni-bitdefender-fetch.timer"]
