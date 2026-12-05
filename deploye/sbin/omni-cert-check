@@ -8,9 +8,9 @@ GELF="http://127.0.0.1:12201/gelf"
 
 check() {  # check <fichier> <label>
   local f="$1" label="$2" end days state action
-  [ -f "$f" ] || return
+  [ -f "$f" ] || return 0   # fichier absent sur ce site : pas une erreur
   end="$(openssl x509 -in "$f" -noout -enddate 2>/dev/null | cut -d= -f2)"
-  [ -z "$end" ] && return
+  [ -z "$end" ] && return 0
   days=$(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 ))
   echo "  ${label}: ${days} j (expire ${end})"
   # Etat courant : ok / proche / critique (sert au triage + couleur dashboard)
@@ -22,7 +22,7 @@ check() {  # check <fichier> <label>
   # affiche toujours l'etat courant des certs SIEM, meme apres une purge.
   [ "$days" -lt "$SEUIL" ] && action="cert_expire_proche" || action="cert_status"
   curl -s -m 10 -X POST "$GELF" -H 'Content-Type: application/json' -d "{
-    \"version\":\"1.1\",\"host\":\"bx-it-graylog-vm\",
+    \"version\":\"1.1\",\"host\":\"$(hostname -s)\",
     \"short_message\":\"certificat ${label} : ${days} jours restants (${state})\",
     \"_event_source\":\"siem_cert\",\"_event_action\":\"${action}\",
     \"_cert\":\"${label}\",\"_cert_days\":${days},\"_cert_state\":\"${state}\",\"_cert_expiry\":\"${end}\"}" >/dev/null 2>&1

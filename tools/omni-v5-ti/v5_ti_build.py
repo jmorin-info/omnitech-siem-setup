@@ -56,7 +56,7 @@ def corps(table, key, extra):
   set_field("ti_type", v["t"]);
   set_field("ti_malware", v["m"]);
   set_field("ti_confiance", v["c"]);
-  set_field("ti_ioc_date", v["f"]);
+  set_field("ti_ioc_date", regex_replace("^(?!\\\\d{{4}}-\\\\d{{2}}-\\\\d{{2}}).*$", to_string(v["f"]), ""));
   set_field("ti_ref", v["r"]);
   set_field("ti_tag", "omni_v5_ti");
 {extra}'''

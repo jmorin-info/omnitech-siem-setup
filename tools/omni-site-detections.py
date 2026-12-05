@@ -137,7 +137,7 @@ def source_regle_ti(r, p):
               f'to_string(lookup_value("{lk}", {cle})), ["s","t","m","c","p","f","r"]);',
               f"  set_field(\"ti_match\", {cle});",
               '  set_field("ti_source", v["s"]);', '  set_field("ti_type", v["t"]);', '  set_field("ti_malware", v["m"]);',
-              '  set_field("ti_confiance", v["c"]);', '  set_field("ti_ioc_ports", v["p"]);', '  set_field("ti_ioc_date", v["f"]);',
+              '  set_field("ti_confiance", v["c"]);', '  set_field("ti_ioc_ports", v["p"]);', '  set_field("ti_ioc_date", regex_replace("^(?!\\\\d{4}-\\\\d{2}-\\\\d{2}).*$", to_string(v["f"]), ""));',
               '  set_field("ti_ref", v["r"]);', '  set_field("ti_tag", "omni_v5_ti");',
               f'  set_field("ti_direction", "{r["direction"]}");', f'  set_field("ti_contexte", "{r["contexte"]}");']
     if r.get("port"):
