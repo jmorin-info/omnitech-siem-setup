@@ -103,11 +103,25 @@ def _print(a: dict) -> None:
           f"{s['footholds']} pieds-à-terre · {s['ubiquitous_admin_accounts']} comptes admin ubiquitaires")
 
     print("\n-- Exposition des joyaux (pied-à-terre -> joyau) --")
-    for je in a["jewel_exposure"]:
-        print(f"  ⚑ {je['label'][:42]:<42} ≤{je['min_hops']} saut(s), "
-              f"depuis {je['reachable_from']} pied(s)-à-terre (ex {je['nearest_foothold']})")
+    for je in a.get("jewel_groups") or a["jewel_exposure"]:
+        if je.get("min_hops") is None:
+            continue
+        print(f"  ⚑ T{je.get('tier', 1)} {je['label'][:42]:<42} ≤{je['min_hops']} saut(s), "
+              f"depuis {je['reachable_from']} pied(s)-à-terre")
     if not a["jewel_exposure"]:
         print("  (aucun joyau atteignable depuis un pied-à-terre — bonne nouvelle)")
+
+    if a.get("tier_violations"):
+        print("\n-- Violations de tiering (admins Tier 0 avec session hors Tier 0) --")
+        for v in a["tier_violations"]:
+            print(f"  {v['account'][:24]:<24} admin de {', '.join(v['admin_of'])[:50]} · "
+                  f"session sur {v['exposed_on_count']} hôte(s) dont {v['footholds_count']} poste(s)")
+
+    if a.get("routes"):
+        print("\n-- Routes d'attaque (agrégées) --")
+        for r in a["routes"]:
+            via = " -> ".join(r["via"])
+            print(f"  {r['hops']} sauts · {r['footholds_count']:>3} poste(s) -> {via} -> {r['label']}")
 
     print("\n-- Chokepoints (où durcir / poser un leurre en priorité) --")
     for cp in a["chokepoints"]:

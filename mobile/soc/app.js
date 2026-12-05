@@ -32,7 +32,7 @@ const TACCOL={"Initial Access":"#fb3b53","Execution":"#f97316","Persistence":"#f
 let LANG=localStorage.getItem("soc_lang")||"fr";
 const I18N={
  fr:{
-  nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe d'attaque",nav_twin:"Jumeau d'attaque",twin_loading:"Chargement du jumeau d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
+  nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe ATT&CK",nav_twin:"Chemins d'attaque",twin_loading:"Chargement des chemins d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
   cluster_ok:"Console connectée",dens_comfort:"Confort",dens_compact:"Compact",
   al_search:"Recherche et navigation (Ctrl ou Cmd + K)",al_refresh:"Rafraîchir les données",al_density:"Basculer la densité d'affichage",al_help:"Ouvrir l'aide et les raccourcis clavier",al_logout:"Se déconnecter",al_lang:"Changer la langue (FR/EN)",
   t_search:"Recherche (Ctrl/Cmd+K)",t_refresh:"Rafraîchir maintenant",t_help:"Aide et raccourcis (touche ?)",t_logout:"Se déconnecter",t_lang:"Langue : Français — cliquer pour English",
@@ -41,7 +41,7 @@ const I18N={
   card_det24:"Détections (24 h)",tag_perhour:"par heure",card_tactics:"Tactiques ATT&CK",tag_7d:"7 j",card_topdet:"Top détections",card_sources:"Sources",
   card_mlanom:"Anomalies ML",tag_mlanom:"oms-ml · IsolationForest · cliquer pour la fiche",card_uebarisk:"Risque UEBA",tag_uebarisk:"score comportemental · 24 h",
   card_topent:"Top entités à risque",tag_topent:"7 j · risque fusionné · cliquer",card_live:"Flux temps réel",card_geo:"Origines géographiques des sources externes",tag_geo:"7 j · FortiGate GeoIP",
-  card_incidents:"Incidents corrélés (oms-xdr)",card_matrix:"Matrice MITRE ATT&CK",tag_matrix:"couverture × activité (7 j)",card_graph:"Graphe d'attaque",tag_graph:"entités ↔ techniques ATT&CK (7 j)",
+  card_incidents:"Incidents corrélés (oms-xdr)",card_matrix:"Matrice MITRE ATT&CK",tag_matrix:"couverture × activité (7 j)",card_graph:"Graphe ATT&CK",tag_graph:"entités ↔ techniques ATT&CK (7 j)",
   card_leaksrc:"Sources de fuite surveillées",tag_leaksrc:"30 j · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Sources de collecte (24 h)",tag_collect:"volume · dernier événement",card_dark:"Hôtes silencieux (go‑dark)",tag_dark:"muets > 26 h · à vérifier",card_posture:"Rapport de posture",
   ph_detsearch:"🔎 Rechercher (tag, entité, technique, message…)",btn_reset:"Réinitialiser",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Centrer une entité…",btn_print:"Imprimer / PDF",ph_palette:"Rechercher / naviguer…  (pages, entités)",
   help_title:"Aide & raccourcis",help_sub:"Console SOC — OMNITECH SECURITY",
@@ -53,7 +53,7 @@ const I18N={
   case_status:"Statut du cas mis à jour.",case_disp:"Disposition enregistrée — le modèle de réduction des faux positifs s'ajustera.",case_assign:"Cas assigné.",case_note:"Note d'investigation ajoutée.",case_def:"Cas mis à jour."
  },
  en:{
-  nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"Attack graph",nav_twin:"Attack twin",twin_loading:"Loading the attack twin…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
+  nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"ATT&CK graph",nav_twin:"Attack paths",twin_loading:"Loading attack paths…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
   cluster_ok:"Console connected",dens_comfort:"Comfort",dens_compact:"Compact",
   al_search:"Search and navigation (Ctrl or Cmd + K)",al_refresh:"Refresh data",al_density:"Toggle display density",al_help:"Open help and keyboard shortcuts",al_logout:"Sign out",al_lang:"Change language (FR/EN)",
   t_search:"Search (Ctrl/Cmd+K)",t_refresh:"Refresh now",t_help:"Help and shortcuts (press ?)",t_logout:"Sign out",t_lang:"Language: English — click for Français",
@@ -62,7 +62,7 @@ const I18N={
   card_det24:"Detections (24h)",tag_perhour:"per hour",card_tactics:"ATT&CK tactics",tag_7d:"7d",card_topdet:"Top detections",card_sources:"Sources",
   card_mlanom:"ML anomalies",tag_mlanom:"oms-ml · IsolationForest · click for details",card_uebarisk:"UEBA risk",tag_uebarisk:"behavioral score · 24h",
   card_topent:"Top risk entities",tag_topent:"7d · fused risk · click",card_live:"Live feed",card_geo:"External source geography",tag_geo:"7d · FortiGate GeoIP",
-  card_incidents:"Correlated incidents (oms-xdr)",card_matrix:"MITRE ATT&CK matrix",tag_matrix:"coverage × activity (7d)",card_graph:"Attack graph",tag_graph:"entities ↔ ATT&CK techniques (7d)",
+  card_incidents:"Correlated incidents (oms-xdr)",card_matrix:"MITRE ATT&CK matrix",tag_matrix:"coverage × activity (7d)",card_graph:"ATT&CK graph",tag_graph:"entities ↔ ATT&CK techniques (7d)",
   card_leaksrc:"Monitored leak sources",tag_leaksrc:"30d · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Collection sources (24h)",tag_collect:"volume · last event",card_dark:"Silent hosts (go‑dark)",tag_dark:"silent > 26h · to check",card_posture:"Posture report",
   ph_detsearch:"🔎 Search (tag, entity, technique, message…)",btn_reset:"Reset",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Focus an entity…",btn_print:"Print / PDF",ph_palette:"Search / navigate…  (pages, entities)",
   help_title:"Help & shortcuts",help_sub:"SOC console — OMNITECH SECURITY",
@@ -102,16 +102,16 @@ function start(){$("#login").style.display="none";$("#app").style.display="grid"
 
 // nav
 const titles={
-  fr:{modules:"Modules de votre environnement",kpi:"Indicateurs SOC",admin:"Administration SOC",soar:"SOAR — Blocages pare-feu",ops:"Exploitation du SIEM",overview:"Vue d'ensemble",incidents:"Incidents",detections:"Détections",entities:"Recherche d'entités",attack:"MITRE ATT&CK",graph:"Graphe d'attaque",twin:"Jumeau d'attaque — Exposition",ems:"Endpoint — FortiClient EMS",network:"Réseau & Infra — Aruba / Linux / DNS",deploy:"Déploiement / Agents",globe:"Carte mondiale — Flux temps réel",leaks:"Fuites & Dark Web",health:"Santé & Collecte",report:"Rapport",playbooks:"Playbooks de réponse"},
-  en:{modules:"Environment modules",kpi:"SOC indicators",admin:"SOC administration",soar:"SOAR — Firewall blocks",ops:"SIEM operations",overview:"Overview",incidents:"Incidents",detections:"Detections",entities:"Entity search",attack:"MITRE ATT&CK",graph:"Attack graph",twin:"Attack twin — Exposure",ems:"Endpoint — FortiClient EMS",network:"Network & Infra — Aruba / Linux / DNS",deploy:"Deployment / Agents",globe:"World map — Live flows",leaks:"Leaks & Dark Web",health:"Health & Collection",report:"Report",playbooks:"Response playbooks"}};
+  fr:{modules:"Modules de votre environnement",kpi:"Indicateurs SOC",admin:"Administration SOC",soar:"SOAR — Blocages pare-feu",ops:"Exploitation du SIEM",overview:"Vue d'ensemble",incidents:"Incidents",detections:"Détections",entities:"Recherche d'entités",attack:"MITRE ATT&CK",graph:"Graphe ATT&CK",twin:"Chemins d'attaque — exposition",ems:"Endpoint — FortiClient EMS",network:"Réseau & Infra — Aruba / Linux / DNS",deploy:"Déploiement / Agents",globe:"Carte mondiale — Flux temps réel",leaks:"Fuites & Dark Web",health:"Santé & Collecte",report:"Rapport",playbooks:"Playbooks de réponse"},
+  en:{modules:"Environment modules",kpi:"SOC indicators",admin:"SOC administration",soar:"SOAR — Firewall blocks",ops:"SIEM operations",overview:"Overview",incidents:"Incidents",detections:"Detections",entities:"Entity search",attack:"MITRE ATT&CK",graph:"ATT&CK graph",twin:"Attack paths — exposure",ems:"Endpoint — FortiClient EMS",network:"Network & Infra — Aruba / Linux / DNS",deploy:"Deployment / Agents",globe:"World map — Live flows",leaks:"Leaks & Dark Web",health:"Health & Collection",report:"Report",playbooks:"Response playbooks"}};
 const PDESC={
  fr:{
   overview:"<b>Posture en un coup d'œil</b> — indicateurs clés, activité des dernières 24 h, tactiques ATT&CK et flux d'événements en temps réel. Chaque indicateur est cliquable.",
   incidents:"<b>File de cas corrélés (oms-xdr)</b> — chaque incident regroupe plusieurs détections en kill-chain. Cliquez pour le traiter : statut, assignation, notes d'investigation.",
   detections:"<b>Toutes les détections taguées (24 h)</b> — filtrez par tactique ATT&CK ou par source ; cliquez une ligne pour la fiche complète de l'entité concernée.",
   attack:"<b>Matrice MITRE ATT&CK</b> — chaque cellule est une technique que vous détectez, colorée selon le volume d'activité réel. Le rouge signale une forte activité à investiguer.",
-  graph:"<b>Graphe d'attaque</b> — relie les utilisateurs aux techniques qu'ils ont déclenchées. Taille du nœud = volume, couleur = tactique. Cliquez un nœud bleu pour la fiche entité.",
-  twin:"<b>Jumeau d'attaque (oms-graph)</b> — reconstruit passivement les chemins d'exposition vers les joyaux (DC, SIEM, Veeam, PKI…). Montre où durcir en priorité (<b>chokepoints</b>), le <b>rayon de souffle</b> d'un compromis, les <b>points uniques</b>, et où <b>pré-positionner les leurres</b>. Défensif, lecture passive.",
+  graph:"<b>Graphe ATT&CK</b> — relie les utilisateurs aux techniques qu'ils ont déclenchées. Taille du nœud = volume, couleur = tactique. Cliquez un nœud bleu pour la fiche entité.",
+  twin:"<b>Chemins d'attaque (oms-graph)</b> — reconstruit passivement, depuis les ouvertures de session, comment un poste compromis mène aux joyaux (DC, PKI, Veeam, ESET…). La <b>carte</b> suit chaque route ; les <b>violations de tiering</b> donnent la cause racine (comptes d'administration Tier 0 utilisés sur des postes) ; les <b>chokepoints</b> disent où corriger en premier. Défensif, lecture passive.",
   ems:"<b>Endpoint — FortiClient EMS</b> — télémétrie des postes via FortiClient EMS (syslog TLS) : <b>malware</b> détecté par l'AV, <b>vulnérabilités</b> critiques, <b>protection désactivée</b>, et l'activité par type/poste. Les événements apparaissent au fur et à mesure que les postes remontent.",
   network:"<b>Réseau & Infra</b> — sources on-prem ajoutées au SIEM : <b>switches Aruba</b> (échecs d'auth admin, changements de config, port-security, sessions — avec l'IP cliente), <b>serveurs Linux</b> (SSH/sudo/compte/fichiers sensibles) et <b>DNS</b> (modifs manuelles d'enregistrement sur le DC). L'activité bénigne (ports up/down, STP) est affichée pour le contexte ; les détections de sécurité ressortent.",
   deploy:"<b>Déploiement / Agents</b> — enrôlez n'importe quel hôte en une commande : un <b>one-liner</b> à copier (Windows <code>irm … | iex</code>, Linux <code>curl … | sudo bash</code>) qui vérifie les prérequis et converge (idempotent), ou le <b>téléchargement direct</b> des fichiers. Chaque bloc indique les prérequis et si le SIEM voit déjà l'hôte. Intégrité par CA TOFU + SHA256.",
@@ -127,8 +127,8 @@ const PDESC={
   incidents:"<b>Correlated case queue (oms-xdr)</b> — each incident groups several detections into a kill-chain. Click to handle it: status, assignment, investigation notes.",
   detections:"<b>All tagged detections (24h)</b> — filter by ATT&CK tactic or by source; click a row for the full entity profile.",
   attack:"<b>MITRE ATT&CK matrix</b> — each cell is a technique you detect, colored by real activity volume. Red flags high activity to investigate.",
-  graph:"<b>Attack graph</b> — links users to the techniques they triggered. Node size = volume, color = tactic. Click a blue node for the entity profile.",
-  twin:"<b>Attack twin (oms-graph)</b> — passively reconstructs exposure paths to the crown jewels (DC, SIEM, Veeam, PKI…). Shows where to harden first (<b>chokepoints</b>), the <b>blast radius</b> of a compromise, <b>single points of failure</b>, and where to <b>pre-position decoys</b>. Defensive, passive read.",
+  graph:"<b>ATT&CK graph</b> — links users to the techniques they triggered. Node size = volume, color = tactic. Click a blue node for the entity profile.",
+  twin:"<b>Attack paths (oms-graph)</b> — passively rebuilt from logon telemetry: how a compromised workstation leads to the crown jewels (DC, PKI, Veeam, ESET…). The <b>map</b> follows each route; <b>tiering violations</b> give the root cause (Tier 0 admin accounts used on workstations); <b>chokepoints</b> say what to fix first. Defensive, passive read.",
   ems:"<b>Endpoint — FortiClient EMS</b> — endpoint telemetry via FortiClient EMS (syslog TLS): <b>malware</b> caught by the AV, critical <b>vulnerabilities</b>, <b>protection disabled</b>, and activity by type/host. Events appear as endpoints report in.",
   network:"<b>Network & Infra</b> — on-prem sources added to the SIEM: <b>Aruba switches</b> (admin auth failures, config changes, port-security, sessions — with the client IP), <b>Linux servers</b> (SSH/sudo/account/file tampering) and <b>DNS</b> (manual record changes on the DC). Benign activity (port up/down, STP) is shown for context; security detections stand out.",
   globe:"<b>World map</b> — 3D globe of geolocated flows <b>world → OMNITECH</b> (3, 12, 24, 48 or 72 h): each arc is a real flow, <b style=\"color:#e5484d\">red = threat</b> (auth failure, WAF block, FortiGate deny…), <b style=\"color:#4cc2cf\">cyan = traffic</b>. Hover an arc for detail; the panel lists attacking countries and live flows. Real GeoIP data on public IPs.",
@@ -540,87 +540,242 @@ function renderDet(d){d=d||[];mk("cDet",{type:"bar",
   data:{labels:d.map(x=>nice(x.k)),datasets:[{data:d.map(x=>x.n),backgroundColor:"#a78bfa",borderRadius:5}]},
   options:{...noLeg,indexAxis:"y",maintainAspectRatio:false,scales:{x:{beginAtZero:true},y:{grid:{display:false}}}}});}
 let cy=null,GRAPH=null;
-const GCFG={name:"cose",animate:false,padding:30,nodeRepulsion:9000,idealEdgeLength:95,nodeOverlap:14};
+const GCFG={name:"cose",animate:false,padding:36,nodeRepulsion:22000,idealEdgeLength:120,nodeOverlap:24,gravity:.6,componentSpacing:90};
 function renderGraph(d){GRAPH=d||{nodes:[],edges:[]};buildGraph();}
+/* Chemins d'attaque (oms-graph v2) : graphe en colonnes pied-à-terre → relais → joyaux,
+ * violations de tiering, chokepoints, postes exposés. Compatible avec un ancien artefact
+ * (sans path_graph : graphe reconstruit depuis attack_paths). */
+let TWIN=null,twCy=null,TW_SEL="";
+function twCss(n,fb){try{const v=getComputedStyle(document.documentElement).getPropertyValue(n).trim();return v||fb;}catch(e){return fb;}}
+function twFallbackGraph(pp){
+  const nodes={},edges={};let maxc=1;
+  (pp||[]).forEach(p=>{maxc=Math.max(maxc,(p.path||[]).length-1);});
+  (pp||[]).forEach(p=>{const pa=p.path||[],pk=p.path_kinds||[];if(pa.length<2)return;
+    const fid="F:"+pa[1];nodes[fid]=nodes[fid]||{id:fid,kind:"footholds",col:0,members:[]};
+    if(nodes[fid].members.indexOf(pa[0])<0)nodes[fid].members.push(pa[0]);
+    let prev=fid;
+    for(let i=1;i<pa.length-1;i++){const id=(pk[i]==="host"?"H:":"A:")+pa[i];
+      nodes[id]=nodes[id]||{id:id,kind:pk[i]==="host"?"host":"account",name:pa[i],col:i,members:[],klass:/^adm[-_]/i.test(pa[i])?"privileged":(pk[i]==="host"?"host":"user")};
+      const k=prev+">"+id;edges[k]=edges[k]||{source:prev,target:id,kind:pk[i]==="host"?"admin":"session",weight:0};edges[k].weight++;prev=id;}
+    const jid="J:"+(p.label||p.to);nodes[jid]=nodes[jid]||{id:jid,kind:"jewel",name:p.label||p.to,col:maxc,members:[],tier:0};
+    if(nodes[jid].members.indexOf(p.to)<0)nodes[jid].members.push(p.to);
+    const k=prev+">"+jid;edges[k]=edges[k]||{source:prev,target:jid,kind:"admin",weight:0};edges[k].weight++;});
+  Object.values(nodes).forEach(n=>{if(n.kind==="footholds")n.name=n.members.length===1?n.members[0]:n.members.length+" postes";});
+  return {nodes:Object.values(nodes),edges:Object.values(edges),columns:maxc+1};
+}
+function twT(){const EN=LANG==="en";return EN?{
+  una:"Attack paths unavailable",hint:"run 89-attack-graph.sh, then the daily oms-graph timer.",
+  title:"Attack paths",gen:"generated",win:"window",
+  k1:"Footholds reaching Tier 0",k2:"Tiering violations",k3:"Distinct routes",k4:"Shortest path",hops:"hops",
+  gtitle:"Attack-path map",gsub:"foothold → harvested identity → relay → crown jewel",all:"All targets",
+  c0:"Footholds (workstations)",c1:"Identities and relays",c2:"Crown jewels",
+  lgF:"Workstations",lgP:"Privileged account",lgU:"Standard account",lgR:"Relay host",lgJ:"Tier 0 jewel",lgJ1:"Tier 1 jewel",
+  lgS:"session — credentials exposed",lgA:"admin rights",
+  info:"Click a node to follow its paths. Click the background to reset.",
+  tv:"Tiering violations — root cause",tvs:"Tier 0 admin accounts with interactive sessions outside Tier 0",
+  adminof:"admin of",sesson:"session on",ws:"workstation(s)",hostsx:"host(s)",
+  cp:"Chokepoints — fix here first",onp:"paths",foots:"footholds",
+  fr:"Most exposed workstations",t0:"Tier 0 in",privs:"privileged sessions",
+  routes:"Aggregated routes",jw:"Crown jewels — exposure",from:"from",
+  spof:"Single points of failure (management accounts admin everywhere)",adminon:"hosts admin",pam:"→ PAM + tiering",
+  reco:"Recommended decoy placement (feeds the deception layer)",toplace:"TO PLACE",cov:"already covered",on:"on",near:"near",
+  sim:"Simulate response",dos:"360° dossier",members:"Members",fix:"Remediation",
+  blast:"Blast radius — if compromised, hosts reachable",reach:"hosts",jewels:"jewels",none:"No jewel reachable from a foothold — good news."}:{
+  una:"Chemins d'attaque indisponibles",hint:"lancer 89-attack-graph.sh, puis le timer quotidien oms-graph.",
+  title:"Chemins d'attaque",gen:"généré",win:"fenêtre",
+  k1:"Postes pouvant atteindre le Tier 0",k2:"Violations de tiering",k3:"Routes distinctes",k4:"Chemin le plus court",hops:"sauts",
+  gtitle:"Carte des chemins d'attaque",gsub:"poste → identité moissonnée → relais → joyau",all:"Toutes les cibles",
+  c0:"Pieds-à-terre (postes)",c1:"Identités et relais",c2:"Joyaux",
+  lgF:"Postes",lgP:"Compte à privilèges",lgU:"Compte ordinaire",lgR:"Hôte relais",lgJ:"Joyau Tier 0",lgJ1:"Joyau Tier 1",
+  lgS:"session — identifiants exposés",lgA:"droits d'administration",
+  info:"Cliquez un nœud pour suivre ses chemins. Cliquez le fond pour tout réafficher.",
+  tv:"Violations de tiering — cause racine",tvs:"comptes d'administration Tier 0 ouvrant des sessions hors Tier 0",
+  adminof:"admin de",sesson:"session sur",ws:"poste(s)",hostsx:"hôte(s)",
+  cp:"Chokepoints — à corriger en priorité",onp:"chemins",foots:"postes",
+  fr:"Postes les plus exposés",t0:"Tier 0 en",privs:"sessions à privilèges",
+  routes:"Routes agrégées",jw:"Joyaux — exposition",from:"depuis",
+  spof:"Points uniques catastrophiques (comptes de gestion admin partout)",adminon:"hôtes admin",pam:"→ PAM + tiering",
+  reco:"Placement de leurres recommandé (alimente la déception)",toplace:"À POSER",cov:"déjà couvert",on:"sur",near:"près de",
+  sim:"Simuler la réponse",dos:"Dossier 360°",members:"Membres",fix:"Correction",
+  blast:"Rayon de souffle — si compromis, hôtes atteignables",reach:"hôtes",jewels:"joyaux",none:"Aucun joyau atteignable depuis un pied-à-terre — bonne nouvelle."};}
+function twPill(txt,col){return '<span class="pill mono" style="background:'+col+'1f;border-color:'+col+'66;color:'+col+'">'+txt+'</span>';}
+function twHopCol(h){return h==null?twCss("--mut","#9aa7bd"):h<=2?twCss("--red","#f0556a"):h<=4?twCss("--amb","#f0a838"):twCss("--blu","#4b87f0");}
 function renderTwin(d){
-  const w=$("#twinWrap");if(!w)return;d=d||{};
-  const EN=LANG==="en";
-  const T=EN?{una:"Attack twin unavailable",hint:"run 89-attack-graph.sh, then the daily oms-graph timer.",
-    gen:"generated",win:"window",hosts:"hosts",accts:"accounts",jewels:"jewels",foot:"footholds",
-    jx:"Crown-jewel exposure",jxs:"foothold → jewel, in N hops (fewer = more exposed)",
-    nopath:"No jewel reachable from a foothold — good news.",hops:"hops",from:"from",foots:"foothold(s)",eg:"e.g.",
-    cp:"Chokepoints — harden / place a decoy here first",onp:"paths",
-    blast:"Blast radius — if compromised, hosts reachable",reach:"hosts",
-    spof:"Single points of failure (management accounts admin everywhere)",adminon:"hosts admin",pam:"→ PAM + tiering",
-    reco:"Recommended decoy placement (feeds the deception layer)",toplace:"TO PLACE",cov:"already covered",on:"on",near:"near",
-    paths:"Sample exposure paths"}:
-   {una:"Jumeau d'attaque indisponible",hint:"lancer 89-attack-graph.sh, puis le timer quotidien oms-graph.",
-    gen:"généré",win:"fenêtre",hosts:"hôtes",accts:"comptes",jewels:"joyaux",foot:"pieds-à-terre",
-    jx:"Exposition des joyaux",jxs:"pied-à-terre → joyau, en N sauts (moins = plus exposé)",
-    nopath:"Aucun joyau atteignable depuis un pied-à-terre — bonne nouvelle.",hops:"sauts",from:"depuis",foots:"pied(s)-à-terre",eg:"ex",
-    cp:"Chokepoints — durcir / poser un leurre en priorité",onp:"chemins",
-    blast:"Rayon de souffle — si compromis, hôtes atteignables",reach:"hôtes",
-    spof:"Points uniques catastrophiques (comptes de gestion admin partout)",adminon:"hôtes admin",pam:"→ PAM + tiering",
-    reco:"Placement de leurres recommandé (alimente la déception)",toplace:"À POSER",cov:"déjà couvert",on:"sur",near:"près de",
-    paths:"Échantillon de chemins d'exposition"};
-  if(d.error){w.innerHTML='<div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> '+T.una+'</h3><p class="muted">'+esc(d.hint||T.hint)+'</p></div>';return;}
-  const s=d.stats||{};const kl=k=>k==="privileged"?"#fb3b53":k==="management"?"#f5a623":k==="host"?"#38bdf8":"#9aa7bd";
-  const hc=h=>h<=2?"#fb3b53":h<=4?"#f5a623":"#2563eb";
-  const K=(v,l)=>'<div class="kpi cy"><div class="lab">'+l+'</div><div class="val mono">'+(v==null?0:v).toLocaleString("fr")+'</div></div>';
+  const w=$("#twinWrap");if(!w)return;d=d||{};TWIN=d;TW_SEL="";
+  const T=twT(),EN=LANG==="en";
+  if(d.error){w.innerHTML='<div class="card"><h3>'+ic("target")+' '+T.una+'</h3><p class="muted">'+esc(d.hint||T.hint)+'</p></div>';return;}
+  const s=d.stats||{},RED=twCss("--red","#f0556a"),AMB=twCss("--amb","#f0a838"),CY=twCss("--cy","#22d3ee"),MUT=twCss("--mut","#9aa7bd");
+  const kl=k=>k==="privileged"?RED:k==="management"?AMB:k==="host"?CY:MUT;
+  const pg=d.path_graph||twFallbackGraph(d.attack_paths);d.__pg=pg;
+  const groups=(d.jewel_groups&&d.jewel_groups.length)?d.jewel_groups:(()=>{const m={};(d.jewel_exposure||[]).forEach(j=>{const g=m[j.label]=m[j.label]||{label:j.label,tier:j.tier,members:[],reachable_from:0,min_hops:j.min_hops};g.members.push(j.jewel);g.reachable_from=Math.max(g.reachable_from,j.reachable_from);g.min_hops=Math.min(g.min_hops,j.min_hops);});return Object.values(m);})();
+  const K=(v,l,c)=>'<div class="kpi cy"><div class="lab">'+l+'</div><div class="val mono"'+(c?' style="color:'+c+'"':'')+'>'+v+'</div></div>';
+  const fmt=v=>v==null?"—":(""+v).replace(/\B(?=(\d{3})+(?!\d))/g," ");
   let H='';
-  H+='<div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> '+(EN?"Attack twin":"Jumeau d'attaque")+
-     '<span class="tag">oms-graph · '+esc(d.window||"")+'</span></h3>'+
-     '<div class="mono muted" style="font-size:12px;margin-bottom:8px">'+T.gen+' '+esc((d.generated_at||"").replace("T"," ").replace("Z"," UTC"))+'</div>'+
+  H+='<div class="card"><h3>'+ic("target")+' '+T.title+'<span class="tag">oms-graph · '+esc(d.window||"")+'</span></h3>'+
+     '<div class="mono muted" style="font-size:12px;margin-bottom:8px">'+T.gen+' '+esc((d.generated_at||"").replace("T"," ").replace("Z"," UTC"))+
+     ' · '+fmt(s.hosts)+' '+(EN?"hosts":"hôtes")+' · '+fmt(s.accounts)+' '+(EN?"accounts":"comptes")+' · '+fmt(s.jewels)+' '+T.jewels+'</div>'+
      '<div class="grid kpis">'+
-       K(s.hosts,T.hosts)+K(s.accounts,T.accts)+K(s.jewels,T.jewels)+K(s.footholds,T.foot)+
+       K(s.footholds_reaching_tier0!=null?fmt(s.footholds_reaching_tier0)+' <span class="muted" style="font-size:.55em">/ '+fmt(s.footholds)+'</span>':fmt(s.footholds),T.k1,s.footholds_reaching_tier0?RED:null)+
+       K(fmt(s.tier_violations!=null?s.tier_violations:(d.tier_violations||[]).length),T.k2,(s.tier_violations||0)>0?AMB:null)+
+       K(fmt(s.routes!=null?s.routes:(d.attack_paths||[]).length),T.k3)+
+       K(s.min_hops!=null?s.min_hops+' <span class="muted" style="font-size:.55em">'+T.hops+'</span>':"—",T.k4,s.min_hops!=null&&s.min_hops<=2?RED:null)+
      '</div></div>';
-  // Exposition des joyaux
-  H+='<div class="card"><h3><svg class="svi"><use href="#i-alert"></use></svg> '+T.jx+'<span class="tag">'+T.jxs+'</span></h3>';
-  const jx=d.jewel_exposure||[];
-  if(!jx.length){H+='<p class="muted">'+T.nopath+'</p>';}
-  else{H+='<div class="feed">'+jx.map(j=>'<div class="frow" data-onclick="simResponse(\''+_jsq(j.nearest_foothold||"")+'\')" title="'+(EN?"Response on nearest foothold":"Réponse sur le pied-à-terre le plus proche")+'" style="cursor:pointer;display:flex;align-items:center;gap:12px">'+
-    '<span class="pill mono" style="background:'+hc(j.min_hops)+'22;border-color:'+hc(j.min_hops)+'66;color:'+hc(j.min_hops)+'">≤'+j.min_hops+' '+T.hops+'</span>'+
-    '<b style="flex:1">'+esc(j.label||j.jewel)+'</b>'+
-    '<span class="muted" style="font-size:12px">'+T.from+' '+j.reachable_from+' '+T.foots+' · '+T.eg+' '+esc(j.nearest_foothold||"")+'</span></div>').join('')+'</div>';}
-  H+='</div>';
-  // Chokepoints + Blast radius (deux colonnes)
+  // Carte des chemins
+  H+='<div class="card"><h3>'+ic("network")+' '+T.gtitle+'<span class="tag">'+T.gsub+'</span></h3>';
+  if(!(pg.nodes||[]).length){H+='<p class="muted">'+T.none+'</p></div>';}
+  else{
+    H+='<div class="twbar">'+'<button class="stb twsel on" data-tw="" data-onclick="twPick(\'\')">'+T.all+'</button>'+
+      groups.filter(g=>g.min_hops!=null).map(g=>'<button class="stb twsel" data-tw="'+esc(g.label)+'" data-onclick="twPick(\''+_jsq(g.label)+'\')">'+
+        '<span class="twdot" style="background:'+(g.tier===0?RED:AMB)+'"></span>'+esc(g.label)+' <span class="muted">'+g.min_hops+'</span></button>').join('')+'</div>';
+    H+='<div class="twcols"><span>'+T.c0+'</span><span>'+T.c1+'</span><span>'+T.c2+'</span></div>';
+    H+='<div id="twCy" class="twcy"></div>';
+    H+='<div class="twleg">'+
+      '<span><i class="twsh sq" style="background:'+twCss("--blu","#4b87f0")+'"></i>'+T.lgF+'</span>'+
+      '<span><i class="twsh ci" style="background:'+RED+'"></i>'+T.lgP+'</span>'+
+      '<span><i class="twsh ci" style="background:'+MUT+'"></i>'+T.lgU+'</span>'+
+      '<span><i class="twsh sq" style="background:'+CY+'"></i>'+T.lgR+'</span>'+
+      '<span><i class="twsh di" style="background:'+RED+'"></i>'+T.lgJ+'</span>'+
+      '<span><i class="twsh di" style="background:'+AMB+'"></i>'+T.lgJ1+'</span>'+
+      '<span><i class="twln da" style="border-color:'+AMB+'"></i>'+T.lgS+'</span>'+
+      '<span><i class="twln" style="border-color:'+RED+'"></i>'+T.lgA+'</span></div>';
+    H+='<div id="twInfo" class="twinfo muted">'+T.info+'</div></div>';
+  }
+  // Violations de tiering
+  const tv=d.tier_violations||[];
+  if(tv.length){H+='<div class="card"><h3 style="color:'+RED+'">'+ic("unlock")+' '+T.tv+'<span class="tag">'+T.tvs+'</span></h3><div class="feed">'+
+    tv.map(v=>'<div class="frow twrow" data-onclick="simResponse(\''+_jsq(v.account)+'\')" title="'+T.sim+'">'+
+      '<div class="twrh"><b class="mono" style="color:'+kl(v.klass)+'">'+esc(v.account)+'</b>'+
+      '<span class="muted" style="font-size:12px">'+T.adminof+' '+esc((v.admin_of||[]).join(", "))+'</span>'+
+      '<span style="margin-left:auto;display:flex;gap:6px">'+twPill(v.footholds_count+' '+T.ws,v.footholds_count?RED:AMB)+twPill(v.exposed_on_count+' '+T.hostsx,MUT)+'</span></div>'+
+      '<div class="twchips">'+(v.exposed_on||[]).map(h=>'<span class="pchip">'+esc(h)+'</span>').join('')+(v.exposed_on_count>(v.exposed_on||[]).length?' <span class="muted">…</span>':'')+'</div></div>').join('')+'</div></div>';}
+  // Chokepoints + postes exposés
   H+='<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">';
-  const cp=d.chokepoints||[];const cmax=cp.length?cp[0].on_paths:1;
-  H+='<div class="card"><h3>'+T.cp+'<span class="tag">'+(EN?"click → graded response":"clic → réponse graduée")+'</span></h3><div class="feed">'+cp.map(c=>
-    '<div class="frow" data-onclick="simResponse(\''+_jsq(c.entity)+'\')" title="'+(EN?"Simulate response":"Simuler la réponse")+'" style="cursor:pointer;display:flex;align-items:center;gap:10px"><span class="mono" style="color:'+kl(c.klass)+';min-width:34px;text-align:right">'+c.on_paths+'</span>'+
-    '<span style="flex:1"><span class="bar" style="display:inline-block;height:7px;border-radius:4px;background:'+kl(c.klass)+';width:'+Math.max(8,Math.round(100*c.on_paths/cmax))+'%"></span> '+esc(c.entity)+'</span>'+
-    '<span class="tag" style="font-size:10px">'+esc(c.klass)+'</span></div>').join('')+'</div></div>';
-  const bl=d.blast_radius||[];const bmax=bl.length?bl[0].hosts_reached:1;
-  H+='<div class="card"><h3>'+T.blast+'<span class="tag">'+(EN?"click → graded response":"clic → réponse graduée")+'</span></h3><div class="feed">'+bl.map(b=>
-    '<div class="frow" data-onclick="simResponse(\''+_jsq(b.entity)+'\')" title="'+(EN?"Simulate response":"Simuler la réponse")+'" style="cursor:pointer;display:flex;align-items:center;gap:10px"><span class="mono" style="color:'+kl(b.klass)+';min-width:34px;text-align:right">'+b.hosts_reached+'</span>'+
-    '<span style="flex:1"><span class="bar" style="display:inline-block;height:7px;border-radius:4px;background:'+kl(b.klass)+';width:'+Math.max(8,Math.round(100*b.hosts_reached/bmax))+'%"></span> '+esc(b.entity)+
-    (b.jewels_reached&&b.jewels_reached.length?' <span class="tag" style="font-size:10px;color:#fb3b53">'+b.jewels_reached.length+' '+T.jewels+'</span>':'')+'</span></div>').join('')+'</div></div>';
+  const cp=d.chokepoints||[];const cmax=cp.length?cp[0].on_paths:1;const fixSeen={};
+  H+='<div class="card"><h3>'+T.cp+'<span class="tag">'+(EN?"click → graded response":"clic → réponse graduée")+'</span></h3><div class="feed">'+cp.map(c=>{
+    // la correction n'est détaillée qu'une fois par type (le reste en infobulle et dans la carte)
+    const showFix=!!c.fix&&!fixSeen[c.fix];if(c.fix)fixSeen[c.fix]=1;return ''+
+    '<div class="frow twrow" data-onclick="simResponse(\''+_jsq(c.entity)+'\')" title="'+esc(c.fix||T.sim)+'">'+
+    '<div class="twrh"><span class="mono" style="color:'+kl(c.klass)+';min-width:30px;text-align:right">'+c.on_paths+'</span>'+
+    '<span style="flex:1;min-width:0"><span class="twbar2"><span style="background:'+kl(c.klass)+';width:'+Math.max(6,Math.round(100*c.on_paths/cmax))+'%"></span></span>'+esc(c.entity)+'</span>'+
+    (c.tier0_admin?twPill("Tier 0",RED):'')+(c.footholds!=null?' <span class="muted" style="font-size:11px">'+c.footholds+' '+T.foots+'</span>':'')+'</div>'+
+    (showFix?'<div class="muted twfix">'+esc(c.fix)+'</div>':'')+'</div>';}).join('')+'</div></div>';
+  const fr=d.foothold_risk||[];
+  if(fr.length){H+='<div class="card"><h3>'+T.fr+'<span class="tag">'+(EN?"click → graded response":"clic → réponse graduée")+'</span></h3><div class="feed">'+fr.map(f=>
+    '<div class="frow twrow" data-onclick="simResponse(\''+_jsq(f.host)+'\')" title="'+T.sim+'"><div class="twrh">'+
+    twPill(f.tier0_hops!=null?T.t0+' '+f.tier0_hops:'—',twHopCol(f.tier0_hops))+'<b class="mono" style="flex:1">'+esc(f.host)+'</b>'+
+    '<span class="muted" style="font-size:11px">'+(f.jewels_reached||[]).length+' '+T.jewels+'</span></div>'+
+    ((f.privileged_sessions||[]).length?'<div class="twchips"><span class="muted" style="font-size:11px">'+T.privs+' :</span> '+f.privileged_sessions.map(a=>'<span class="pchip" style="color:'+RED+'">'+esc(a)+'</span>').join('')+'</div>':'')+'</div>').join('')+'</div></div>';}
+  else{const bl=d.blast_radius||[];const bmax=bl.length?bl[0].hosts_reached:1;
+    H+='<div class="card"><h3>'+T.blast+'</h3><div class="feed">'+bl.map(b=>'<div class="frow twrow" data-onclick="simResponse(\''+_jsq(b.entity)+'\')"><div class="twrh"><span class="mono" style="color:'+kl(b.klass)+';min-width:30px;text-align:right">'+b.hosts_reached+'</span><span style="flex:1"><span class="twbar2"><span style="background:'+kl(b.klass)+';width:'+Math.max(6,Math.round(100*b.hosts_reached/bmax))+'%"></span></span>'+esc(b.entity)+'</span></div></div>').join('')+'</div></div>';}
   H+='</div>';
+  // Routes agrégées
+  const rt=d.routes||[];
+  if(rt.length){H+='<div class="card"><h3>'+T.routes+'</h3><div class="feed">'+rt.map(r=>
+    '<div class="frow mono twroute">'+twPill(r.hops+' '+T.hops,twHopCol(r.hops))+
+    ' <b>'+(r.footholds_count>1?r.footholds_count+' '+T.foots:esc((r.footholds||[])[0]||""))+'</b>'+
+    (r.via||[]).map((n,i)=>' <span class="muted">→</span> <span style="color:'+((r.via_kinds||[])[i]==="host"?CY:(/^adm[-_]/i.test(n)?RED:MUT))+'">'+esc(n)+'</span>').join('')+
+    ' <span class="muted">→</span> '+(r.labels||[r.label]).map(l=>{const g=groups.find(x=>x.label===l);return '<b style="color:'+((g?g.tier:r.tier)===0?RED:AMB)+'">'+esc(l)+'</b>';}).join('<span class="muted">, </span>')+'</div>').join('')+'</div></div>';}
+  // Joyaux
+  if(groups.length){H+='<div class="card"><h3>'+ic("alert")+' '+T.jw+'</h3><div class="feed">'+groups.map(g=>
+    '<div class="frow twrh">'+twPill(g.min_hops!=null?'≤'+g.min_hops+' '+T.hops:'—',twHopCol(g.min_hops))+
+    '<b style="flex:1">'+esc(g.label)+' <span class="muted" style="font-weight:400;font-size:12px">'+(g.tier===0?"Tier 0":"Tier 1")+((g.members||[]).length>1?' · '+g.members.length+(EN?" servers":" serveurs"):'')+'</span></b>'+
+    '<span class="muted" style="font-size:12px">'+(g.min_hops!=null?T.from+' '+g.reachable_from+' '+T.foots:'')+'</span></div>').join('')+'</div></div>';}
   // Points uniques
   const sp=d.single_points_of_failure||[];
-  if(sp.length){H+='<div class="card"><h3 style="color:#fb3b53"><svg class="svi"><use href="#i-unlock"></use></svg> '+T.spof+'</h3><div class="feed">'+
-    sp.map(p=>'<div class="frow" style="display:flex;align-items:center;gap:12px"><span class="pill mono" style="background:#fb3b5322;border-color:#fb3b5366;color:#fb3b53">'+p.admin_on_hosts+' '+T.adminon+'</span><b style="flex:1">'+esc(p.account)+'</b><span class="muted" style="font-size:12px">'+T.pam+'</span></div>').join('')+'</div></div>';}
-  // Recommandations de leurres
+  if(sp.length){H+='<div class="card"><h3 style="color:'+RED+'">'+ic("unlock")+' '+T.spof+'</h3><div class="feed">'+
+    sp.map(p=>'<div class="frow twrh">'+twPill(p.admin_on_hosts+' '+T.adminon,RED)+'<b style="flex:1">'+esc(p.account)+'</b><span class="muted" style="font-size:12px">'+T.pam+'</span></div>').join('')+'</div></div>';}
+  // Leurres
   const rc=d.decoy_recommendations||[];
-  if(rc.length){H+='<div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> '+T.reco+'</h3><div class="feed">'+
+  if(rc.length){H+='<div class="card"><h3>'+ic("target")+' '+T.reco+'</h3><div class="feed">'+
     rc.map(r=>{const loc=r.place_on_host||r.near_jewel||"";const where=r.place_on_host?T.on:T.near;
-      return '<div class="frow" style="display:flex;align-items:center;gap:10px">'+
-      '<span class="pill" style="font-size:10px;'+(r.already_covered?'background:#10233a;color:#9aa7bd':'background:#2a1f10;border-color:#f5a62366;color:#f5a623')+'">'+(r.already_covered?T.cov:T.toplace)+'</span>'+
-      '<span class="mono" style="flex:1">'+esc(r.type)+" '"+esc(r.suggested_key)+"' "+where+' '+esc(loc)+'</span></div>';}).join('')+'</div></div>';}
-  // Chemins (échantillon)
-  const pp=d.attack_paths||[];
-  if(pp.length){H+='<div class="card"><h3>'+T.paths+'</h3><div class="feed">'+pp.map(p=>
-    '<div class="frow mono" style="font-size:12px"><span class="pill" style="background:'+hc(p.hops)+'22;border-color:'+hc(p.hops)+'66;color:'+hc(p.hops)+'">'+p.hops+' '+T.hops+'</span> '+
-    (p.path||[]).map((n,i)=>'<span style="color:'+(p.path_kinds&&p.path_kinds[i]==="host"?"#38bdf8":"#9aa7bd")+'">'+esc(n)+'</span>').join(' <span class="muted">→</span> ')+'</div>').join('')+'</div></div>';}
-  // Exposition de données (Kerberos) : qui peut ATTEINDRE chaque joyau (≠ contrôle).
+      return '<div class="frow twrh" title="'+esc(r.rationale||"")+'">'+twPill(r.already_covered?T.cov:T.toplace,r.already_covered?MUT:AMB)+
+      '<span class="mono" style="flex:1">'+esc(r.suggested_key)+' <span class="muted">'+where+'</span> '+esc(loc)+'</span></div>';}).join('')+'</div></div>';}
+  // Exposition de données (Kerberos)
   const de=d.data_exposure||[];
   if(de.length){H+='<div class="card"><h3>'+(EN?"Data exposure (Kerberos → jewels)":"Exposition de données (Kerberos → joyaux)")+'<span class="tag">'+(EN?"who can access — least privilege":"qui accède — moindre privilège")+'</span></h3><div class="feed">';
     de.forEach(x=>{const routine=x.count>30;
-      H+='<div class="frow" style="padding:8px 0"><div style="display:flex;align-items:center;gap:10px"><span class="pill mono" style="min-width:34px;text-align:center;'+(routine?'background:#10233a;color:#9aa7bd':'background:#2a1f10;border-color:#f5a62366;color:#f5a623')+'">'+x.count+'</span><b style="flex:1">'+esc(x.label)+'</b>'+(routine?'<span class="muted" style="font-size:11px">'+(EN?"routine (all auth here)":"routine (tous y authentifient)")+'</span>':'')+'</div>';
-      if(!routine){H+='<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px">'+(x.accounts||[]).map(a=>'<span class="pchip" data-onclick="openEntity(\''+_jsq(a)+'\',\''+_jsq(a)+'\')" title="'+(EN?"Open dossier":"Ouvrir le dossier")+'" style="cursor:pointer">'+esc(a)+'</span>').join('')+(x.truncated?' <span class="muted">…</span>':'')+'</div>';}
+      H+='<div class="frow" style="padding:8px 0"><div class="twrh">'+twPill(x.count,routine?MUT:AMB)+'<b style="flex:1">'+esc(x.label)+'</b>'+(routine?'<span class="muted" style="font-size:11px">'+(EN?"routine (all auth here)":"routine (tous y authentifient)")+'</span>':'')+'</div>';
+      if(!routine){H+='<div class="twchips">'+(x.accounts||[]).map(a=>'<span class="pchip" data-onclick="openEntity(\''+_jsq(a)+'\',\''+_jsq(a)+'\')" style="cursor:pointer">'+esc(a)+'</span>').join('')+(x.truncated?' <span class="muted">…</span>':'')+'</div>';}
       H+='</div>';});
     H+='</div></div>';}
   w.innerHTML=H;
+  if((pg.nodes||[]).length){loadScript("/soc/cytoscape.min.js").then(twDraw).catch(()=>{});}
+}
+function twNarrow(){const e=$("#twCy");return !!e&&(e.clientWidth||0)<700;}
+function twDraw(){
+  const el=$("#twCy");if(!el||!window.cytoscape||!TWIN)return;
+  const pg=TWIN.__pg||{nodes:[],edges:[]};
+  const RED=twCss("--red","#f0556a"),AMB=twCss("--amb","#f0a838"),CY=twCss("--cy","#22d3ee"),BLU=twCss("--blu","#4b87f0"),
+        MUT=twCss("--mut","#9aa7bd"),FG=twCss("--fg","#e6edf7"),CARD=twCss("--card","#0d131e"),BD=twCss("--bd2","#28354a");
+  // Colonnes compactées (aucune colonne vide), hauteur selon la colonne la plus chargée,
+  // ordre par barycentre des voisins (moins de croisements), deux passes.
+  const used=[...new Set((pg.nodes||[]).map(n=>n.col))].sort((a,b)=>a-b),rank={};used.forEach((c,i)=>{rank[c]=i;});
+  const cols=Math.max(2,used.length),byCol=[];
+  (pg.nodes||[]).forEach(n=>{const c=rank[n.col];(byCol[c]=byCol[c]||[]).push(n);});
+  const maxN=Math.max(1,...byCol.map(a=>(a||[]).length)),GAP=46;
+  const Hh=Math.max(420,Math.min(1500,maxN*GAP+80));el.style.height=Hh+"px";
+  const W=Math.max(el.clientWidth||900,cols*200);
+  const nb={},yy={};(pg.edges||[]).forEach(e=>{(nb[e.target]=nb[e.target]||[]).push(e.source);(nb[e.source]=nb[e.source]||[]).push(e.target);});
+  const place=arr=>arr.forEach((n,i)=>{yy[n.id]=Hh/2+(i-(arr.length-1)/2)*GAP;});
+  const bary=n=>{const v=(nb[n.id]||[]).filter(x=>yy[x]!=null).map(x=>yy[x]);return v.length?v.reduce((a,b)=>a+b,0)/v.length:Hh/2;};
+  const byName=(a,b)=>String(a.name).localeCompare(String(b.name));
+  (byCol[0]||[]).sort((a,b)=>(b.members||[]).length-(a.members||[]).length||byName(a,b));place(byCol[0]||[]);
+  for(let pass=0;pass<2;pass++){
+    for(let c=1;c<cols;c++){const arr=byCol[c]||[];arr.sort((a,b)=>bary(a)-bary(b)||byName(a,b));place(arr);}
+    for(let c=cols-2;c>=0;c--){const arr=byCol[c]||[];arr.sort((a,b)=>bary(a)-bary(b)||byName(a,b));place(arr);}
+  }
+  const pos={};byCol.forEach((arr,c)=>(arr||[]).forEach(n=>{pos[n.id]={x:70+(W-260)*c/(cols-1),y:yy[n.id]};}));
+  const colOf=n=>n.kind==="footholds"?BLU:n.kind==="jewel"?(n.tier===0?RED:AMB):n.kind==="host"?CY:(n.klass==="privileged"||n.tier0_admin)?RED:n.klass==="management"?AMB:MUT;
+  const els=[];
+  (pg.nodes||[]).forEach(n=>{const m=(n.members||[]).length;
+    els.push({group:"nodes",data:{id:n.id,label:n.name||n.id.slice(2),kind:n.kind,col:colOf(n),
+      sz:n.kind==="jewel"?44:n.kind==="footholds"?Math.min(34,20+m*2):n.chokepoint?Math.min(32,20+Math.sqrt(n.chokepoint)*1.6):22},position:pos[n.id]});});
+  (pg.edges||[]).forEach((e,i)=>{els.push({group:"edges",data:{id:"e"+i,source:e.source,target:e.target,kind:e.kind,w:e.weight||1,col:e.kind==="session"?AMB:RED}});});
+  if(twCy){twCy.destroy();twCy=null;}
+  twCy=cytoscape({container:el,elements:els,layout:{name:"preset",fit:!twNarrow(),padding:36},minZoom:.3,maxZoom:2.5,wheelSensitivity:.2,
+    style:[
+      {selector:"node",style:{"background-color":"data(col)","width":"data(sz)","height":"data(sz)","label":"data(label)","color":FG,"font-size":11,
+        "text-valign":"bottom","text-margin-y":4,"text-wrap":"ellipsis","text-max-width":150,"text-background-color":CARD,"text-background-opacity":.85,
+        "text-background-padding":2,"text-background-shape":"roundrectangle","border-width":2,"border-color":CARD,"transition-property":"opacity","transition-duration":"150ms"}},
+      {selector:'node[kind="footholds"]',style:{"shape":"round-rectangle","font-weight":"bold"}},
+      {selector:'node[kind="host"]',style:{"shape":"round-rectangle"}},
+      {selector:'node[kind="jewel"]',style:{"shape":"diamond","font-weight":"bold","font-size":12,"text-valign":"center","text-halign":"right","text-margin-x":8,"text-margin-y":0,"border-color":FG,"border-width":1}},
+      {selector:"edge",style:{"width":"mapData(w,1,20,1.2,5)","line-color":"data(col)","target-arrow-color":"data(col)","target-arrow-shape":"triangle","arrow-scale":.8,
+        "curve-style":"bezier","opacity":.65}},
+      {selector:'edge[kind="session"]',style:{"line-style":"dashed"}},
+      {selector:".twdim",style:{"opacity":.08}},
+      {selector:".twhit",style:{"opacity":1}},
+      {selector:"node.twsel",style:{"border-color":FG,"border-width":3}}
+    ]});
+  twCy.on("tap","node",e=>twFocus(e.target.id()));
+  twCy.on("tap",e=>{if(e.target===twCy)twFocus("");});
+  if(twNarrow()){const bb=twCy.elements().boundingBox(),z=.72;el.style.height=Math.min(Hh*z+60,720)+"px";twCy.resize();twCy.viewport({zoom:z,pan:{x:-bb.x1*z+8,y:-bb.y1*z+12}});}
+  twApplySel();
+}
+function twPick(lbl){TW_SEL=lbl||"";document.querySelectorAll(".twsel").forEach(b=>b.classList.toggle("on",(b.getAttribute("data-tw")||"")===TW_SEL));twApplySel();twFocus("");}
+function twApplySel(){if(!twCy)return;twCy.elements().removeClass("twdim twhit twsel");
+  if(!TW_SEL)return;const j=twCy.getElementById("J:"+TW_SEL);if(!j||!j.length)return;
+  const keep=j.union(j.predecessors());twCy.elements().not(keep).addClass("twdim");}
+function twFocus(id){if(!twCy)return;const T=twT(),EN=LANG==="en";const info=$("#twInfo");
+  twCy.elements().removeClass("twdim twhit twsel");
+  if(!id){twApplySel();if(info)info.innerHTML=T.info;return;}
+  const n=twCy.getElementById(id);if(!n.length)return;
+  const keep=n.union(n.predecessors()).union(n.successors());twCy.elements().not(keep).addClass("twdim");n.addClass("twsel");
+  const pg=(TWIN&&TWIN.__pg)||{nodes:[]};const nd=(pg.nodes||[]).find(x=>x.id===id)||{};
+  const name=nd.name||id.slice(2);const cp=((TWIN&&TWIN.chokepoints)||[]).find(c=>c.entity===name);
+  const tv=((TWIN&&TWIN.tier_violations)||[]).find(v=>v.account===name);
+  let h='<div class="twrh"><b class="mono" style="font-size:14px">'+esc(name)+'</b>';
+  if(nd.kind==="jewel")h+=twPill(nd.tier===0?"Tier 0":"Tier 1",nd.tier===0?twCss("--red","#f0556a"):twCss("--amb","#f0a838"));
+  if(cp)h+=twPill(cp.on_paths+' '+T.onp,twCss("--amb","#f0a838"));
+  if(tv)h+=twPill(T.tv.split(" — ")[0],twCss("--red","#f0556a"));
+  const ent=nd.kind==="footholds"?((nd.members||[]).length===1?nd.members[0]:""):nd.kind==="jewel"?"":name;
+  if(ent)h+='<span style="margin-left:auto;display:flex;gap:6px"><button class="stb" data-onclick="simResponse(\''+_jsq(ent)+'\')">'+T.sim+'</button><button class="stb" data-onclick="openEntity(\''+_jsq(ent)+'\',\''+_jsq(ent)+'\')">'+T.dos+'</button></span>';
+  h+='</div>';
+  if(tv)h+='<div style="margin-top:6px;font-size:13px">'+T.adminof+' <b>'+esc((tv.admin_of||[]).join(", "))+'</b> · '+T.sesson+' '+tv.exposed_on_count+' '+T.hostsx+'</div>';
+  if(cp&&cp.fix)h+='<div class="twfix" style="margin-top:6px"><b>'+T.fix+' :</b> '+esc(cp.fix)+'</div>';
+  if((nd.members||[]).length>1||nd.kind==="footholds"){h+='<div class="twchips" style="margin-top:6px"><span class="muted" style="font-size:11px">'+T.members+' :</span> '+
+    (nd.members||[]).map(m=>'<span class="pchip" style="cursor:pointer" data-onclick="simResponse(\''+_jsq(m)+'\')">'+esc(m)+'</span>').join('')+'</div>';}
+  if(info){info.classList.remove("muted");info.innerHTML=h;}
 }
 function _jsq(s){return (s==null?"":""+s).replace(/[\\']/g,"\\$&");}
 function simClose(EN,ent){return '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">'
@@ -647,11 +802,11 @@ function buildGraphView(view){
   if(!window.cytoscape||!$("#cy")||!view)return;
   if(cy){cy.destroy();cy=null;}
   cy=cytoscape({container:$("#cy"),
-    elements:[...(view.nodes||[]).map(n=>({data:{...n,color:n.type==="technique"?(TACCOL[n.tactic]||"#a78bfa"):"#22d3ee"}})),...(view.edges||[]).map(e=>({data:e}))],
+    elements:[...(view.nodes||[]).map(n=>({data:{...n,color:n.type==="technique"?(TACCOL[n.tactic]||"#a78bfa"):"#22d3ee"}})),...(view.edges||[]).map(e=>{const tn=(view.nodes||[]).find(n=>n.id===e.target);return {data:{...e,color:(tn&&TACCOL[tn.tactic])||"#2b3a55"}};})],
     style:[
-      {selector:'node[type="entity"]',style:{'background-color':'#22d3ee','label':'data(label)','color':'#cde8f2','font-size':11,'font-weight':'bold','width':'mapData(weight,0,4000,26,52)','height':'mapData(weight,0,4000,26,52)','text-valign':'bottom','text-margin-y':3,'border-width':2,'border-color':'#0e7490'}},
+      {selector:'node[type="entity"]',style:{'background-color':'#22d3ee','label':'data(label)','color':'#cde8f2','font-size':11,'font-weight':'bold','width':'mapData(weight,0,4000,26,52)','height':'mapData(weight,0,4000,26,52)','text-valign':'bottom','text-margin-y':3,'border-width':2,'border-color':'#0e7490','text-background-color':'#0a1424','text-background-opacity':.75,'text-background-padding':2,'text-background-shape':'roundrectangle'}},
       {selector:'node[type="technique"]',style:{'background-color':'data(color)','shape':'round-diamond','label':'data(label)','color':'#cdd6e6','font-size':9,'width':24,'height':24,'text-valign':'bottom','text-margin-y':2}},
-      {selector:'edge',style:{'width':'mapData(weight,0,3000,1,7)','line-color':'data(color)','line-color':'#2b3a55','target-arrow-shape':'triangle','target-arrow-color':'#2b3a55','curve-style':'bezier','opacity':.7}},
+      {selector:'edge',style:{'width':'mapData(weight,0,3000,1.2,7)','line-color':'data(color)','target-arrow-shape':'triangle','target-arrow-color':'data(color)','arrow-scale':.8,'curve-style':'bezier','opacity':.55}},
       {selector:'node:selected',style:{'border-width':3,'border-color':'#fff'}},
       {selector:'.gdim',style:{'opacity':.12}},
       {selector:'.ghit',style:{'border-width':4,'border-color':'#f5a623','opacity':1}}
@@ -721,7 +876,7 @@ function loadExposure(u){const w=$("#expWrap");if(!w)return;w.innerHTML="";
     const EN=LANG==="en";const jr=d.jewels_reached||[];
     const crit=jr.length>0;const col=crit?"#fb3b53":(d.is_chokepoint?"#f5a623":"#38bdf8");
     let h='<div class="blk" style="border:1px solid '+col+'44;border-radius:10px;padding:10px 12px;background:'+col+'0d">'
-      +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("target")+' '+(EN?"Attack-twin exposure":"Exposition (jumeau d'attaque)")
+      +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("target")+' '+(EN?"Attack-path exposure":"Exposition (chemins d'attaque)")
       +'<button class="stb" style="margin-left:auto" data-onclick="simResponse(\''+_jsq(d.entity)+'\')">'+(EN?"Simulate response":"Simuler la réponse")+'</button></div>'
       +'<div style="font-size:13px;margin-top:6px">';
     if(d.is_chokepoint)h+='<span class="pchip" style="color:#f5a623">'+(EN?"Chokepoint":"Chokepoint")+' · '+d.on_paths+' '+(EN?"paths":"chemins")+'</span> ';
