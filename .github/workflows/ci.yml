@@ -56,6 +56,11 @@ jobs:
         run: |
           grep -E '^(FAILED|ERROR) ' "$RUNNER_TEMP/tests.log" | head -50 | sed 's/^/::error title=Offline suites::/' || true
           grep -E '^(ERREUR|Missing|Python required)' "$RUNNER_TEMP/tests.log" | head -20 | sed 's/^/::error title=Offline checks::/' || true
+          # Detail of the failed tests (short tracebacks), one annotation per test file.
+          for f in $(grep -oE '^(FAILED|ERROR) tests/[^:]+' "$RUNNER_TEMP/tests.log" | awk '{print $2}' | sort -u | head -8); do
+            detail=$(python -m pytest -q -p no:cacheprovider --tb=short "$f" 2>&1 | tail -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Details $f::$detail"
+          done
       - name: Site diagnosis on a fixture root
         run: python -m pytest -q tests/test_site_compat.py
       - name: Portability inventory

@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -133,8 +134,12 @@ def test_core_has_no_periodic_side_effects():
 
 
 def _pwsh(script, *args):
-    result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script, *args],
-                            capture_output=True, text=True, timeout=120)
+    # -Command concatène les arguments au script : ils doivent passer par -File pour arriver dans $args.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "controle.ps1"
+        path.write_text(script, encoding="utf-8-sig")
+        result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(path), *args],
+                                capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
 

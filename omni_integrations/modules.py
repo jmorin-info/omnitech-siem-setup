@@ -53,26 +53,8 @@ def opt_in(module):
     return module.get("id") not in PRE_CONTRACT_MODULES and module.get("status") != "legacy"
 
 
-# Modules livrés avant le contrat v2 (28/11/2026) : sur un site historique (sans site.modules), ils restent actifs
-# implicitement, comme avant. Tout autre module (bitdefender, ninjaone, futurs) est opt-in : inactif tant que le site
-# ne le cite pas dans site.modules, fichiers non posés, unités conditionnées au seul marqueur modules.d/<id>.enabled.
-PRE_CONTRACT_MODULES = frozenset({"fortigate", "eset", "watchguard", "unifi", "paloalto"})
 
 
-def opt_in(module):
-    """Vrai si le module doit être cité dans site.modules pour être actif, y compris sur un site historique."""
-    return module.get("id") not in PRE_CONTRACT_MODULES and module.get("status") != "legacy"
-
-
-# Modules livrés avant le contrat v2 (28/11/2026) : sur un site historique (sans site.modules), ils restent actifs
-# implicitement, comme avant. Tout autre module (bitdefender, ninjaone, futurs) est opt-in : inactif tant que le site
-# ne le cite pas dans site.modules, fichiers non posés, unités conditionnées au seul marqueur modules.d/<id>.enabled.
-PRE_CONTRACT_MODULES = frozenset({"fortigate", "eset", "watchguard", "unifi", "paloalto"})
-
-
-def opt_in(module):
-    """Vrai si le module doit être cité dans site.modules pour être actif, y compris sur un site historique."""
-    return module.get("id") not in PRE_CONTRACT_MODULES and module.get("status") != "legacy"
 
 
 def module_ids(catalog_root=CATALOG):
@@ -779,7 +761,13 @@ def _run_check(check, module, entry, site_doc, root, system, client):
         info = entry["secrets"].get(check["secret"], {})
         return "ok" if info.get("state") == "ok" else f"ÉCHEC : secret {info.get('state', 'non déclaré')}"
     if kind == "lookup":
-        return "ok" if _under(root, check["path"]).is_file() else "ÉCHEC : table absente " + check["path"]
+        # Les manifestes nomment la table par « lookup » (nom de fichier) ou « path » (chemin absolu).
+        path = check.get("path") or check.get("lookup") or ""
+        if not path:
+            return "ÉCHEC : contrôle lookup sans table (clé lookup ou path)"
+        if not path.startswith("/"):
+            path = "/etc/graylog/lookup/" + path
+        return "ok" if _under(root, path).is_file() else "ÉCHEC : table absente " + path
     if kind == "unit":
         unit = check["unit"]
         if not _under(root, "/etc/systemd/system/" + unit).is_file():

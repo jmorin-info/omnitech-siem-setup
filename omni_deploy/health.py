@@ -335,7 +335,7 @@ def load_site_config(path: Path):
         values = json.loads(process.stdout)
     except ValueError:
         return {}
-    keys = ("SIEM_FQDN", "GRAYLOG_API_URL", "GRAYLOG_API_CA", "GRAYLOG_ADMIN_PASS", "DATA_MOUNT", "BACKUP_DIR")
+    keys = ("SIEM_FQDN", "SIEM_IP", "GRAYLOG_API_URL", "GRAYLOG_API_CA", "GRAYLOG_ADMIN_PASS", "DATA_MOUNT", "BACKUP_DIR")
     config = {k: values[k] for k in keys if values.get(k)}
     if os.environ.get("GRAYLOG_API_TOKEN"):
         config["GRAYLOG_API_TOKEN"] = os.environ["GRAYLOG_API_TOKEN"]

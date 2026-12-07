@@ -278,3 +278,17 @@ def test_robots_take_site_values_from_configuration(rel):
     assert not patterns["site_hostname"].search(text)
     assert not re.search(r"https?://127\.0\.0\.1:9000", text)
     assert not re.search(r"""["'(\s]/data["'/\s)]""", text)
+
+
+# ----------------------------------------------------------------------------- modules
+def test_lookup_check_accepts_the_manifest_key(tmp_path):
+    """`modules verify` ne doit plus lever KeyError quand un manifeste nomme sa table par « lookup »."""
+    sys.path.insert(0, str(ROOT))
+    from omni_integrations import modules
+    table = tmp_path / "etc" / "graylog" / "lookup" / "devices.csv"
+    table.parent.mkdir(parents=True)
+    assert modules._run_check({"type": "lookup", "lookup": "devices.csv"}, {}, {}, {}, str(tmp_path), False, None).startswith("ÉCHEC")
+    table.write_text("a,b\n", encoding="utf-8")
+    assert modules._run_check({"type": "lookup", "lookup": "devices.csv"}, {}, {}, {}, str(tmp_path), False, None) == "ok"
+    assert modules._run_check({"type": "lookup", "path": str(table)[len(str(tmp_path)):]}, {}, {}, {}, str(tmp_path), False, None) == "ok"
+    assert modules._run_check({"type": "lookup"}, {}, {}, {}, str(tmp_path), False, None).startswith("ÉCHEC")
