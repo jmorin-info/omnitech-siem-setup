@@ -50,7 +50,7 @@ exact figure dans [INSTALLATION.md](INSTALLATION.md).
 | Document | Objet |
 |---|---|
 | [Guide d'exploitation de l'installation de référence](exploitation/GUIDE-EXPLOITATION.md) | Configuration, enrôlement des hôtes, Fortinet, TLS, validation, sauvegardes, dépannage, supervision |
-| [Utiliser la console SOC](CONSOLE-SOC.md) | Vues, file « À traiter », SOAR et déblocage |
+| [SOC console (English)](soc-console.md) | Vues, file « À traiter », SOAR et déblocage |
 | [Procédure d'exploitation](exploitation/PROCEDURE-EXPLOITATION-SIEM.md) | Contrôles quotidiens et périodiques, maintenance, capacité |
 | [Exploitation et résilience](OPERATIONS.md) | Robots, supervision, sauvegardes (en anglais) |
 | [Alerting et triage](ALERTING-AND-TRIAGE.md) | Chaîne de notification et triage des alertes (en anglais) |
@@ -177,7 +177,7 @@ l'état observé à leur date et ne sont pas mis à jour.
   [DATA-SOURCES.md](DATA-SOURCES.md), [DETECTIONS.md](detection/DETECTIONS.md),
   [ALERTING-AND-TRIAGE.md](ALERTING-AND-TRIAGE.md),
   [OPERATIONS.md](OPERATIONS.md), [DEPLOYMENT.md](DEPLOYMENT.md) et le guide
-  anglais de la console ([CONSOLE-SOC.en.md](CONSOLE-SOC.en.md)).
+  anglais de la console ([soc-console.md](soc-console.md)).
 - **Les traductions anglaises des documents français ne sont plus
   maintenues** : elles sont archivées dans [archives/en/](archives/en/README.md).
 - Les sous-projets (`seal/`, `oms-*`, `docker/`, `windows/`) conservent leurs

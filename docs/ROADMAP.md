@@ -90,7 +90,7 @@ simulation et une validation humaine.
 | Fait | Supervision de la collecte, des sources silencieuses et des robots d'analyse | `39-collect-health.sh`, `74-source-watchdog.sh`, `46-self-health.sh` |
 | Fait | Tableaux de bord « OMNI - Analytics » et « OMNI - Triage & Multi-site » ; rapports hebdomadaire et mensuel | `82-graylog-analytics-dashboard.sh`, `84-dashboards-triage-site.sh`, `34-weekly-report.sh`, `45-monthly-report.sh` |
 | Fait | Couverture ATT&CK calculée depuis la table de correspondance | `57-mitre-coverage.sh` |
-| Fait | Page Indicateurs et outil commun MTTD/MTTR ; disponibilité et limites des horodatages explicites, sans déduire une durée si une date manque | `tools/omni-soc-kpi.py`, [console SOC](CONSOLE-SOC.md) |
+| Fait | Page Indicateurs et outil commun MTTD/MTTR ; disponibilité et limites des horodatages explicites, sans déduire une durée si une date manque | `tools/omni-soc-kpi.py`, [console SOC](soc-console.md) |
 | Fait | Indicateurs de faux positifs à partir des décisions enregistrées ; leur représentativité dépend du travail de qualification des analystes | `tools/omni-soc-kpi.py` |
 | À faire | Disponibilité des robots et couverture des sources exprimées en indicateurs suivis dans le temps | |
 
