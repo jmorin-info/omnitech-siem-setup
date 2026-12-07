@@ -10,7 +10,7 @@ SRC="${1:?dossier sources}"; SIM=0; [[ "${2:-}" == "--simuler" ]] && SIM=1
 NGX=/etc/nginx/sites-enabled/graylog
 CIB=/etc/omni-v5-reponse/cibles-protegees
 f() { if [[ $SIM == 1 ]]; then echo "[simulation] $*"; else echo "[install] $*"; eval "$*" || { echo "ECHEC : $*"; exit 1; }; fi; }
-for x in omni_v5_reponse.py extraire-soc-admins.sh omni-v5-reponse.service reponse.env nginx-bloc-reponse.conf; do
+for x in omni_v5_reponse.py reponse_catalogue.py reponse_contexte.py extraire-soc-admins.sh omni-v5-reponse.service reponse.env nginx-bloc-reponse.conf; do
   [[ -s "$SRC/$x" ]] || { echo "manquant : $SRC/$x"; exit 1; }
   sed -i 's/\r$//' "$SRC/$x"
 done
@@ -19,10 +19,10 @@ if [[ ! -s "$CIB" ]]; then
   cmp -s "$SRC/cibles-protegees" "$SRC/cibles-protegees.exemple" && { echo "cibles-protegees = modèle non complété : refus"; exit 1; }
   sed -i 's/\r$//' "$SRC/cibles-protegees"
 fi
-python3 -I -m py_compile "$SRC/omni_v5_reponse.py" || { echo "erreur de syntaxe Python"; exit 1; }
+python3 -I -m py_compile "$SRC/omni_v5_reponse.py" "$SRC/reponse_catalogue.py" "$SRC/reponse_contexte.py" || { echo "erreur de syntaxe Python"; exit 1; }
 ss -ltn | grep -q '127.0.0.1:8091 ' && ! systemctl is-active -q omni-v5-reponse && { echo "port 8091 déjà pris"; exit 1; }
 f "install -d -m 755 /usr/local/lib/omni-v5-reponse /etc/omni-v5-reponse"
-f "install -m 644 '$SRC/omni_v5_reponse.py' /usr/local/lib/omni-v5-reponse/omni_v5_reponse.py"
+for m in omni_v5_reponse.py reponse_catalogue.py reponse_contexte.py; do f "install -m 644 '$SRC/$m' /usr/local/lib/omni-v5-reponse/$m"; done
 f "install -m 755 '$SRC/extraire-soc-admins.sh' /usr/local/lib/omni-v5-reponse/extraire-soc-admins.sh"
 f "install -m 644 '$SRC/reponse.env' /etc/omni-v5-reponse/reponse.env"
 [[ -s "$CIB" ]] || f "install -m 644 '$SRC/cibles-protegees' '$CIB'"
