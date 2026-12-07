@@ -10,7 +10,7 @@ GROUPS = {
     "analytics": ("ML, XDR, graphe et triage", "Configuration et recette du site nécessaires", "docs/ALERTING-AND-TRIAGE.md"),
     "collectors": ("Agents, pare-feu et collecteurs", "Identifiants et configuration côté sources nécessaires", "docs/DATA-SOURCES.md"),
     "seal": ("Contrôle d'accès physique SEAL", "SQL et droits du site nécessaires", "seal/README.md"),
-    "runtime": ("Robots, services et état déployé", "Inventaire ; aucune activation globale implicite", "docs/OPERATIONS.md"),
+    "runtime": ("Robots, services et état déployé", "Inventaire ; aucune activation globale implicite", "docs/platform-operations.md"),
     "maintenance": ("Scripts de provisioning et maintenance", "Actions historiques : revue individuelle", "docs/AUDIT-PORTABILITE-2026-11-19.md"),
     "reference": ("Documentation, tests et ressources communes", "Référence et qualification", "docs/00-INDEX.md"),
 }

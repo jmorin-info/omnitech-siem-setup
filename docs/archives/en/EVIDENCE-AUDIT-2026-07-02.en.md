@@ -30,7 +30,7 @@ Each section references the Annex A control(s) it attests.
 - **Clause 10**: dated & verified continual improvement register — `docs/securite-conformite/REGISTRE-AMELIORATION-CONTINUE.md`.
 
 ## A.8.13 — Backup / A.8.8 — Vulnerabilities
-- Daily encrypted config backup + NAS export (`30-backup-config.sh`), DRP `docs/exploitation/PRA-RECONSTRUCTION-SIEM.md`.
+- Daily encrypted config backup + NAS export (`30-backup-config.sh`), DRP `docs/backup-and-restore.md`.
 - Vulnerabilities: CISA KEV correlation + patch age (`38-vuln-scan.sh`).
 
 ---

@@ -49,10 +49,10 @@ exact figure dans [INSTALLATION.md](INSTALLATION.md).
 
 | Document | Objet |
 |---|---|
-| [Guide d'exploitation de l'installation de référence](exploitation/GUIDE-EXPLOITATION.md) | Configuration, enrôlement des hôtes, Fortinet, TLS, validation, sauvegardes, dépannage, supervision |
+| [Guide d'exploitation de l'installation de référence](platform-operations.md) | Configuration, enrôlement des hôtes, Fortinet, TLS, validation, sauvegardes, dépannage, supervision |
 | [Utiliser la console SOC](CONSOLE-SOC.md) | Vues, file « À traiter », SOAR et déblocage |
-| [Procédure d'exploitation](exploitation/PROCEDURE-EXPLOITATION-SIEM.md) | Contrôles quotidiens et périodiques, maintenance, capacité |
-| [Exploitation et résilience](OPERATIONS.md) | Robots, supervision, sauvegardes (en anglais) |
+| [Procédure d'exploitation](platform-operations.md) | Contrôles quotidiens et périodiques, maintenance, capacité |
+| [Exploitation et résilience](platform-operations.md) | Robots, supervision, sauvegardes (en anglais) |
 | [Alerting et triage](ALERTING-AND-TRIAGE.md) | Chaîne de notification et triage des alertes (en anglais) |
 | [Guide de dépannage](exploitation/GUIDE-DEPANNAGE.md) | Symptôme, cause, solution |
 | [Intégration de nouvelles sources](sources/INTEGRATION-SOURCES.md) | ESET PROTECT, NPS, BunkerWeb |
@@ -67,9 +67,9 @@ exact figure dans [INSTALLATION.md](INSTALLATION.md).
 | [Playbooks SOAR](exploitation/SOAR-PLAYBOOKS.md) | Réponse automatisée, garde-fous, déblocage |
 | [Indicateurs SOC](exploitation/INDICATEURS-SOC.md) | Volume d'alertes, MTTD, MTTR, faux positifs, couverture ATT&CK : définitions, outil, page de la console, lacunes |
 | [Détection avancée et réponse automatisée](exploitation/REPONSE-AUTOMATISEE.md) | Compte canari AD et SOAR |
-| [Restauration depuis une sauvegarde](exploitation/RESTORE.md) | Restauration complète de la configuration |
-| [Plan de reconstruction (PRA)](exploitation/PRA-RECONSTRUCTION-SIEM.md) | RTO/RPO, scénarios, validation, journal des tests |
-| [Restauration complète chronométrée](exploitation/RESTAURATION-COMPLETE.md) | Couverture des sauvegardes, intrants mesurés, objectifs RTO/RPO, exercice sur VM isolée |
+| [Restauration depuis une sauvegarde](backup-and-restore.md) | Restauration complète de la configuration |
+| [Plan de reconstruction (PRA)](backup-and-restore.md) | RTO/RPO, scénarios, validation, journal des tests |
+| [Restauration complète chronométrée](backup-and-restore.md) | Couverture des sauvegardes, intrants mesurés, objectifs RTO/RPO, exercice sur VM isolée |
 | [Intégrité et valeur probante des journaux](securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md) | Registre chaîné, conservation des preuves |
 | [Incident du 21/11/2026 : tests de la console en production](archives/INCIDENT-CONSOLE-2026-11-21.md) | Indisponibilité du backend, restauration, message de test conservé dans Graylog |
 
@@ -94,7 +94,7 @@ Corpus documentaire du SMSI pour le périmètre SIEM (référentiel ISO/IEC
 | PRO | [Procédure d'exploitation du SIEM](securite-conformite/PRO-EXPLOITATION-SIEM.md) | Procédure | Traitement des alertes, classification, escalade, RACI |
 | DOS | [Dossier d'architecture](architecture/DOSSIER-ARCHITECTURE-SIEM.md) | Dossier | Architecture, composants, flux, secrets, sauvegarde |
 | REG | [Registre de conformité](securite-conformite/REGISTRE-CONFORMITE-ISO27001.md) | Registre | Correspondance Annexe A et preuves, actions ouvertes |
-| PRA | [Plan de reconstruction](exploitation/PRA-RECONSTRUCTION-SIEM.md) | Continuité | Reconstruction sur nouveau serveur |
+| PRA | [Plan de reconstruction](backup-and-restore.md) | Continuité | Reconstruction sur nouveau serveur |
 | — | [Registre d'amélioration continue](securite-conformite/REGISTRE-AMELIORATION-CONTINUE.md) | Registre | Clause 10 : améliorations datées et vérifiées |
 | — | [Registre des détections](detection/REGISTRE-DETECTIONS.md) | Registre | Catalogue des règles de détection |
 | — | [Cartographie SIEM et Annexe A](securite-conformite/ISO27001-MAPPING.md) | Référence | Capacités du SIEM rapprochées des mesures |
@@ -176,7 +176,7 @@ l'état observé à leur date et ne sont pas mis à jour.
   [ARCHITECTURE.md](architecture/ARCHITECTURE.md),
   [DATA-SOURCES.md](DATA-SOURCES.md), [DETECTIONS.md](detection/DETECTIONS.md),
   [ALERTING-AND-TRIAGE.md](ALERTING-AND-TRIAGE.md),
-  [OPERATIONS.md](OPERATIONS.md), [DEPLOYMENT.md](DEPLOYMENT.md) et le guide
+  [OPERATIONS.md](platform-operations.md), [DEPLOYMENT.md](DEPLOYMENT.md) et le guide
   anglais de la console ([CONSOLE-SOC.en.md](CONSOLE-SOC.en.md)).
 - **Les traductions anglaises des documents français ne sont plus
   maintenues** : elles sont archivées dans [archives/en/](archives/en/README.md).

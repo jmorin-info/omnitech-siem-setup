@@ -484,7 +484,7 @@ sudo systemctl start graylog-server
 ```
 
 En dernier recours, la restauration complète depuis l'archive chiffrée suit
-[RESTORE.md](../RESTORE.md) et le [PRA](PRA-RECONSTRUCTION-SIEM.md).
+[RESTORE.md](../RESTORE.md) et le [PRA](backup-and-restore.md).
 
 ### Changement de série
 
@@ -594,7 +594,7 @@ dans `tmux`.
 
 - `omni-backup-config` (`30-backup-config.sh`, 03:15) : `mongodump`, configurations,
   en-tête LUKS (en fait absent de l'archive jusqu'à la correction du 22/11/2026, voir
-  `docs/exploitation/RESTAURATION-COMPLETE.md` §7), archive chiffrée vérifiée (déchiffrement,
+  `docs/backup-and-restore.md` §7), archive chiffrée vérifiée (déchiffrement,
   lecture, présence des collections critiques) puis copiée sur le partage ; dernier passage
   en succès le 21/11/2026 à 03:21.
 - `oms-snap-siem` (01:30) : snapshot OpenSearch sélectif ; `oms-snap-siem-test` (mercredi
@@ -606,7 +606,7 @@ dans `tmux`.
   (`BACKUP_DIR/upgrade-*`).
 
 Preuve de résilience : les objectifs RTO (4 h) et RPO configuration (24 h) sont fixés dans le
-[PRA](PRA-RECONSTRUCTION-SIEM.md). Le test de restaurabilité de l'archive (22/06/2026) et le
+[PRA](backup-and-restore.md). Le test de restaurabilité de l'archive (22/06/2026) et le
 test hebdomadaire de restauration de snapshot existent ; **une restauration complète
 chronométrée sur VM jetable n'a pas encore été réalisée** : c'est la prochaine preuve à
 produire (mesure du RTO réel, consignée au journal du PRA).

@@ -249,4 +249,4 @@ bash scan-depot.sh --arbre
 Le [bundle Docker](../docker/README-DOCKER.md) est un profil distinct (préproduction,
 PRA) : ses conteneurs n'incluent pas tous les services natifs. Une reprise après
 sinistre n'est pas un déploiement : voir [RESTORE.md](../RESTORE.md) et
-[PRA-RECONSTRUCTION-SIEM.md](PRA-RECONSTRUCTION-SIEM.md).
+[PRA-RECONSTRUCTION-SIEM.md](backup-and-restore.md).

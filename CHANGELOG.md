@@ -171,7 +171,7 @@ tenu dans le dossier `docs` sans réécriture ; elles sont rédigées en liste l
 - `tools/retirer-ancienne-copie.sh` (plan, `--apply`, `--rollback`) : étape 4 du plan de cohérence, renommage de `/root/omnitech-siem-setup` et lien vers le dépôt canonique, après contrôle de la date, des unités systemd (configuration effective), des tâches cron, des processus et de l'identité des `00-vars.env` ; liste des secrets en clair pour l'étape 5. Tests `tests/test_retrait_ancienne_copie.py`.
 - `tools/omni-restore-drill.py` : exercice de restauration complète sur VM isolée (socle, archive de configuration déchiffrée avec une clé fournie à l'exécution, MongoDB, snapshots OpenSearch en dépôt lecture seule avec `include_aliases=false`, démarrage de Graylog, contrôles de réception), étapes chronométrées, rapport JSON et Markdown avec RTO mesuré et RPO déduit de l'âge des sauvegardes. Garde anti-production avant toute écriture : nom d'hôte, adresse, nœud OpenSearch, volume d'index préexistant, variable `OMNI_RESTORE_DRILL_ISOLATED=1`. Courriel Graylog désactivé, robots et unités systemd jamais réappliqués. Sous-commandes `plan`, `analyser`, et pour le banc VM `jeu-factice` et `sinistre-factice`.
 - `tools/omni-backup-inventory.py` : mesure en lecture seule (GET OpenSearch, liste des archives, journal d'`oms-snap-siem`, `systemctl show`) de l'âge, de la fréquence, de la taille des sauvegardes, de la couverture des index et du débit, avec estimation du RTO ; inventaire des index pour l'exercice.
-- `docs/exploitation/RESTAURATION-COMPLETE.md` : couverture des sauvegardes, intrants mesurés le 22/11/2026, objectifs RTO/RPO proposés, procédure d'exercice, constats sur les sauvegardes.
+- `docs/backup-and-restore.md` : couverture des sauvegardes, intrants mesurés le 22/11/2026, objectifs RTO/RPO proposés, procédure d'exercice, constats sur les sauvegardes.
 - Banc VM : étape facultative `restore_drill` de `tools/test-ubuntu-vm.sh` (variable `OMNI_VM_RESTORE_DRILL=1`, option manuelle `restore_drill` du flux `ubuntu-vm.yml`), sur données factices générées dans la VM.
 - Tests hors ligne `tests/test_restore_drill.py` et `tests/test_backup_inventory.py`.
 - Validation continue des détections (`tools/omni-detection-validate.py`, lecture seule) : contrôles statiques des définitions actives via l'API Graylog en GET (requête, flux, notifications, champs présents dans le mapping OpenSearch, planification, producteurs `alert_tag`), vivacité par `_count` sur 30 et 7 jours, 18 fixtures synthétiques de détections critiques rejouées en mémoire (`tools/detection-validation/fixtures/`), mode replay réservé à un OpenSearch jetable, rapports JSON et Markdown datés, code retour 2 si une détection critique est cassée. Unité et minuterie hebdomadaires `omni-detection-validate` (lundi 05:30) ajoutées au manifeste, non installées. Documentation `docs/detection/VALIDATION-DETECTIONS.md`, tests `tests/test_detection_validate.py`.
@@ -277,7 +277,7 @@ tenu dans le dossier `docs` sans réécriture ; elles sont rédigées en liste l
 - Index unique de la documentation `docs/README.md`, organisé par parcours.
 - Inventaire des scripts de provisioning (`docs/reference/SCRIPTS-PROVISIONING.md`),
   feuille de route (`docs/ROADMAP.md`), guide d'exploitation
-  (`docs/exploitation/GUIDE-EXPLOITATION.md`), aperçu visuel
+  (`docs/platform-operations.md`), aperçu visuel
   (`docs/demarrage/APERCU-VISUEL.md`).
 - Fichiers de gouvernance : `CONTRIBUTING.md`, `SECURITY.md`, `.github/CODEOWNERS`,
   modèle de demande de fusion, modèles de tickets, `.editorconfig`.

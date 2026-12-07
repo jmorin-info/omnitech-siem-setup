@@ -289,9 +289,9 @@ Périmètre de l'archive (`30-backup-config.sh`) : working tree complet du dép�
 ls -lh /home/siem-backup/mongo/graylog-mongo-$(date +%Y%m%d)-*.archive.gz   # attendu : dump du jour
 ```
 
-Constaté le 02/07 : `graylog-mongo-20260702-0230.archive.gz` daté du jour même (02:30). Restauration Mongo éprouvée en réel le 26/06 (incident WiredTiger, voir `docs/exploitation/RESTORE.md`). Trou connu : aucun dump le 26/06 (jour du crash), échec resté silencieux.
+Constaté le 02/07 : `graylog-mongo-20260702-0230.archive.gz` daté du jour même (02:30). Restauration Mongo éprouvée en réel le 26/06 (incident WiredTiger, voir `docs/backup-and-restore.md`). Trou connu : aucun dump le 26/06 (jour du crash), échec resté silencieux.
 
-3. Filets complémentaires : sauvegarde VM Veeam, header LUKS sauvegardé, procédures `docs/exploitation/RESTORE.md` et `docs/exploitation/PRA-RECONSTRUCTION-SIEM.md`.
+3. Filets complémentaires : sauvegarde VM Veeam, header LUKS sauvegardé, procédures `docs/backup-and-restore.md` et `docs/backup-and-restore.md`.
 
 ### Manques et action minimale (point critique)
 
@@ -314,7 +314,7 @@ Constaté le 02/07 : `graylog-mongo-20260702-0230.archive.gz` daté du jour mêm
 ls /root/omnitech-siem-setup/docs/ | wc -l    # attendu : ~40 documents (index : docs/00-INDEX.md)
 ```
 
-Pièces maîtresses : `docs/architecture/DOSSIER-ARCHITECTURE-SIEM.md`, `docs/exploitation/PRA-RECONSTRUCTION-SIEM.md`, `docs/exploitation/RESTORE.md`, `docs/exploitation/GUIDE-DEPANNAGE.md`, `docs/securite-conformite/PRO-EXPLOITATION-SIEM.md`, `docs/securite-conformite/POL-SUPERVISION-JOURNALISATION.md`.
+Pièces maîtresses : `docs/architecture/DOSSIER-ARCHITECTURE-SIEM.md`, `docs/backup-and-restore.md`, `docs/backup-and-restore.md`, `docs/exploitation/GUIDE-DEPANNAGE.md`, `docs/securite-conformite/PRO-EXPLOITATION-SIEM.md`, `docs/securite-conformite/POL-SUPERVISION-JOURNALISATION.md`.
 
 2. Provisionnement reproductible : une centaine de scripts bash idempotents numérotés à la racine du dépôt, source de vérité de la configuration (aucun binaire ni unité systemd orphelin).
 
@@ -324,7 +324,7 @@ Pièces maîtresses : `docs/architecture/DOSSIER-ARCHITECTURE-SIEM.md`, `docs/ex
 
 - Dérive du référentiel versionné : `git -C /root/omnitech-siem-setup status --porcelain` montre une trentaine de fichiers modifiés, 3 suppressions indexées et des fichiers non suivis (dont `99-cert-orchestrator.sh`, `97-multisite-soar.sh`, `38-alert-triage.sh`, `triage/omni-alert-triage`) ; dernier commit du 23/06, identique au remote. La sauvegarde chiffrée limite le risque de perte à 24 h, mais pour un auditeur le référentiel versionné ne reflète pas la production. Action : commit + push de l'état courant, puis contrôle périodique de dérive.
 - Absence d'approbation formelle (nom, date, version) sur les procédures : voir A.5.25.
-- Ordre d'installation documenté seulement jusqu'au script 14 : compléter le séquencement dans `docs/00-INDEX.md` ou `docs/exploitation/RESTORE.md`.
+- Ordre d'installation documenté seulement jusqu'au script 14 : compléter le séquencement dans `docs/00-INDEX.md` ou `docs/backup-and-restore.md`.
 
 ---
 

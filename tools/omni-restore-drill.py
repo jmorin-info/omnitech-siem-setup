@@ -10,7 +10,7 @@
 
 L'exercice refuse de tourner sur la production : nom d'hôte, adresse, nom du nœud
 OpenSearch, volume d'index préexistant et variable de garde OMNI_RESTORE_DRILL_ISOLATED=1.
-Procédure : docs/exploitation/RESTAURATION-COMPLETE.md.
+Procédure : docs/backup-and-restore.md.
 """
 from __future__ import annotations
 

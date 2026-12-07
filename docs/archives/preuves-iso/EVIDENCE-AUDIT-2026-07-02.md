@@ -30,7 +30,7 @@ Chaque section référence le ou les contrôles de l'Annexe A qu'elle atteste.
 - **Clause 10** : registre d'amélioration continue daté & vérifié — `docs/securite-conformite/REGISTRE-AMELIORATION-CONTINUE.md`.
 
 ## A.8.13 — Sauvegarde / A.8.8 — Vulnérabilités
-- Sauvegarde config quotidienne chiffrée + export NAS (`30-backup-config.sh`), PRA `docs/exploitation/PRA-RECONSTRUCTION-SIEM.md`.
+- Sauvegarde config quotidienne chiffrée + export NAS (`30-backup-config.sh`), PRA `docs/backup-and-restore.md`.
 - Vulnérabilités : corrélation CISA KEV + ancienneté de patch (`38-vuln-scan.sh`).
 
 ---

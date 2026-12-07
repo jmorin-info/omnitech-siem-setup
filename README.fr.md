@@ -194,11 +194,11 @@ parcours : découvrir, installer, exploiter au quotidien, réagir à un
 incident, mettre à jour, conformité ISO 27001, référence. Points d'entrée
 fréquents :
 
-- [Guide d'exploitation de l'installation de référence](docs/exploitation/GUIDE-EXPLOITATION.md)
+- [Guide d'exploitation de l'installation de référence](docs/platform-operations.md)
   (configuration, enrôlement des hôtes, sauvegardes, dépannage, supervision) ;
 - [Aperçu visuel](docs/demarrage/APERCU-VISUEL.md) et [utilisation de la console SOC](docs/CONSOLE-SOC.md) ;
 - [Procédure de gestion des incidents](docs/exploitation/PROCEDURE-INCIDENT.md) ;
-- [Restauration](docs/exploitation/RESTORE.md) et [plan de reconstruction](docs/exploitation/PRA-RECONSTRUCTION-SIEM.md).
+- [Restauration](docs/backup-and-restore.md) et [plan de reconstruction](docs/backup-and-restore.md).
 
 ## Organisation du dépôt
 

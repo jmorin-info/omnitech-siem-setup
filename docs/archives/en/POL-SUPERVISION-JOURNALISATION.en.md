@@ -103,7 +103,7 @@ documented by the IT Department.
 - Full configuration backed up **every night (03:15)**, AES-256 encrypted,
   offloaded outside the VM (`\\10.33.50.5\Public\SIEM`),
   14-day retention, **automatic alert on failure or absence**.
-- Rebuild procedure documented and tested (`docs/exploitation/RESTORE.md`); target for
+- Rebuild procedure documented and tested (`docs/backup-and-restore.md`); target for
   resuming collection: **≤ 4 h** after a replacement VM is made available
   (historical logs are not restored).
 - Capacity safeguards: alert at 80% of data volume, automatic emergency

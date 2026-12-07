@@ -72,14 +72,14 @@ simulation et une validation humaine.
 
 | État | Élément | Référence |
 |---|---|---|
-| Fait | Objectifs formalisés : RTO de reprise de collecte ≤ 4 h, RPO configuration ≤ 24 h ; journaux non sauvegardés intégralement (choix assumé) | [PRA-RECONSTRUCTION-SIEM.md](exploitation/PRA-RECONSTRUCTION-SIEM.md) |
+| Fait | Objectifs formalisés : RTO de reprise de collecte ≤ 4 h, RPO configuration ≤ 24 h ; journaux non sauvegardés intégralement (choix assumé) | [PRA-RECONSTRUCTION-SIEM.md](backup-and-restore.md) |
 | Fait | Sauvegarde chiffrée quotidienne de la configuration, test de restaurabilité à chaque exécution, alerte en cas d'échec ou d'absence | `30-backup-config.sh` |
 | Fait | Snapshots OpenSearch sélectifs quotidiens et test hebdomadaire de restauration dans un index temporaire | minuteries `oms-snap-siem` et `oms-snap-siem-test` |
 | Fait | Test de restaurabilité de l'archive de configuration (22/06/2026) | journal des tests du PRA |
 | Fait | Pile Docker distincte pour un environnement de préproduction ou de secours | [docker/README-DOCKER.md](../docker/README-DOCKER.md) |
-| Fait | Intrants RPO/RTO mesurés en lecture seule, objectifs révisés et proposés (22/11/2026) ; exercice de restauration complète outillé avec garde anti-production | [RESTAURATION-COMPLETE.md](exploitation/RESTAURATION-COMPLETE.md) |
+| Fait | Intrants RPO/RTO mesurés en lecture seule, objectifs révisés et proposés (22/11/2026) ; exercice de restauration complète outillé avec garde anti-production | [RESTAURATION-COMPLETE.md](backup-and-restore.md) |
 | À faire | Exécuter la reconstruction complète chronométrée sur VM isolée et consigner le RTO mesuré (exigence annuelle du PRA, non réalisée à ce jour) | `tools/omni-restore-drill.py` |
-| À faire | Copie hors serveur du dépôt de snapshots `graylog_fs` (aujourd'hui sur le même serveur que les index) | [RESTAURATION-COMPLETE.md](exploitation/RESTAURATION-COMPLETE.md) §7 |
+| À faire | Copie hors serveur du dépôt de snapshots `graylog_fs` (aujourd'hui sur le même serveur que les index) | [RESTAURATION-COMPLETE.md](backup-and-restore.md) §7 |
 | À faire | Scénarios documentés d'indisponibilité : serveur SIEM, stockage `/data`, flux réseau des sources | |
 | À faire | Réduction du point de défaillance unique (architecture mono-serveur) : au minimum un nœud de secours tiède restaurable dans le RTO | |
 
@@ -131,7 +131,7 @@ sans repartir de zéro.
 | Fait | Préversion rc.5 signée et hébergée, contrôles APT/DNF et VM, environnement GitHub limité à main, renouvellement réel validé sans modifier les pièces jointes | [Signatures et dépôts](DISTRIBUTION-SIGNATURES.md) |
 | En cours | Preuves détaillées d’alertes et corrélations, extensions des pages et diagnostics WatchGuard ; branches distinctes encore à qualifier et non déployées par la chaîne de paquets | PR #12 et #14 |
 | À faire | Assistant complet de configuration des sources, émission des agents et vérification de leur réception, avec liaison aux pages SOC | [Distribution](DISTRIBUTION.md) |
-| À faire | Sauvegarde externe vérifiée de la clé de publication, exercice de reprise complet et critères documentés avant toute promotion 1.0 stable | [Signatures et dépôts](DISTRIBUTION-SIGNATURES.md), [reprise](exploitation/RESTAURATION-COMPLETE.md) |
+| À faire | Sauvegarde externe vérifiée de la clé de publication, exercice de reprise complet et critères documentés avant toute promotion 1.0 stable | [Signatures et dépôts](DISTRIBUTION-SIGNATURES.md), [reprise](backup-and-restore.md) |
 
 État consolidé le 26/11/2026. Les changements en cours sur l’alerting mail et le
 contrôleur de domaine relèvent d’un chantier parallèle ; ils ne sont pas modifiés

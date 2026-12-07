@@ -430,7 +430,7 @@ notification recue, Teams compris.
   -> copie locale /var/backups/siem + export `//10.33.50.5/Public/SIEM`,
   retention 14 j des deux cotes. Statut auto-envoye en GELF (12201) ->
   alertes "Backup config SIEM en echec" + "absent >26h" (21 section [4/4]).
-  Procedure de reconstruction complete : `docs/exploitation/RESTORE.md` (tester 1 fois sur VM
+  Procedure de reconstruction complete : `docs/backup-and-restore.md` (tester 1 fois sur VM
   jetable !). RESTE COTE JULIEN : regle FortiGate Reseau ELK -> H_OMS_FILES
   service SMB (mount cifs en erreur 115 sinon) + eventuel /root/.smb-siem.cred
   si guest refuse (username/password/domain, chmod 600).

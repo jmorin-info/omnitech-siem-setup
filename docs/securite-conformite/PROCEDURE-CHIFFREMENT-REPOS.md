@@ -16,7 +16,7 @@
 > identifier le périphérique avant d'agir (`cryptsetup status cryptdata`, ligne
 > `device:` ; ou `lsblk -o NAME,FSTYPE,MOUNTPOINT`), surtout avant `luksHeaderRestore`.
 > L'en-tête est aussi archivé chaque nuit par `30-backup-config.sh` depuis le
-> 22/11/2026 (`luks/data-header.img`, procédure : `docs/exploitation/RESTORE.md` §3 bis).
+> 22/11/2026 (`luks/data-header.img`, procédure : `docs/backup-and-restore.md` §3 bis).
 | Élément | Valeur |
 |---|---|
 | Device | `/dev/sda1` (7,3 To) |

@@ -122,7 +122,7 @@ hebdomadaires et mensuelles documentées. Aucun coût de licence.
 | PRO | [../securite-conformite/PRO-EXPLOITATION-SIEM.md](../securite-conformite/PRO-EXPLOITATION-SIEM.md) | **Procédure** | Exploitation au quotidien : revues, triage, enrôlement, relances |
 | DOS | [../architecture/DOSSIER-ARCHITECTURE-SIEM.md](../architecture/DOSSIER-ARCHITECTURE-SIEM.md) | **Dossier d'exploitation** | Architecture, composants, flux, MEP, secrets, sauvegarde |
 | REG | [../securite-conformite/REGISTRE-CONFORMITE-ISO27001.md](../securite-conformite/REGISTRE-CONFORMITE-ISO27001.md) | **Registre de conformité** | Mapping Annexe A ↔ preuves, actions ouvertes, méthode auditeur |
-| PRA | [../exploitation/PRA-RECONSTRUCTION-SIEM.md](../exploitation/PRA-RECONSTRUCTION-SIEM.md) | **Plan de continuité** | Reconstruction sur nouveau serveur : RTO/RPO, scénarios, validation |
+| PRA | [../exploitation/PRA-RECONSTRUCTION-SIEM.md](../backup-and-restore.md) | **Plan de continuité** | Reconstruction sur nouveau serveur : RTO/RPO, scénarios, validation |
 | — | [../sources/LDAPS.md](../sources/LDAPS.md) | Procédure | Authentification AD (LDAPS) sur la console Graylog |
 | — | [../exploitation/REPONSE-AUTOMATISEE.md](../exploitation/REPONSE-AUTOMATISEE.md) | Procédure | Compte canari AD + SOAR (détection avancée & réponse auto) |
 | — | [../exploitation/GUIDE-DEPANNAGE.md](../exploitation/GUIDE-DEPANNAGE.md) | Exploitation | Dépannage : symptôme → cause → solution |
@@ -143,7 +143,7 @@ hebdomadaires et mensuelles documentées. Aucun coût de licence.
 | [../sources/INTEGRATION-SOURCES.md](../sources/INTEGRATION-SOURCES.md) | Procédure d'intégration des nouvelles sources (ESET PROTECT, NPS, BunkerWeb WAF) |
 | [../securite-conformite/POLITIQUE-RETENTION.md](../securite-conformite/POLITIQUE-RETENTION.md) | Politique de rétention différenciée par source (preuve A.8.15) |
 | [../exploitation/PROCEDURE-INCIDENT.md](../exploitation/PROCEDURE-INCIDENT.md) | Détection → évaluation → réponse → clôture des incidents |
-| [../exploitation/PROCEDURE-EXPLOITATION-SIEM.md](../exploitation/PROCEDURE-EXPLOITATION-SIEM.md) | Exploitation courante, maintenance, contrôle du bon fonctionnement |
+| [../exploitation/PROCEDURE-EXPLOITATION-SIEM.md](../platform-operations.md) | Exploitation courante, maintenance, contrôle du bon fonctionnement |
 | [../detection/COUVERTURE-MITRE-ATTACK.md](../detection/COUVERTURE-MITRE-ATTACK.md) | Carte de couverture MITRE ATT&CK (+ calque `mitre-navigator-layer.json`) + plan de validation purple-team |
 | [../exploitation/SOAR-PLAYBOOKS.md](../exploitation/SOAR-PLAYBOOKS.md) | Réponse automatisée (SOAR) : catalogue de playbooks PB-01→05, garde-fous |
 | [../securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md](../securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md) | Intégrité & valeur probante des journaux (registre haché-signé) + forensique (A.8.15/5.28) |
@@ -156,7 +156,7 @@ hebdomadaires et mensuelles documentées. Aucun coût de licence.
 |---|---|
 | `docs/demarrage/GUIDE.md` | « Comprendre le SIEM en 15 min » : schéma de flux, rôle des pages, analyses expliquées |
 | `docs/archives/CONTEXT.md` | Mémoire technique complète : historique, pièges connus (API 7.x), incidents résolus |
-| `docs/exploitation/RESTORE.md` | Restauration complète du SIEM depuis une sauvegarde config |
+| `docs/backup-and-restore.md` | Restauration complète du SIEM depuis une sauvegarde config |
 | `docs/sources/VEEAM.md` | Intégration Veeam Backup & Replication |
 | `docs/sources/VSPHERE.md` | Intégration ESXi / vCenter |
 | `windows/README-WINDOWS.md` | Volet Windows/AD : agents, GPO, NinjaOne |
@@ -295,7 +295,7 @@ l'objet d'un gel manuel documenté par la DSI.
 - Configuration complète sauvegardée **chaque nuit (03:15)**, chiffrée
   AES-256, externalisée hors de la VM (`\\10.33.50.5\Public\SIEM`),
   rétention 14 jours, **alerte automatique en cas d'échec ou d'absence**.
-- Procédure de reconstruction documentée et testée (`docs/exploitation/RESTORE.md`) ;
+- Procédure de reconstruction documentée et testée (`docs/backup-and-restore.md`) ;
   objectif de reprise de la collecte : **≤ 4 h** après mise à disposition
   d'une VM de remplacement (les journaux historiques ne sont pas restaurés).
 - Garde-fous capacité : alerte à 80 % du volume de données, purge d'urgence
@@ -639,7 +639,7 @@ mail/Teams → triage humain (la présente procédure).
 | Vérifier un hôte côté SIEM | recherche `source:<hostname>` sur 15 min |
 | Rejouer le provisionnement | scripts dans l'ordre : `10 → 11 → 12 → 13 → 14` puis **toujours** `21` (tuning alertes) et `31` (rétentions) |
 | Sauvegarde manuelle | `bash 30-backup-config.sh` |
-| Restauration | `docs/exploitation/RESTORE.md` |
+| Restauration | `docs/backup-and-restore.md` |
 | État services | `systemctl status graylog-server opensearch mongod nginx` ; timers : `systemctl list-timers omni-*` |
 | Santé indexation | console System→Overview + Indexer failures |
 | Ajouter une source syslog | nouvel input + stream + règle pipeline de normalisation (STD §3) + retention + page dashboard — via nouveaux scripts IaC |
@@ -995,7 +995,7 @@ Dashboard unique `requires={}` → 100 % OSS (pas d'Enterprise requis).
   (compte `svc_siem`, cred 600) — rétention 14 j des deux côtés.
 - Statut GELF → stream « OMNI - Interne SIEM » → alertes échec/absence (mail).
 - `32-disk-guard.sh` + timer 6 h : alerte 80 %, purge d'urgence 88 %→82 %.
-- Restauration : `docs/exploitation/RESTORE.md` / `PRA-RECONSTRUCTION-SIEM.md` (test trimestriel — voir PRO §2).
+- Restauration : `docs/backup-and-restore.md` / `PRA-RECONSTRUCTION-SIEM.md` (test trimestriel — voir PRO §2).
 
 ## 9. Infrastructure as Code (référence = ces scripts, pas la console)
 
@@ -1212,7 +1212,7 @@ Légende statut : [OK] Conforme · [Partiel] Partiel (action en cours) · [À tr
 
 Ce document décrit la **remise en service du SIEM sur un serveur de
 remplacement** en cas de perte de la VM `bx-it-graylog-vm`. Il complète la
-procédure technique détaillée `docs/exploitation/RESTORE.md` (commandes exactes) par le cadre
+procédure technique détaillée `docs/backup-and-restore.md` (commandes exactes) par le cadre
 de continuité : objectifs, scénarios, rôles, validation.
 
 ## 1. Objectifs de continuité
@@ -1236,7 +1236,7 @@ logs antérieurs est perdu mais la collecte temps réel redémarre immédiatemen
 | **Passphrase de déchiffrement** | Coffre-fort (`BACKUP_PASSPHRASE`) | Attention : À DÉPOSER AU COFFRE |
 | Mot de passe `admin` local de secours | Coffre-fort | [OK] |
 | Identifiants `svc_siem` (SMB) | Coffre-fort | [OK] |
-| Procédure technique | `docs/exploitation/RESTORE.md` (inclus dans l'archive) | [OK] |
+| Procédure technique | `docs/backup-and-restore.md` (inclus dans l'archive) | [OK] |
 | Réservation IP/DNS `10.33.220.10` / FQDN | DNS interne + /etc/hosts | [OK] |
 | **Clé HMAC d'intégrité** `/etc/graylog/omni-integrity.key` | Coffre-fort + hors-bande | Attention : sans elle, la chaîne d'intégrité passée n'est plus **vérifiable** (perte de valeur probante) |
 | **Passphrase de secours LUKS `/data`** + **sauvegarde chiffrée du header** (header **inline** ; `omni-luks-header-*.img.enc`) | Passphrase → Coffre-fort ; header → SMB `/SIEM/luks/` (+ inclus dans le backup config chiffré quotidien) | Attention : sans la **passphrase**, `/data` est irrécupérable si le TPM/carte mère change ; le header inline est **sauvegardé/restaurable** (`luksHeaderRestore`) |
