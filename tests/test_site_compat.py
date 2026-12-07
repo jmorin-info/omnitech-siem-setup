@@ -292,3 +292,45 @@ def test_lookup_check_accepts_the_manifest_key(tmp_path):
     assert modules._run_check({"type": "lookup", "lookup": "devices.csv"}, {}, {}, {}, str(tmp_path), False, None) == "ok"
     assert modules._run_check({"type": "lookup", "path": str(table)[len(str(tmp_path)):]}, {}, {}, {}, str(tmp_path), False, None) == "ok"
     assert modules._run_check({"type": "lookup"}, {}, {}, {}, str(tmp_path), False, None).startswith("ÉCHEC")
+
+
+# ----------------------------------------------------------------------------- snapshots
+FAKE_OS_CURL = r"""#!/usr/bin/env python3
+import json, sys
+url = next((a for a in sys.argv[1:] if a.startswith("http")), "")
+if url.endswith("/_snapshot/depot/_all"):
+    print(json.dumps({"snapshots": [{"snapshot": "oms-sel-20261206-0130", "state": "SUCCESS", "start_time_in_millis": 1}]}))
+elif "/_snapshot/depot/oms-sel-" in url:
+    print(json.dumps({"snapshots": [{"indices": ["petit_1", "moyen_1", "gros_1", "enorme_1", "actif_2"]}]}))
+elif "/_cat/aliases" in url:
+    print("actif_2")
+elif "/_cat/indices" in url:
+    print("petit_1 5000 2000000\nmoyen_1 9000 20000000000\ngros_1 9000 60000000000\nenorme_1 9000 300000000000\n"
+          "actif_2 9000 90000000000\nvide_1 10 1000")
+elif "/_cat/allocation" in url:
+    print(sys.argv[0].endswith("plein") and "799999000000 1000000000000" or "500000000000 1000000000000")
+else:
+    sys.exit(7)
+"""
+
+
+@pytest.mark.skipif(not BASH or not shutil.which("jq"), reason="bash et jq requis")
+@pytest.mark.parametrize("args,used,expected", [
+    (["--choix"], "libre", "courant (petit index) : petit_1"),
+    (["--gros", "--choix"], "libre", "mensuel (gros index) : gros_1"),   # enorme_1 > 100 Go, actif_2 exclu
+    (["--gros", "--choix"], "plein", "courant (petit index) : petit_1"),  # aucune marge sous 80 %
+])
+def test_restore_drill_picks_a_large_index_monthly(tmp_path, args, used, expected):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    curl = bindir / "curl"
+    curl.write_text(FAKE_OS_CURL.replace("sys.argv[0].endswith(\"plein\")", str(used == "plein")), encoding="utf-8")
+    curl.chmod(0o755)
+    conf = tmp_path / "snap.conf"
+    conf.write_text("DEPOT=depot\nDEPOT_CHEMIN=/tmp\nTEST_MENSUEL=0\n", encoding="utf-8")
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "OMS_SNAP_CONF": str(conf), "OMS_SNAP_JOURNAL": str(tmp_path / "j.log"),
+           "OMS_SNAP_ETAT": str(tmp_path / "etat"), "OMNI_SITE_VARS": str(tmp_path / "absent.env")}
+    out = subprocess.run([BASH, str(ROOT / "deploye/sbin/oms-snap-siem"), "--test-restauration", *args],
+                         capture_output=True, text=True, env=env, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert expected in out.stdout

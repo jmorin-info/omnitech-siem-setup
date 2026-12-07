@@ -17,15 +17,18 @@ cd "$(dirname "$0")"
 . ./lib-graylog.sh
 
 GELF_URL="http://127.0.0.1:12201/gelf"
-SEUIL_WARN=80
-SEUIL_PRUNE=88
-CIBLE=82
-MAX_SUPPR=20    # garde-fou du garde-fou
+# Seuils et volume surchargeables dans 00-vars.env ; nom d'hôte GELF = SIEM_HOSTNAME du site.
+SEUIL_WARN="${DISK_GUARD_WARN_PCT:-80}"
+SEUIL_PRUNE="${DISK_GUARD_PRUNE_PCT:-88}"
+CIBLE="${DISK_GUARD_TARGET_PCT:-82}"
+MAX_SUPPR="${DISK_GUARD_MAX_DELETE:-20}"    # garde-fou du garde-fou
+DATA="${DATA_MOUNT:-/data}"
+HOTE="${SIEM_HOSTNAME:-$(hostname -s)}"
 
-usage_pct() { df --output=pcent /data | tail -1 | tr -dc '0-9'; }
+usage_pct() { df --output=pcent "${DATA}" | tail -1 | tr -dc '0-9'; }
 gelf() {  # gelf <action> <message>
   curl -s -m 10 -X POST "${GELF_URL}" -H 'Content-Type: application/json' -d "{
-    \"version\":\"1.1\",\"host\":\"bx-it-graylog-vm\",
+    \"version\":\"1.1\",\"host\":\"${HOTE}\",
     \"short_message\":\"disk guard: ${2}\",
     \"_event_source\":\"siem_disk_guard\",\"_event_action\":\"${1}\",
     \"_disk_pct\":$(usage_pct)}" >/dev/null 2>&1 || true
@@ -33,12 +36,12 @@ gelf() {  # gelf <action> <message>
 
 U="$(usage_pct)"
 if (( U < SEUIL_WARN )); then
-  echo "/data a ${U}% : OK"
+  echo "${DATA} a ${U}% : OK"
   exit 0
 fi
 if (( U < SEUIL_PRUNE )); then
-  gelf disk_warn "/data a ${U}% (seuil ${SEUIL_WARN}%) - revoir 83-retention-consolidee.sh"
-  echo "WARN : /data a ${U}%"
+  gelf disk_warn "${DATA} a ${U}% (seuil ${SEUIL_WARN}%) - revoir 83-retention-consolidee.sh"
+  echo "WARN : ${DATA} a ${U}%"
   exit 0
 fi
 
@@ -57,5 +60,5 @@ while (( $(usage_pct) > CIBLE && SUPPR < MAX_SUPPR )); do
   SUPPR=$((SUPPR+1))
   sleep 3
 done
-gelf disk_guard_prune "purge terminee : ${SUPPR} index supprimes, /data a $(usage_pct)%"
-echo "PURGE : ${SUPPR} index supprimes, /data a $(usage_pct)%"
+gelf disk_guard_prune "purge terminee : ${SUPPR} index supprimes, ${DATA} a $(usage_pct)%"
+echo "PURGE : ${SUPPR} index supprimes, ${DATA} a $(usage_pct)%"
