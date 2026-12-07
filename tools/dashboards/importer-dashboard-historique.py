@@ -55,7 +55,7 @@ for q in search["queries"]:
             item["query"] = query
         if w.get("description"):
             item["description"] = w["description"]
-        if w["type"] == "messages":
+        if w["type"].lower() == "messages":   # Graylog stores "MESSAGES" in saved views
             item["type"] = "messages"
             item["fields"] = w.get("config", {}).get("fields") or ["timestamp", "source", "message"]
         else:

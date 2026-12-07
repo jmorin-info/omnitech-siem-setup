@@ -349,6 +349,38 @@ def _new_object_id():
     return "%08x" % int(time.time()) + os.urandom(8).hex()
 
 
+def view_titles(view):
+    """(tab, widget) titles a view shows; used to detect what a regeneration would remove or rename."""
+    return {(state.get("titles", {}).get("tab", {}).get("title"), title)
+            for state in (view.get("state") or {}).values()
+            for title in state.get("titles", {}).get("widget", {}).values()}
+
+
+def copy_title(title, day=None):
+    return title + " (ancien " + (day or time.strftime("%Y%m%d")) + ")"
+
+
+def visible_copy(client, saved_view, saved_search, title):
+    """Publish a visible copy of a view before it is replaced: new search, new view, same tabs and widgets."""
+    search_id = _new_object_id()
+    search = {key: item for key, item in saved_search.items() if key not in ("id", "owner", "created_at")}
+    client.call("POST", "/views/search", dict(search, id=search_id))
+    view = {key: item for key, item in saved_view.items()
+            if key not in ("id", "search_id", "owner", "favorite", "created_at", "last_updated_at")}
+    created = client.call("POST", "/views", {"entity": dict(view, title=title, search_id=search_id)})
+    return created["id"]
+
+
+def execute_tab(client, search_id, query_id, wait_seconds=120):
+    """Run one tab of a saved search, as the web interface does (never the whole dashboard at once)."""
+    started = time.monotonic()
+    job = client.call("POST", "/views/search/" + search_id + "/execute", {"global_override": {"keep_queries": [query_id]}})
+    while not (job.get("execution") or {}).get("done") and time.monotonic() - started < wait_seconds:
+        time.sleep(0.5)
+        job = client.call("GET", "/views/search/status/" + job["id"])
+    return job, time.monotonic() - started
+
+
 def plan_dashboards(client, module, site):
     """GET only: catalog dashboards to create, or to replace in place when the site binds a view."""
     stream = _module_stream(client, module)
@@ -372,13 +404,31 @@ def plan_dashboards(client, module, site):
             raise ValueError("Bound view is not a dashboard: " + target)
         skipped = [w["title"] for page in spec["pages"] for w in page["widgets"]
                    if resolve_query(w, site.get("parameters")) is None]
+        vanishing = []
+        if target:
+            built = catalog_dashboard(module, spec, stream, site.get("parameters"))
+            vanishing = sorted(view_titles(views[target]) - view_titles(built["view"]), key=str)
         items.append({"key": spec["key"], "title": spec["title"], "action": "update" if target else "create",
                       "view_id": target, "current_title": views[target].get("title") if target else None,
-                      "widgets_without_site_parameter": skipped})
+                      "widgets_without_site_parameter": skipped, "vanishing": [" / ".join(map(str, v)) for v in vanishing]})
     return {"module": module["id"], "revision": module["revision"], "stream_id": stream, "dashboards": items}
 
 
-def deploy_dashboards(client, module, site, *, apply=False, backup_dir=None):
+def _keep_visible_copy(client, state, item, original, search, keep_copy, existing_titles):
+    """Never reduce or replace a view without a visible copy of the old one (titled « … (ancien AAAAMMJJ) »)."""
+    if not (keep_copy or item.get("vanishing")):
+        return
+    title = copy_title(original.get("title") or item["title"])
+    if title in existing_titles:
+        state["items"].append({"key": item["key"], "action": "copy-exists", "title": title})
+        return
+    copy_id = visible_copy(client, original, search, title)
+    existing_titles.add(title)
+    state["items"].append({"key": item["key"], "view_id": copy_id, "action": "created", "title": title,
+                           "copy_of": item["view_id"]})
+
+
+def deploy_dashboards(client, module, site, *, apply=False, backup_dir=None, keep_copy=False):
     plan = plan_dashboards(client, module, site)
     if not apply:
         return plan
@@ -389,17 +439,22 @@ def deploy_dashboards(client, module, site, *, apply=False, backup_dir=None):
     state = dict(plan, items=[], backup_dir=str(backup))
     def save():
         (backup / "state.json").write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    originals = {}
+    originals, searches = {}, {}
     for item in plan["dashboards"]:
         if item["view_id"]:
             original = client.call("GET", "/views/" + item["view_id"])
             search = client.call("GET", "/views/search/" + original["search_id"])
-            originals[item["view_id"]] = original
+            originals[item["view_id"]], searches[item["view_id"]] = original, search
             (backup / ("view-" + item["view_id"] + ".json")).write_text(
                 json.dumps({"view": original, "search": search}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     save()
+    response = client.call("GET", "/views?per_page=1000")
+    titles = {view.get("title") for view in response.get("views", response.get("elements", []))}
     specs = {spec["key"]: spec for spec in module["dashboards"]}
     for item in plan["dashboards"]:
+        if item["view_id"]:
+            _keep_visible_copy(client, state, item, originals[item["view_id"]], searches[item["view_id"]], keep_copy, titles)
+            save()
         built = catalog_dashboard(module, specs[item["key"]], plan["stream_id"], site.get("parameters"))
         # Graylog searches are immutable: publish a new one, then point the view at it.
         search_id = _new_object_id()
@@ -457,14 +512,16 @@ def check_dashboards(client, module, site, *, days=1, wait_seconds=120):
             failures += 1
             continue
         view = client.call("GET", "/views/" + item["view_id"])
-        job = client.call("POST", "/views/search/" + view["search_id"] + "/execute", {})
-        for _ in range(wait_seconds):
-            if (job.get("execution") or {}).get("done"):
-                break
-            time.sleep(1)
-            job = client.call("GET", "/views/search/status/" + job["id"])
-        errors = {error.get("search_type_id") for error in job.get("errors", [])}
-        for page, widget, query_id, search_type in catalog_search_types(module, specs[item["key"]], site.get("parameters")):
+        search_types = list(catalog_search_types(module, specs[item["key"]], site.get("parameters")))
+        # One tab at a time, as the web interface runs them: a slow tab cannot hide the others.
+        jobs, tabs = {}, []
+        for page, _, query_id, _ in search_types:
+            if query_id not in jobs:
+                jobs[query_id], seconds = execute_tab(client, view["search_id"], query_id, wait_seconds)
+                tabs.append({"page": page, "seconds": round(seconds, 1)})
+        for page, widget, query_id, search_type in search_types:
+            job = jobs[query_id]
+            errors = {error.get("search_type_id") for error in job.get("errors", [])}
             result = (job.get("results", {}).get(query_id) or {}).get("search_types", {}).get(search_type)
             total = None if result is None else result.get("total_results", result.get("total"))
             if result is not None and widget["type"] in ("terms", "map") and isinstance(result.get("rows"), list):
@@ -485,4 +542,5 @@ def check_dashboards(client, module, site, *, days=1, wait_seconds=120):
             if status in ("error", "empty"):
                 failures += 1
             report.append(entry)
+        report.append({"dashboard": item["title"], "status": "timing", "tabs": tabs})
     return {"module": module["id"], "stream_id": plan["stream_id"], "days": days, "failures": failures, "widgets": report}
