@@ -739,7 +739,7 @@
   html[data-theme=light] #bnav{background:rgba(255,255,255,.96)}
   html[data-theme=light] .kpitrend.kt-bad{color:#a3162a;background:#fde4e7}html[data-theme=light] .kpitrend.kt-good{color:#13805b;background:#e3f6ee}
 </style>
-<link rel="stylesheet" href="/soc/app-professional.css?v=2026120501">
+<link rel="stylesheet" href="/soc/app-professional.css?v=2026120601">
 <link rel="stylesheet" href="/soc/app-modules.css?v=2026112401">
 </head>
 <body>
@@ -796,7 +796,7 @@
       <a class="on" data-p="overview"><span class="ic"><svg class="svi"><use href="#i-grid"></use></svg></span><span data-i18n="nav_overview">Vue d'ensemble</span></a>
       <a data-p="incidents"><span class="ic"><svg class="svi"><use href="#i-alert"></use></svg></span><span data-i18n="nav_incidents">Incidents</span></a>
       <a data-p="detections"><span class="ic"><svg class="svi"><use href="#i-target"></use></svg></span><span data-i18n="nav_detections">Détections</span></a>
-      <a data-p="kpi"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span>Indicateurs</span></a>
+      <a data-p="kpi"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_kpi">Indicateurs</span></a>
       <a data-p="modules"><span class="ic"><svg class="svi"><use href="#i-grid"></use></svg></span><span>Modules</span></a>
       <a data-p="entities"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_entities">Entités</span></a>
       <a data-p="attack"><span class="ic"><svg class="svi"><use href="#i-matrix"></use></svg></span><span data-i18n="nav_attack">ATT&CK</span></a>
@@ -808,8 +808,8 @@
       <a data-p="globe"><span class="ic"><svg class="svi"><use href="#i-globe"></use></svg></span><span data-i18n="nav_globe">Carte mondiale</span></a>
       <a data-p="leaks"><span class="ic"><svg class="svi"><use href="#i-unlock"></use></svg></span><span data-i18n="nav_leaks">Fuites & Dark Web</span></a>
       <a data-p="health"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_health">Santé & Collecte</span></a>
-      <a data-p="soar"><span class="ic"><svg class="svi"><use href="#i-unlock"></use></svg></span><span>SOAR — blocages</span></a>
-      <a data-p="ops"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span>Exploitation SIEM</span></a>
+      <a data-p="soar"><span class="ic"><svg class="svi"><use href="#i-unlock"></use></svg></span><span data-i18n="nav_soar">SOAR — blocages</span></a>
+      <a data-p="ops"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_ops">Exploitation SIEM</span></a>
       <a data-p="report"><span class="ic"><svg class="svi"><use href="#i-doc"></use></svg></span><span data-i18n="nav_report">Rapport</span></a>
       <a data-p="playbooks"><span class="ic"><svg class="svi"><use href="#i-help"></use></svg></span><span data-i18n="nav_playbooks">Playbooks</span></a>
     </nav>
@@ -825,7 +825,7 @@
     <select class="cadsel" id="cadSel" title="Cadence du rafraîchissement automatique" data-onchange="setCadence(this.value)" aria-label="Cadence de rafraîchissement">
       <option value="30000">Auto · 30 s</option>
       <option value="60000">Auto · 60 s</option>
-      <option value="0">⏸ En pause</option>
+      <option value="0" data-i18n="cad_pause">⏸ En pause</option>
     </select>
     <button class="iconbtn" id="langBtn" data-onclick="setLangFlip()" data-i18n-t="t_lang" data-i18n-al="al_lang" title="Langue (FR/EN)" aria-label="Changer la langue"><span id="langLab" style="font-weight:700;font-size:12px">EN</span></button>
     <button class="iconbtn" data-onclick="openPal()" data-i18n-t="t_search" data-i18n-al="al_search" title="Recherche (Ctrl/Cmd+K)" aria-label="Recherche et navigation (Ctrl ou Cmd + K)">⌘K</button>
@@ -867,14 +867,14 @@
       <div class="card" style="margin-top:18px"><h3><svg class="svi"><use href="#i-globe"></use></svg> <span data-i18n="card_geo">Origines géographiques des sources externes</span><span class="tag" data-i18n="tag_geo">7 j · FortiGate GeoIP</span></h3><div id="geoFeed" class="geo"></div></div>
     </section>
 
-    <section class="page" id="p-incidents"><div class="card"><h3><svg class="svi"><use href="#i-alert"></use></svg> <span data-i18n="card_incidents">Incidents corrélés (oms-xdr)</span></h3><div class="incbar" role="toolbar" aria-label="Filtrer les incidents"><input id="incQ" class="search" type="search" placeholder="Filtrer : titre, entité, technique, assigné…" autocomplete="off" aria-label="Filtrer les incidents"><span class="fchips"><button type="button" class="fchip" data-f="open" aria-pressed="true">Ouverts</button><button type="button" class="fchip" data-f="hot" aria-pressed="false">Critiques + élevés</button><button type="button" class="fchip" data-f="new" aria-pressed="false">Non qualifiés</button><button type="button" class="fchip" data-f="all" aria-pressed="false">Tous</button></span><span class="inccount" id="incCount" aria-live="polite"></span></div><div class="feed" id="incFeed"></div></div></section>
+    <section class="page" id="p-incidents"><div class="card"><h3><svg class="svi"><use href="#i-alert"></use></svg> <span data-i18n="card_incidents">Incidents corrélés (oms-xdr)</span><span class="tag" id="incWin"></span></h3><div class="incbar" role="toolbar" aria-label="Filtrer les incidents"><input id="incQ" class="search" type="search" placeholder="Filtrer : titre, entité, technique, assigné…" autocomplete="off" aria-label="Filtrer les incidents" data-oninput="socIncQuery(this.value)"><span class="fchips" id="incChips"></span><select id="incSort" class="incsort" aria-label="Trier les incidents" data-onchange="socIncSort(this.value)"></select></div><div class="incsum" id="incSum" aria-live="polite"></div><div class="incbulk" id="incBulk" role="region" aria-label="Actions groupées" hidden></div><div class="feed" id="incFeed"></div></div></section>
     <section class="page" id="p-detections"><div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> <span data-i18n="card_det24">Détections (24 h)</span>
         <span class="tag" id="detCount"></span></h3>
       <div class="dfilter">
         <input id="detSearch" class="search" data-oninput="applyDetSearch()" placeholder="🔎 Rechercher (tag, entité, technique, message…)" data-i18n-ph="ph_detsearch" autocomplete="off"
           style="flex:1;min-width:200px;margin:0">
-        <select id="fTactic" data-onchange="onFilter()"><option value="">Toutes tactiques</option></select>
-        <select id="fSource" data-onchange="onFilter()"><option value="">Toutes sources</option></select>
+        <select id="fTactic" data-onchange="onFilter()" aria-label="Tactique"><option value="" data-i18n="opt_alltac">Toutes tactiques</option></select>
+        <select id="fSource" data-onchange="onFilter()" aria-label="Source"><option value="" data-i18n="opt_allsrc">Toutes sources</option></select>
         <button class="stb" data-onclick="clearFilter()" data-i18n="btn_reset">Réinitialiser</button>
         <button class="stb" data-onclick="exportDetections()" data-i18n="btn_csv" title="Exporter en CSV">⤓ CSV</button>
       </div>
@@ -887,8 +887,8 @@
     <section class="page" id="p-graph">
       <div class="card"><h3><svg class="svi"><use href="#i-network"></use></svg> <span data-i18n="card_graph">Graphe ATT&amp;CK</span><span class="tag" id="gCount">entités ↔ techniques ATT&CK (7 j)</span></h3>
         <div class="dfilter" style="margin-top:4px">
-          <select id="gTactic" data-onchange="applyGraphFilter()"><option value="">Toutes tactiques</option></select>
-          <label class="muted" style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px;font-size:12px">Volume min.
+          <select id="gTactic" data-onchange="applyGraphFilter()" aria-label="Tactique"><option value="" data-i18n="opt_alltac">Toutes tactiques</option></select>
+          <label class="muted" style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px;font-size:12px"><span data-i18n="g_minvol">Volume min.</span>
             <input id="gMinVol" type="range" min="0" max="1" value="0" step="1" data-oninput="gMinLbl()" data-onchange="applyGraphFilter()" style="flex:1;accent-color:var(--cy)">
             <span id="gMinVal" class="mono" style="color:var(--cy);min-width:42px">≥ 0</span></label>
           <input id="gSearch" class="search" list="gEntList" data-oninput="gFocusEntityEl(this)" placeholder="🔎 Centrer une entité…" data-i18n-ph="ph_gsearch" autocomplete="off"
@@ -897,7 +897,7 @@
           <button class="stb" data-onclick="gClear()" data-i18n="btn_reset">Réinitialiser</button>
         </div>
         <div id="cy"></div>
-        <div class="leg"><span class="d e"></span> Entité (utilisateur) &nbsp; <span class="d t"></span> Technique ATT&CK &nbsp; <span class="muted">— épaisseur = volume</span></div></div>
+        <div class="leg"><span class="d e"></span> <span data-i18n="g_leg_e">Entité (utilisateur)</span> &nbsp; <span class="d t"></span> <span data-i18n="g_leg_t">Technique ATT&amp;CK</span> &nbsp; <span class="muted" data-i18n="g_leg_w">— épaisseur = volume</span></div></div>
     </section>
     <section class="page" id="p-twin">
       <div id="twinWrap"><div class="card"><p class="muted" data-i18n="twin_loading">Chargement des chemins d'attaque…</p></div></div>
@@ -1030,13 +1030,14 @@
   </div>
 </div>
 
-<script src="/soc/app.js?v=2026120501"></script>
-<script src="/soc/app-soar.js?v=2026112301"></script>
-<script src="/soc/app-v3.js?v=2026112901"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
+<script src="/soc/app.js?v=2026120601"></script>
+<script src="/soc/app-soar.js?v=2026120601"></script>
+<script src="/soc/app-v3.js?v=2026120601"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
 <script src="/soc/app-professional.js?v=2026112401"></script>
 <script src="/soc/app-admin.js?v=2026112302"></script>
 <script src="/soc/app-kpi.js?v=2026112901"></script>
 <script src="/soc/app-modules.js?v=2026112401"></script>
 <script src="/soc/app-site.js?v=2026112801"></script>
+<script src="/soc/app-cases.js?v=2026120601"></script>
 </body>
 </html>

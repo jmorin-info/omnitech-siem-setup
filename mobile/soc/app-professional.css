@@ -245,3 +245,58 @@ body.compact #nav a {padding:7px 12px;min-height:34px;}
 .twroute {font-size:12px;line-height:1.9;display:block;}
 .twroute .pill,.twrh .pill {display:inline-block;width:auto;flex:0 0 auto;margin:0 4px 0 0;}
 @media (max-width:700px){.twcy{height:420px}.twcols{display:none}}
+
+/* File d'incidents regroupée et tiroir de traitement (app-cases.js) */
+.incsort {background:var(--card)!important;color:var(--fg);border:1px solid var(--bd);border-radius:6px;min-height:34px;font:11px inherit;padding:4px 8px;}
+.incsum {font-size:11px;color:var(--mut);margin:-8px 2px 12px;}
+.incwarn {color:var(--amb);font-weight:600;margin-top:4px;}
+.incbulk {display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--pro-accent);background:var(--pro-accent-bg);border-radius:8px;padding:10px;margin:0 0 14px;font-size:12px;}
+.incbulk[hidden] {display:none;}
+.incbulk .motif {flex:1 1 220px;min-width:0;margin:0;min-height:34px;font-size:12px;padding:6px 10px;}
+.inc.grp {cursor:pointer;}
+.inc.grp:focus-visible {outline:2px solid var(--cy)!important;outline-offset:-2px;}
+.inc.grp.sel {background:var(--pro-accent-bg)!important;}
+.inc.grp.done .ttl {color:var(--mut);}
+.inc.grp .top {align-items:center;}
+.gsel {width:16px!important;height:16px;margin:0!important;padding:0;flex:0 0 auto;accent-color:var(--pro-accent);cursor:pointer;}
+.gcount {flex:0 0 auto;font:700 10px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:var(--fg);background:var(--card2);border:1px solid var(--bd2);border-radius:999px;padding:0 7px;}
+.inc .meta {display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.echip {font:11px/1.4 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:var(--cy);background:transparent;border:1px solid var(--bd);border-radius:5px;padding:1px 7px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;}
+.echip:hover {border-color:var(--cy);}
+.gmitre,.gwho {font-size:10px;color:var(--mut);}
+.gwho::before {content:"→ ";}
+.dfp {color:var(--grn);font-size:10px;}.dvp {color:var(--red);font-size:10px;}
+.gacts {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:9px;}
+.gacts .stb {min-height:30px;padding:4px 10px;margin:0;font-size:11px;}
+.gacts .gl {margin-left:auto;font-size:11px;}
+.stb.sfp:hover,.stb.sfp:focus-visible {border-color:var(--grn);color:var(--grn);}
+.stb.svp:hover,.stb.svp:focus-visible {border-color:var(--red);color:var(--red);}
+.stb[data-armed] {border-color:var(--amb);color:var(--amb);}
+a.stb {display:inline-flex;align-items:center;text-decoration:none;color:var(--fg);}
+.cghd {display:flex;align-items:center;gap:10px;margin-bottom:4px;}
+.cghd h2 {margin:0;}
+.cgsub {font-size:12px;margin-bottom:10px;line-height:1.6;}
+.cgnav {display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;}
+.cgnav .stb {margin:0;}
+.cgents {display:flex;flex-wrap:wrap;gap:8px;}
+.cgent {display:inline-flex;align-items:center;gap:6px;}
+.cgent .gl {font-size:10px;}
+.cgst {font-weight:400;text-transform:none;letter-spacing:0;}
+.cgacts {margin-top:6px;}
+.cgacts2 {margin-top:8px;align-items:center;}
+.cgacts2 input {flex:1 1 160px;min-width:0;margin:0!important;}
+.cghint {font-size:11px;margin-top:8px;line-height:1.5;}
+.cgnar {white-space:pre-wrap;}
+.cgmem summary {cursor:pointer;font-size:11px;color:var(--mut);font-weight:700;text-transform:uppercase;letter-spacing:.5px;}
+.cgm {display:flex;gap:10px;align-items:center;font-size:11px;padding:4px 0;border-bottom:1px solid var(--bd);}
+.palsec {padding:8px 18px 4px;font-size:10px;letter-spacing:1px;color:var(--mut);}
+.palhint {padding:12px 18px;}
+.toast .tview {margin-top:8px;min-height:32px;}
+body.offline .gacts,body.offline .incbulk,body.offline .cgacts,body.offline .cgacts2,body.offline #cgNote {pointer-events:none;opacity:.45;}
+/* contraste AA du texte blanc sur l'accent plein en thème sombre (4,0:1 -> 5,2:1), y compris accent personnalisé */
+html:not([data-theme=light]) .pro-action-primary,html:not([data-theme=light]) .fchip[aria-pressed=true],html:not([data-theme=light]) .lcard .btn {background:color-mix(in srgb,var(--pro-accent) 86%,#000);border-color:color-mix(in srgb,var(--pro-accent) 86%,#000);}
+@media (max-width:820px) {
+  .gacts .gl {margin-left:0;}
+  .incsort {flex:1 1 100%;}
+  .incbulk {font-size:11px;}
+}

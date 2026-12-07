@@ -38,21 +38,22 @@ window.renderOps=function(d){d=d||{};const it=d.items||[];const c=SEVC[d.status]
   $("#ostatus").innerHTML=`<div class="todo" style="border-left-color:${c}"><b style="color:${c}">${SEVL[d.status]||"?"}</b><span>${nb?nb+" point(s) à regarder":"aucun point à regarder"} sur ${it.length} · noyau ${esc(d.kernel||"")} · calculé à ${esc(String(d.generated||"").slice(11,16))}</span></div>`;
   $("#oitems").innerHTML=it.map(x=>`<div class="kpi" style="border-left:4px solid ${SEVC[x.status]||"var(--bd)"}"><div class="lab">${esc(x.label)}</div><div class="val mono" style="font-size:18px">${esc(x.value)}</div><div class="sub">${esc(x.detail||"")}</div></div>`).join("");
   $("#overs").innerHTML=(d.versions||[]).map(v=>`<span class="pchip mono">${esc(v)}</span>`).join("")||'<div class="empty">—</div>';};
-window.loadTodo=function(){Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),j("/health").catch(()=>null),j("/cases").catch(()=>null)]).then(([o,s,h,c])=>{
-  const L=[];const cs=(c&&c.cases)||[];
-  const open=x=>x.status!=="closed"&&x.status!=="resolved";
-  const cr=cs.filter(x=>x.severity==="critical"&&open(x)).length,hi=cs.filter(x=>x.severity==="high"&&open(x)).length,nw=cs.filter(x=>x.status==="new").length;
-  if(cr)L.push(["crit",cr+" incident(s) critique(s) ouvert(s)","incidents"]);
-  if(hi)L.push(["warn",hi+" incident(s) élevé(s) ouvert(s)","incidents"]);
-  if(nw&&nw>=10)L.push(["warn",nw+" incidents jamais qualifiés","incidents"]);
-  const dk=(h&&h.dark_hosts)||[];if(dk.length)L.push(["warn",dk.length+" hôte(s) silencieux","health"]);
-  const rb=(h&&h.robots)||{};if(rb.health_fail>0)L.push(["warn",rb.health_fail+" robot(s) SIEM en panne","health"]);
+window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
+  const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
+  Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),j("/health").catch(()=>null),cg]).then(([o,s,h,c])=>{
+  const L=[];const gs=((c&&c.groups)||[]).filter(g=>g.open);
+  const cr=gs.filter(g=>sevClass(g.severity)==="critical"),hi=gs.filter(g=>sevClass(g.severity)==="high"),nw=gs.filter(g=>g.status==="new");
+  const n=a=>a.reduce((x,g)=>x+(g.open||0),0);
+  if(cr.length)L.push(["crit",cr.length+T(" groupe(s) critique(s) à traiter ("," critical group(s) to handle (")+n(cr)+T(" incidents)"," incidents)"),"incidents"]);
+  if(hi.length)L.push(["warn",hi.length+T(" groupe(s) élevé(s) à traiter ("," high group(s) to handle (")+n(hi)+T(" incidents)"," incidents)"),"incidents"]);
+  if(nw.length>=5)L.push(["warn",nw.length+T(" groupes jamais qualifiés"," groups never triaged"),"incidents"]);
+  const dk=(h&&h.dark_hosts)||[];if(dk.length)L.push(["warn",dk.length+T(" hôte(s) silencieux"," silent host(s)"),"health"]);
+  const rb=(h&&h.robots)||{};if(rb.health_fail>0)L.push(["warn",rb.health_fail+T(" robot(s) SIEM en panne"," SIEM robot(s) down"),"health"]);
   ((o&&o.items)||[]).filter(x=>x.status!=="ok").forEach(x=>L.push([x.status,x.label+" : "+x.value,"ops"]));
-  if(s&&s.count)L.push(["info",s.count+" IP bloquée(s) par le SOAR","soar"]);
+  if(s&&s.count)L.push(["info",s.count+T(" IP bloquée(s) par le SOAR"," IP(s) blocked by SOAR"),"soar"]);
   const el=$("#todo");if(!el)return;
-  el.innerHTML=`<div class="todo"><b>À traiter</b>`+(L.length?L.map(([v,t,p])=>`<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="goNav('${p}')" data-onkeydown="socNavKey(event,'${p}')">${esc(t)}</span>`).join(""):`<span class="tdi tdi-ok">Rien d'urgent</span>`)+`</div>`;});};
-window.socTheme=function(v){if(v){try{localStorage.setItem("soc_theme",v)}catch(e){}}
+  el.innerHTML=`<div class="todo"><b>${T("À traiter","To handle")}</b>`+(L.length?L.map(([v,t,p])=>`<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="goNav('${p}')" data-onkeydown="socNavKey(event,'${p}')">${esc(t)}</span>`).join(""):`<span class="tdi tdi-ok">${T("Rien d'urgent","Nothing urgent")}</span>`)+`</div>`;});};window.socTheme=function(v){if(v){try{localStorage.setItem("soc_theme",v)}catch(e){}}
   let th=v;if(!th){try{th=localStorage.getItem("soc_theme")}catch(e){}}th=th||window.SOC_THEME_DEFAULT||((window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark");
-  document.documentElement.setAttribute("data-theme",th);const b=document.getElementById("themeBtn");if(b)b.textContent=th==="light"?"☾ Sombre":"☀ Clair";};
+  document.documentElement.setAttribute("data-theme",th);const b=document.getElementById("themeBtn");if(b){const en=(typeof LANG!=="undefined"&&LANG==="en");b.textContent=th==="light"?(en?"☾ Dark":"☾ Sombre"):(en?"☀ Light":"☀ Clair");b.setAttribute("aria-label",en?"Toggle light / dark theme":"Basculer thème clair / sombre");}};
 socTheme();
 })();

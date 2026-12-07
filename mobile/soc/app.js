@@ -21,7 +21,7 @@ const j=(u,o)=>{
     throw e;
   }).finally(()=>{if(timer)clearTimeout(timer);});
 };
-const esc=s=>(s==null?"":""+s).replace(/[<>&]/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;"}[c]));
+const esc=s=>(s==null?"":""+s).replace(/[<>&"']/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;","\"":"&quot;","'":"&#39;"}[c]));
 const nice=s=>esc((s||"").toString().replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase()));
 const ago=t=>{if(!t)return"";let d=(Date.now()-new Date((""+t).replace(" ","T").replace(/(Z|[+-]\d\d:?\d\d)?$/,"Z")).getTime())/1000;
   return d<60?(LANG==="en"?"just now":"à l'instant"):d<3600?(d/60|0)+" min":d<86400?(d/3600|0)+" h":(d/86400|0)+(LANG==="en"?" d":" j")};
@@ -32,7 +32,7 @@ const TACCOL={"Initial Access":"#fb3b53","Execution":"#f97316","Persistence":"#f
 let LANG=localStorage.getItem("soc_lang")||"fr";
 const I18N={
  fr:{
-  nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe ATT&CK",nav_twin:"Chemins d'attaque",twin_loading:"Chargement des chemins d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
+  nav_kpi:"Indicateurs",nav_soar:"SOAR — blocages",nav_ops:"Exploitation SIEM",cad_pause:"⏸ En pause",nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe ATT&CK",nav_twin:"Chemins d'attaque",twin_loading:"Chargement des chemins d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
   cluster_ok:"Console connectée",dens_comfort:"Confort",dens_compact:"Compact",
   al_search:"Recherche et navigation (Ctrl ou Cmd + K)",al_refresh:"Rafraîchir les données",al_density:"Basculer la densité d'affichage",al_help:"Ouvrir l'aide et les raccourcis clavier",al_logout:"Se déconnecter",al_lang:"Changer la langue (FR/EN)",
   t_search:"Recherche (Ctrl/Cmd+K)",t_refresh:"Rafraîchir maintenant",t_help:"Aide et raccourcis (touche ?)",t_logout:"Se déconnecter",t_lang:"Langue : Français — cliquer pour English",
@@ -50,10 +50,10 @@ const I18N={
   inv_title:"Investigation — provenance & cartographie",inv_authmap:"Cartographie des sources d'authentification",inv_timeline:"Chronologie — réussis / échecs",inv_ips:"IP sources",inv_ips_hint:"— une réussite depuis l'étranger = à investiguer",inv_codes:"Codes de statut",inv_prov:"Provenance des détections",inv_presence:"Présence par source",inv_analyzing:"Analyse en cours…",inv_none:"Aucune donnée d'investigation pour cette entité",inv_winauth:"Authentification Windows (logons 4624/4625)",inv_logontypes:"Types de logon",inv_failreasons:"Motifs d'échec",k_logons:"logons",pal_evts:"évts",
   rep_title:"OMNITECH SECURITY — Rapport de posture SOC",rep_gen:"Généré le",rep_plat:"plateforme SIEM/XDR (Graylog + oms-xdr)",rep_k_inc:"Incidents critiques (7 j)",rep_k_det:"Détections (24 h)",rep_k_tech:"Techniques ATT&CK",rep_k_evt:"Événements (24 h)",rep_cov:"Couverture MITRE ATT&CK",rep_cov1:"techniques sur",rep_cov2:"tactiques couvertes. État du cluster de collecte :",rep_posture:"Posture opérationnelle",rep_robots:"Auto-supervision des robots d'analyse :",rep_oper:"opérationnels",rep_down:"en panne",rep_collect:"Couverture de collecte :",rep_sil1:"hôte(s) silencieux sur",rep_sil2:"attendus",rep_silh:"Hôtes muets :",rep_risk:"Entités à risque — scoring ML & UEBA",rep_mlanom:"Anomalies ML (IsolationForest)",rep_uebar:"Risque comportemental UEBA",rep_h_ent:"Entité",rep_h_score:"Score",rep_h_reason:"Motif principal",rep_h_factor:"Facteur",rep_topdet:"Top détections (7 jours)",rep_h_det:"Détection",rep_h_vol:"Volume",rep_recinc:"Incidents corrélés récents",rep_h_sev:"Sévérité",rep_h_title:"Titre",rep_noinc:"Aucun incident corrélé",rep_collsrc:"Sources de collecte (24 h)",rep_h_src:"Source",rep_foot:"Document généré automatiquement — démarche d'amélioration continue (ISO/IEC 27001:2022, clause 10). Preuve datée et reproductible.",leak_none:"Aucune source active (RansomLook tourne ; HIBP/Dehashed en attente de clés)",esc_ml:"Score ML",esc_ueba:"Score UEBA",risk_fused:"Risque fusionné · ML + UEBA + détections",risk_det:"Détections",risk_corrob:"signaux corroborés",risk_critical:"Critique",risk_high:"Élevé",risk_moderate:"Modéré",risk_low:"Faible",risk_minimal:"Minimal",g_title:"Guide d'action",g_what:"Ce que c'est",g_check:"À vérifier",g_remed:"Remédiation",g_correct:"Correction durable",g_none:"Pas de guide pour cette détection.",g_hint:"cliquer pour le guide d'action",g_show:"Guide d'action ▸",empty_det:"Aucune détection",
   k_attempts:"tentatives",k_success:"réussies",k_fail:"échecs",k_countries:"pays",k_ips:"IP sources",ch_ok:"Réussis",ch_ko:"Échecs",succ_suffix:"réussis",none_suffix:"0 réussi",
-  case_status:"Statut du cas mis à jour.",case_disp:"Disposition enregistrée — le modèle de réduction des faux positifs s'ajustera.",case_assign:"Cas assigné.",case_note:"Note d'investigation ajoutée.",case_def:"Cas mis à jour."
+  case_status:"Statut du cas mis à jour.",case_disp:"Disposition enregistrée — le modèle de réduction des faux positifs s'ajustera.",case_assign:"Cas assigné.",case_note:"Note d'investigation ajoutée.",case_def:"Cas mis à jour.",opt_alltac:"Toutes tactiques",opt_allsrc:"Toutes sources",g_minvol:"Volume min.",g_leg_e:"Entité (utilisateur)",g_leg_t:"Technique ATT&CK",g_leg_w:"— épaisseur = volume"
  },
  en:{
-  nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"ATT&CK graph",nav_twin:"Attack paths",twin_loading:"Loading attack paths…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
+  nav_kpi:"Indicators",nav_soar:"SOAR — blocks",nav_ops:"SIEM operations",cad_pause:"⏸ Paused",nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"ATT&CK graph",nav_twin:"Attack paths",twin_loading:"Loading attack paths…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
   cluster_ok:"Console connected",dens_comfort:"Comfort",dens_compact:"Compact",
   al_search:"Search and navigation (Ctrl or Cmd + K)",al_refresh:"Refresh data",al_density:"Toggle display density",al_help:"Open help and keyboard shortcuts",al_logout:"Sign out",al_lang:"Change language (FR/EN)",
   t_search:"Search (Ctrl/Cmd+K)",t_refresh:"Refresh now",t_help:"Help and shortcuts (press ?)",t_logout:"Sign out",t_lang:"Language: English — click for Français",
@@ -71,7 +71,7 @@ const I18N={
   inv_title:"Investigation — provenance & map",inv_authmap:"Authentication source map",inv_timeline:"Timeline — success / failure",inv_ips:"Source IPs",inv_ips_hint:"— a success from abroad = investigate",inv_codes:"Status codes",inv_prov:"Detection provenance",inv_presence:"Presence by source",inv_analyzing:"Analyzing…",inv_none:"No investigation data for this entity",inv_winauth:"Windows authentication (4624/4625 logons)",inv_logontypes:"Logon types",inv_failreasons:"Failure reasons",k_logons:"logons",pal_evts:"events",
   rep_title:"OMNITECH SECURITY — SOC Posture Report",rep_gen:"Generated on",rep_plat:"SIEM/XDR platform (Graylog + oms-xdr)",rep_k_inc:"Critical incidents (7d)",rep_k_det:"Detections (24h)",rep_k_tech:"ATT&CK techniques",rep_k_evt:"Events (24h)",rep_cov:"MITRE ATT&CK coverage",rep_cov1:"techniques across",rep_cov2:"tactics covered. Collection cluster state:",rep_posture:"Operational posture",rep_robots:"Analysis-robot self-monitoring:",rep_oper:"operational",rep_down:"down",rep_collect:"Collection coverage:",rep_sil1:"silent host(s) of",rep_sil2:"expected",rep_silh:"Silent hosts:",rep_risk:"At-risk entities — ML & UEBA scoring",rep_mlanom:"ML anomalies (IsolationForest)",rep_uebar:"UEBA behavioral risk",rep_h_ent:"Entity",rep_h_score:"Score",rep_h_reason:"Main reason",rep_h_factor:"Factor",rep_topdet:"Top detections (7 days)",rep_h_det:"Detection",rep_h_vol:"Volume",rep_recinc:"Recent correlated incidents",rep_h_sev:"Severity",rep_h_title:"Title",rep_noinc:"No correlated incidents",rep_collsrc:"Collection sources (24h)",rep_h_src:"Source",rep_foot:"Automatically generated document — continual improvement (ISO/IEC 27001:2022, clause 10). Dated, reproducible evidence.",leak_none:"No active source (RansomLook running; HIBP/Dehashed awaiting keys)",esc_ml:"ML score",esc_ueba:"UEBA score",risk_fused:"Fused risk · ML + UEBA + detections",risk_det:"Detections",risk_corrob:"corroborated signals",risk_critical:"Critical",risk_high:"High",risk_moderate:"Moderate",risk_low:"Low",risk_minimal:"Minimal",g_title:"Action guide",g_what:"What it is",g_check:"To check",g_remed:"Remediation",g_correct:"Lasting fix",g_none:"No guidance for this detection.",g_hint:"click for the action guide",g_show:"Action guide ▸",empty_det:"No detection",
   k_attempts:"attempts",k_success:"successful",k_fail:"failures",k_countries:"countries",k_ips:"source IPs",ch_ok:"Successful",ch_ko:"Failures",succ_suffix:"successful",none_suffix:"0 successful",
-  case_status:"Case status updated.",case_disp:"Disposition saved — the false-positive reduction model will adjust.",case_assign:"Case assigned.",case_note:"Investigation note added.",case_def:"Case updated."
+  case_status:"Case status updated.",case_disp:"Disposition saved — the false-positive reduction model will adjust.",case_assign:"Case assigned.",case_note:"Investigation note added.",case_def:"Case updated.",opt_alltac:"All tactics",opt_allsrc:"All sources",g_minvol:"Min. volume",g_leg_e:"Entity (user)",g_leg_t:"ATT&CK technique",g_leg_w:"— width = volume"
  }
 };
 function t(k){const v=(I18N[LANG]||{})[k];return v!==undefined?v:((I18N.fr||{})[k]!==undefined?I18N.fr[k]:k);}
@@ -385,7 +385,7 @@ async function loadAll(opts){
     // et une lecture en échec n'affiche « indisponible » que pour son propre bloc.
     const parts=[
       ["/kpis",k=>renderKpis(k.kpis),"#kpis"],["/timeseries",ts=>renderTs(ts.series)],["/by-tactic",tac=>renderTac(tac.data)],
-      ["/top-detections",det=>renderDet(det.data)],["/top-sources",src=>renderSrc(src.data)],["/cases",inc=>renderCases(inc.cases)],
+      ["/top-detections",det=>renderDet(det.data)],["/top-sources",src=>renderSrc(src.data)],["/case-groups",inc=>renderCases(inc)],
       ["/attack-matrix",mtx=>renderMatrix(mtx.matrix)],["/health",h=>renderHealth(h),"health"],["/risk",r=>renderRisk(r),"risk"]];
     const out=await Promise.all(parts.map(([u,show])=>j(u).then(d=>{show(d);return {ok:true,d:d};}).catch(e=>({ok:false,e:e}))));
     if(out.some(x=>x.e==="auth"))throw"auth";
@@ -456,7 +456,7 @@ function entSearchDo(q){q=(q||"").trim();const r=$("#entResults");if(!r)return;
   }).catch(()=>{});}
 // --- Chronologie unifiée (timeline d'entité, dans le dossier) ---
 function loadTimeline(who){const w=$("#tlWrap");if(!w)return;w.innerHTML="";
-  fetch(API+"/entity-timeline?u="+encodeURIComponent(who)+"&days=14",{credentials:"same-origin"}).then(r=>r.json()).then(d=>renderTimeline(w,d)).catch(()=>{});}
+  j("/entity-timeline?u="+encodeURIComponent(who)+"&days=14").then(d=>renderTimeline(w,d)).catch(()=>{if(w.isConnected)w.innerHTML='<div class="blk muted">'+(LANG==="en"?"Timeline unavailable.":"Chronologie indisponible.")+'</div>';});}
 function renderTimeline(w,d){const items=(d&&d.items)||[];if(!w)return;if(!items.length){w.innerHTML="";return;}
   const row=x=>{let icon,cls,txt;
     if(x.kind==="detection"){cls="tl-"+(x.sev?sevClass(x.sev):"medium");icon=ic("warning");txt='<b>'+nice(x.label)+'</b> '+(x.tech?'<span class="srcb">'+esc(x.tech)+'</span>':'')+(x.src?'<span class="src">'+esc(x.src)+'</span>':'');}
@@ -491,7 +491,7 @@ function renderRisk(d){d=d||{};
   document.querySelectorAll(".data-unavailable").forEach(el=>el.classList.remove("data-unavailable"));
   const M={CRITIQUE:["red","Compromission probable — action immédiate"],ELEVE:["amb","Activité critique en cours"],SURVEILLE:["blu","Signaux à surveiller"],NOMINAL:["grn","Aucune menace active"]};
   const m=M[d.threat_level]||M.NOMINAL;const threat=$("#threat");
-  if(threat){threat.className="threat "+m[0];$("#tlabel").textContent=d.threat_level||"NOMINAL";$("#tsub").textContent="Niveau de menace · "+m[1];
+  if(threat){threat.className="threat "+m[0];const EL={CRITIQUE:"CRITICAL",ELEVE:"HIGH",SURVEILLE:"WATCH",NOMINAL:"NOMINAL"},ES={CRITIQUE:"Probable compromise — act now",ELEVE:"Critical activity in progress",SURVEILLE:"Signals to watch",NOMINAL:"No active threat"};$("#tlabel").textContent=LANG==="en"?(EL[d.threat_level]||d.threat_level):(d.threat_level||"NOMINAL");$("#tsub").textContent=LANG==="en"?"Threat level · "+(ES[d.threat_level]||""):"Niveau de menace · "+m[1];
     // Pas de doublon des KPI (deja dans la rangee canonique) : on pointe l'entite prioritaire.
     const te=(d.top_entities||[])[0];
     $("#tstats").innerHTML=te?`<div style="font-size:12px;color:var(--mut);align-self:center;white-space:nowrap">${(LANG==="en")?"Priority watch":"À surveiller"} · <b style="color:var(--fg)" class="mono">${esc(((te.k||"")+"").split("\\").pop())}</b></div>`:"";}
@@ -516,12 +516,13 @@ function renderGeo(d){d=d||{};const cs=d.countries||[];const max=cs.length?cs[0]
     <div class="gbar"><div style="width:${Math.max(3,Math.round(c.n/max*100))}%"></div></div>
     <span class="gn mono">${(c.n||0).toLocaleString("fr")}</span></div>`).join(""):'<div class="empty">'+t("empty_geo")+'</div>';}
 function renderKpis(k){k=k||{};
+  const E=LANG==="en";
   $("#kpis").innerHTML=[
-    ["red",ic("warning"),"Incidents critiques (7 j)",k.incidents_critiques_7j,"corrélés oms-xdr","incidents"],
-    ["amb",ic("target"),"Hôtes à risque (UEBA)",k.hotes_risque_ueba,"score ≥ 80","graph"],
-    ["cy",ic("antenna"),"Événements détectés (24 h)",k.alertes_24h,"détections taguées","detections"],
-    ["vio",ic("shield"),"CVE KEV exposées",k.kev_exposees,"catalogue CISA","detections"],
-    ...(k.correspondances_ti_24h!==undefined?[["amb",ic("globe"),"Correspondances threat intel (24 h)",k.correspondances_ti_24h,"adresses listées (Feodo, Tor…)","detections"]]:[])
+    ["red",ic("warning"),E?"Critical incidents (7 d)":"Incidents critiques (7 j)",k.incidents_critiques_7j,E?"correlated by oms-xdr":"corrélés oms-xdr","incidents"],
+    ["amb",ic("target"),E?"Hosts at risk (UEBA)":"Hôtes à risque (UEBA)",k.hotes_risque_ueba,E?"score ≥ 80":"score ≥ 80","graph"],
+    ["cy",ic("antenna"),E?"Detected events (24 h)":"Événements détectés (24 h)",k.alertes_24h,E?"tagged detections":"détections taguées","detections"],
+    ["vio",ic("shield"),E?"Exposed KEV CVEs":"CVE KEV exposées",k.kev_exposees,E?"CISA catalog":"catalogue CISA","detections"],
+    ...(k.correspondances_ti_24h!==undefined?[["amb",ic("globe"),E?"Threat intel matches (24 h)":"Correspondances threat intel (24 h)",k.correspondances_ti_24h,E?"listed addresses (Feodo, Tor…)":"adresses listées (Feodo, Tor…)","detections"]]:[])
   ].map(([c,i,l,v,s,p])=>`<div class="kpi ${c}" style="cursor:pointer" data-onclick="goNav('${p}')"><div class="lab">${i} ${l}</div>
     <div class="val mono">${v===null?"—":(v??0).toLocaleString("fr")}</div><div class="sub">${v===null?(LANG==="en"?"not configured on this site":"non configuré sur ce site"):s}</div></div>`).join("");
 }
@@ -728,7 +729,7 @@ function twDraw(){
   const colOf=n=>n.kind==="footholds"?BLU:n.kind==="jewel"?(n.tier===0?RED:AMB):n.kind==="host"?CY:(n.klass==="privileged"||n.tier0_admin)?RED:n.klass==="management"?AMB:MUT;
   const els=[];
   (pg.nodes||[]).forEach(n=>{const m=(n.members||[]).length;
-    els.push({group:"nodes",data:{id:n.id,label:n.name||n.id.slice(2),kind:n.kind,col:colOf(n),
+    els.push({group:"nodes",data:{id:n.id,label:(n.kind==="footholds"&&m>1)?(m+(LANG==="en"?" workstations":" postes")):(n.name||n.id.slice(2)),kind:n.kind,col:colOf(n),
       sz:n.kind==="jewel"?44:n.kind==="footholds"?Math.min(34,20+m*2):n.chokepoint?Math.min(32,20+Math.sqrt(n.chokepoint)*1.6):22},position:pos[n.id]});});
   (pg.edges||[]).forEach((e,i)=>{els.push({group:"edges",data:{id:"e"+i,source:e.source,target:e.target,kind:e.kind,w:e.weight||1,col:e.kind==="session"?AMB:RED}});});
   if(twCy){twCy.destroy();twCy=null;}
@@ -777,7 +778,7 @@ function twFocus(id){if(!twCy)return;const T=twT(),EN=LANG==="en";const info=$("
     (nd.members||[]).map(m=>'<span class="pchip" style="cursor:pointer" data-onclick="simResponse(\''+_jsq(m)+'\')">'+esc(m)+'</span>').join('')+'</div>';}
   if(info){info.classList.remove("muted");info.innerHTML=h;}
 }
-function _jsq(s){return (s==null?"":""+s).replace(/[\\']/g,"\\$&");}
+function _jsq(s){return (s==null?"":""+s).replace(/[\\']/g,"\\$&").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 function simClose(EN,ent){return '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">'
   +(ent?'<button class="stb" data-onclick="simToDossier(\''+_jsq(ent)+'\')">'+(EN?"360° dossier":"Dossier 360°")+'</button>':'')
   +'<button class="stb" data-onclick="closeSim()">'+(EN?"Close":"Fermer")+'</button></div>';}
@@ -818,7 +819,7 @@ function openEntity(full,label,size){
   // Ouverture IMMEDIATE avec placeholder (evite l'attente + l'affichage de donnees perimees)
   $("#emc").innerHTML='<div class="grip"></div><p class="muted" style="padding:28px 0;text-align:center">'+((LANG==="en")?"Loading dossier ":"Chargement du dossier ")+esc(label||"")+'…</p>';
   $("#emodal").classList.add("on");
-  fetch(API+"/entity?u="+encodeURIComponent(full||label)+"&size="+size,{credentials:"same-origin"}).then(r=>r.json()).then(d=>{
+  j("/entity?u="+encodeURIComponent(full||label)+"&size="+size).then(d=>{
     const techs=(d.techniques||[]).map(t=>`<span class="pchip">${esc(t.k)} · ${t.n}</span>`).join(" ")||'<span class="muted">—</span>';
     const tacs=(d.tactics||[]).map(t=>`<span class="pchip tac">${esc(t.k)}</span>`).join(" ");
     const evs=(d.events||[]).map(e=>`<div class="erow"><span class="ts">${ago(e.ts)}</span> <b>${nice(e.tag)}</b> <em>${esc(e.tech||"")}</em><div class="emsg">${esc((e.msg||"").slice(0,150))}</div></div>`).join("")||'<div class="muted">'+t("empty_event")+'</div>';
@@ -839,8 +840,10 @@ function openEntity(full,label,size){
       <div class="blk"><div class="lbl">${t("ent_events")}</div>${evs}${more}</div>`;
     $("#emodal").classList.add("on");
     loadInvestigation(full||label);loadTimeline(full||label);loadExposure(full||label);loadEntityEms(full||label);loadEntityNetwork(full||label);
-  }).catch(()=>{});
+  }).catch(e=>{if(e==="auth"){location.reload();return;}
+    const m=$("#emc");if(m&&$("#emodal").classList.contains("on")&&ENT_CUR&&ENT_CUR.full===full)m.innerHTML='<div class="grip"></div>'+(window.socErrBox?socErrBox(LANG==="en"?"Dossier unavailable":"Dossier indisponible","entRetry()"):"");});
 }
+function entRetry(){if(ENT_CUR)openEntity(ENT_CUR.full,ENT_CUR.label,ENT_SIZE);}
 function loadEntityNetwork(u){const w=$("#netEntWrap");if(!w)return;w.innerHTML="";
   j("/entity-network?u="+encodeURIComponent(u)).then(d=>{if(!d||!d.found)return;const EN=LANG==="en";
     const hasSec=(d.tags||[]).length>0;const col=hasSec?"#f5a623":"#38bdf8";
@@ -890,8 +893,8 @@ const M365CODE={
 function codeLabel(c){return (M365CODE[LANG]||M365CODE.fr)[String(c)]||("code "+esc(String(c)));}
 function loadInvestigation(who){const w=$("#invWrap");if(!w)return;
   w.innerHTML=`<div class="blk inv"><div class="lbl">${ic("globe")} ${t("inv_title")}</div><div class="muted">${t("inv_analyzing")}</div></div>`;
-  fetch(API+"/investigate?u="+encodeURIComponent(who)+"&days=14",{credentials:"same-origin"})
-    .then(r=>r.json()).then(renderInvestigation).catch(()=>{});}
+  j("/investigate?u="+encodeURIComponent(who)+"&days=14").then(renderInvestigation).catch(()=>{const x=$("#invWrap");
+    if(x)x.innerHTML='<div class="blk inv"><div class="lbl">'+ic("globe")+' '+t("inv_title")+'</div><div class="muted">'+(LANG==="en"?"Investigation data unavailable.":"Données d’investigation indisponibles.")+'</div></div>';});}
 const LTYPE={"2":"Interactive","3":"Network","4":"Batch","5":"Service","7":"Unlock","8":"NetworkCleartext","9":"NewCredentials","10":"RDP","11":"CachedInteractive"};
 function ltype(k){return (LTYPE[String(k)]||"type")+" ("+esc(String(k))+")";}
 const FAILR_EN={"restriction_compte":"account restriction","utilisateur_inexistant":"unknown user","mot_de_passe_errone":"wrong password","compte_verrouille":"account locked","compte_desactive":"account disabled","desynchronisation_horloge":"clock skew","mot_de_passe_expire":"password expired","erreur_pendant_logon":"logon error"};
@@ -959,7 +962,7 @@ function addLive(ev){const el=$("#liveFeed");if(!el)return;if(liveN===0)el.inner
   if(who)r.onclick=()=>openEntity(ev.user||ev.entity,who);
   r.innerHTML=`<span class="ld"></span><b>${nice(ev.tag)}</b> <em>${esc(ev.tech||"")}</em> <span class="who">${esc(who)}</span><span class="lt">${new Date().toLocaleTimeString("fr")}</span>`;
   el.prepend(r);while(el.children.length>25)el.removeChild(el.lastChild);
-  const b=$("#liveCount");if(b)b.textContent=liveN+" évén.";}
+  const b=$("#liveCount");if(b)b.textContent=liveN+(LANG==="en"?" events":" évén.");}
 
 // --- Command palette (Cmd/Ctrl+K) ---
 const CMDPAGES=["overview","kpi","soar","ops","admin","incidents","detections","entities","attack","graph","twin","ems","network","deploy","globe","leaks","health","report","playbooks"];
@@ -1002,7 +1005,7 @@ document.addEventListener("keydown",e=>{
      &&!$("#pal").classList.contains("on")){
     const navs=document.querySelectorAll("#nav a");const idx=+e.key-1;
     if(navs[idx]){e.preventDefault();navs[idx].click();}return;}
-  if(e.key==="Enter"&&$("#pal").classList.contains("on")){const f=$("#palList .pi");if(f)f.click();}
+  if(e.key==="Enter"&&$("#pal").classList.contains("on")){const f=$("#palList .pi.sel")||$("#palList .pi");if(f){e.preventDefault();f.click();}}
   if((e.key==="?"||((e.key==="/"||e.key==="Divide")&&e.shiftKey))&&!e.metaKey&&!e.ctrlKey&&!e.altKey){
     var t=e.target,tn=t&&t.tagName;
     if(tn==="INPUT"||tn==="TEXTAREA"||tn==="SELECT"||(t&&t.isContentEditable))return;
@@ -1060,7 +1063,7 @@ function toastNet(msg){
   var now=Date.now();
   if(now-_netToastAt<4000)return;
   _netToastAt=now;
-  toastErr(msg||"Connexion au SIEM interrompue — nouvelle tentative automatique.",{title:"Réseau"});
+  toastErr(msg||(LANG==="en"?"Connection to the SIEM lost — retrying automatically.":"Connexion au SIEM interrompue — nouvelle tentative automatique."),{title:LANG==="en"?"Network":"Réseau"});
 }
 var KTREND={};
 function renderKpiTrend(t){KTREND=t||{};
@@ -1098,7 +1101,7 @@ function gPopulate(){
   Object.keys(present).forEach(function(t){ordered.push(t);});
   var sel=$("#gTactic");
   if(sel){var cur=sel.value;
-    sel.innerHTML='<option value="">Toutes tactiques</option>'+ordered.map(function(t){return '<option value="'+esc(t)+'">'+esc(t)+'</option>';}).join("");
+    sel.innerHTML='<option value="">'+esc(t("opt_alltac"))+'</option>'+ordered.map(function(t){return '<option value="'+esc(t)+'">'+esc(t)+'</option>';}).join("");
     sel.value=cur;}
   var dl=$("#gEntList");
   if(dl){dl.innerHTML=nodes.filter(function(n){return n.type==="entity";}).map(function(n){return '<option value="'+esc(n.label)+'">';}).join("");}
@@ -1121,7 +1124,7 @@ function applyGraphFilter(){
   buildGraphView({nodes:keepNodes,edges:keepEdges});
   layoutGraph();
   gFocusEntity(f.q);
-  var cnt=$("#gCount");if(cnt)cnt.textContent=keepNodes.length+" nœuds · "+keepEdges.length+" liens";
+  var cnt=$("#gCount");if(cnt)cnt.textContent=keepNodes.length+(LANG==="en"?" nodes · ":" nœuds · ")+keepEdges.length+(LANG==="en"?" links":" liens");
 }
 function gFocusEntity(q){
   if(!cy)return;
@@ -1165,19 +1168,20 @@ function entScoreBanner(d){
 /* ===== Polish chargement / rafraichissement (additif) ===== */
 var UPD_AT=0, UPD_T=null, REFRESH_T=null, RELOADING=false, LAST_REFRESH_FAILED=false, QUIET_RELOAD=false, SPIN_T=null;
 function fmtAgoShort(ms){
-  if(!ms)return "jamais";
+  var en=LANG==="en";
+  if(!ms)return en?"never":"jamais";
   var s=Math.max(0,Math.floor((Date.now()-ms)/1000));
-  if(s<60)return "il y a "+s+" s";
-  if(s<3600)return "il y a "+Math.floor(s/60)+" min";
-  return "il y a "+Math.floor(s/3600)+" h";
+  if(s<60)return en?s+" s ago":"il y a "+s+" s";
+  if(s<3600)return en?Math.floor(s/60)+" min ago":"il y a "+Math.floor(s/60)+" min";
+  return en?Math.floor(s/3600)+" h ago":"il y a "+Math.floor(s/3600)+" h";
 }
 function markUpdated(){UPD_AT=Date.now();tickUpd();}
 function tickUpd(){
   var el=$("#updPill");if(!el)return;
   var lbl=el.querySelector(".updtxt");if(!lbl)return;
-  if(RELOADING&&!QUIET_RELOAD){lbl.textContent="actualisation…";return;}
+  if(RELOADING&&!QUIET_RELOAD){lbl.textContent=LANG==="en"?"refreshing…":"actualisation…";return;}
   if(LAST_REFRESH_FAILED){lbl.textContent=LANG==="en"?"Refresh failed · last success: "+fmtAgoShort(UPD_AT):"Actualisation échouée · dernier succès : "+fmtAgoShort(UPD_AT);return;}
-  lbl.textContent="Mis à jour "+fmtAgoShort(UPD_AT);
+  lbl.textContent=(LANG==="en"?"Updated ":"Mis à jour ")+fmtAgoShort(UPD_AT);
 }
 function setSpin(on){
   if(SPIN_T){clearTimeout(SPIN_T);SPIN_T=null;}
@@ -1257,33 +1261,47 @@ function buildHelp(){
   var box=$("#helpBody");if(!box||box.dataset.built)return;box.dataset.built="1";
   var EN=LANG==="en";
   var KEYS=EN?[
-    ["Ctrl / Cmd + K","Open the palette — search a page or entity"],
+    ["Ctrl / Cmd + K","Global search — pages, incidents, entities, logs (↑ ↓ then Enter)"],
+    ["/","Incidents: filter the queue · elsewhere: global search"],
+    ["1 … 9","Open the Nth page of the menu"],
+    ["j / k","Incidents: next / previous group (also in the case drawer)"],
+    ["x","Incidents: select the group for a bulk action"],
+    ["t","Take the group (assign to me, in progress)"],
+    ["f / v","Drawer: go to “Close: false positive / true positive”, Enter confirms"],
+    ["n","Drawer: write a note"],
+    ["r","Refresh the data"],
     ["?","Open / close this help panel"],
-    ["Esc","Close the palette, a profile or help"],
-    ["Enter / Space","Activate the target element (rows, cells, KPIs)"],
-    ["Tab","Keyboard navigation — focus trapped in modals"]
+    ["Esc","Close the palette, a drawer or help"],
+    ["Enter / Space","Activate the focused element (rows, cells, KPIs)"]
   ]:[
-    ["Ctrl / Cmd + K","Ouvrir la palette — chercher une page ou une entité"],
+    ["Ctrl / Cmd + K","Recherche globale — pages, incidents, entités, journaux (↑ ↓ puis Entrée)"],
+    ["/","Incidents : filtrer la file · ailleurs : recherche globale"],
+    ["1 … 9","Ouvrir la Nᵉ page du menu"],
+    ["j / k","Incidents : groupe suivant / précédent (aussi dans le tiroir)"],
+    ["x","Incidents : sélectionner le groupe pour une action groupée"],
+    ["t","Prendre en charge (m'assigner, en cours)"],
+    ["f / v","Tiroir : aller à « Clore : faux / vrai positif », Entrée confirme"],
+    ["n","Tiroir : saisir une note"],
+    ["r","Rafraîchir les données"],
     ["?","Ouvrir / fermer ce panneau d'aide"],
-    ["Échap","Fermer la palette, une fiche ou l'aide"],
-    ["Entrée / Espace","Activer l'élément cible (lignes, cellules, KPI)"],
-    ["Tab","Naviguer au clavier — focus confiné dans les modales"]
+    ["Échap","Fermer la palette, un tiroir ou l'aide"],
+    ["Entrée / Espace","Activer l'élément ciblé (lignes, cellules, KPI)"]
   ];
   var PAGES=EN?[
     [ic("grid"),"Overview","Posture at a glance: KPIs, 24h activity, ATT&CK tactics and live feed. Everything is clickable."],
-    [ic("alert"),"Incidents","Correlated case queue (oms-xdr): status, assignment, investigation notes."],
+    [ic("alert"),"Incidents","Grouped queue of correlated incidents (same rule, same entities): take, close as false/true positive, bulk actions, notes."],
     [ic("target"),"Detections","Tagged detections from the last 24h, filterable by tactic and source; CSV export."],
     [ic("matrix"),"MITRE ATT&CK","Coverage matrix: each detected cell, colored by real activity volume."],
-    [ic("network"),"Attack graph","Links users and triggered techniques: size = volume, color = tactic."],
+    [ic("network"),"ATT&CK graph","Links users and triggered techniques: size = volume, color = tactic."],[ic("target"),"Attack paths","How a compromised workstation reaches Tier 0 assets: map, tiering violations, chokepoints."],
     [ic("unlock"),"Leaks & Dark Web","Extortion sites (RansomLook), exposed accounts (HIBP/Dehashed), public code (GitHub)."],
     [ic("pulse"),"Health & Collection","Volume and freshness of each source; going dark = alerted blind spot (ISO A.8.15)."],
     [ic("doc"),"Report","Printable executive summary (PDF) for management and ISO audit."]
   ]:[
     [ic("grid"),"Vue d'ensemble","Posture en un coup d'œil : KPI, activité 24 h, tactiques ATT&CK et flux temps réel. Tout est cliquable."],
-    [ic("alert"),"Incidents","File des cas corrélés (oms-xdr) : statut, assignation, notes d'investigation."],
+    [ic("alert"),"Incidents","File regroupée des incidents corrélés (même règle, mêmes entités) : prise en charge, clôture faux/vrai positif, actions groupées, notes."],
     [ic("target"),"Détections","Détections taguées des dernières 24 h, filtrables par tactique et par source ; export CSV."],
     [ic("matrix"),"MITRE ATT&CK","Matrice de couverture : chaque cellule détectée, colorée selon le volume réel d'activité."],
-    [ic("network"),"Graphe d'attaque","Relie utilisateurs et techniques déclenchées : taille = volume, couleur = tactique."],
+    [ic("network"),"Graphe ATT&CK","Relie utilisateurs et techniques déclenchées : taille = volume, couleur = tactique."],[ic("target"),"Chemins d'attaque","Comment un poste compromis atteint le Tier 0 : carte, violations de tiering, chokepoints."],
     [ic("unlock"),"Fuites & Dark Web","Sites d'extorsion (RansomLook), comptes exposés (HIBP/Dehashed), code public (GitHub)."],
     [ic("pulse"),"Santé & Collecte","Volume et fraîcheur de chaque source ; décrochage = angle mort alerte (ISO A.8.15)."],
     [ic("doc"),"Rapport","Synthèse exécutive imprimable (PDF) pour la direction et l'audit ISO."]
@@ -1389,7 +1407,7 @@ function renderDetections(d){d=d||{};DETI=d.items||[];
   renderDetRows();}
 function renderDetRows(){
   DETV=detQ?DETI.filter(x=>JSON.stringify([x.tag,x.entity,x.tech,x.tactic,x.source,x.msg]).toLowerCase().includes(detQ)):DETI.slice();
-  if($("#detCount"))$("#detCount").textContent=(detF.technique?"▸ "+detF.technique+" · ":"")+DETV.length+" détection(s)"+(detQ?' · « '+detQ+' »':'');
+  if($("#detCount"))$("#detCount").textContent=(detF.technique?"▸ "+detF.technique+" · ":"")+DETV.length+(LANG==="en"?" detection(s)":" détection(s)")+(detQ?' · « '+detQ+' »':'');
   $("#detFeed").innerHTML=DETV.length?DETV.map((x,i)=>{const c=x.sev?sevClass(x.sev):(x.priority==3?"critical":x.priority==2?"high":"medium");
     const who=((x.entity||"")+"").split("\\").pop();
     const sevLbl=((LANG==="en")?{critical:'CRIT',high:'HIGH',medium:'MED',low:'LOW'}:{critical:'CRIT',high:'HAUT',medium:'MOY',low:'BAS'})[c]||((c||'').toUpperCase());
