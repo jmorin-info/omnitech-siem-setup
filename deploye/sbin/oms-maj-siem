@@ -33,6 +33,19 @@ site_var(){ # site_var CLE -> valeur dans le fichier de site (sans expansion)
     return 0
   done
 }
+# Volume de donnees du site (DATA_MOUNT) : controle seulement s'il est declare dans /etc/fstab.
+DATA="$(site_var DATA_MOUNT)"; DATA="${DATA:-/data}"
+volume_attendu(){ awk -v m="$DATA" '$1 !~ /^#/ && $2 == m {t=1} END {exit !t}' /etc/fstab 2>/dev/null; }
+# API Graylog locale au schema de server.conf (http_enable_tls, http_bind_address).
+api_locale(){
+  local conf=/etc/graylog/server/server.conf lien hote port sch=http
+  lien="$(sed -n -E 's/^[[:space:]]*http_bind_address[[:space:]]*=[[:space:]]*//p' "$conf" 2>/dev/null | tail -1 | tr -d '[:space:]')"
+  port="${lien##*:}"; [[ "$port" =~ ^[0-9]+$ ]] || port=9000
+  hote="${lien%:*}"; case "$hote" in ''|0.0.0.0|'[::]'|::|"$lien") hote=127.0.0.1 ;; esac
+  grep -qiE '^[[:space:]]*http_enable_tls[[:space:]]*=[[:space:]]*true[[:space:]]*$' "$conf" 2>/dev/null && sch=https
+  echo "$sch://$hote:$port/api"
+}
+API_LOCALE="$(api_locale)"
 MAIL_A="$(site_var OMS_MAJ_MAIL_TO)"; [ -n "$MAIL_A" ] || MAIL_A="$(site_var ALERT_EMAIL)"
 MAIL_DE="$(site_var SMTP_FROM)"
 SMTP=""; SMTP_HOTE="$(site_var SMTP_RELAY)"; SMTP_PORT_SITE="$(site_var SMTP_PORT)"
@@ -61,24 +74,27 @@ envoyer_mail(){ # $1 = objet
 }
 os_statut(){ curl -s --max-time 5 http://127.0.0.1:9200/_cluster/health | grep -oE '"status":"[a-z]+"' | cut -d'"' -f4; }
 attendre_vert(){ local i; for i in $(seq 1 120); do [ "$(os_statut)" = green ] && return 0; sleep 15; done; return 1; }
-api_graylog(){ curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1:9000/api/system/lbstatus; }
+api_graylog(){ curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "$API_LOCALE/system/lbstatus"; }
 attendre_api(){ local i; for i in $(seq 1 60); do [ "$(api_graylog)" = 200 ] && return 0; sleep 5; done; return 1; }
 
 reparations(){
   # 1. plugin GELF de Logstash (collecte SEAL) : efface a chaque maj du paquet logstash
-  if ! /usr/share/logstash/bin/logstash-plugin list 2>/dev/null | grep -q '^logstash-output-gelf'; then
+  #    (etapes 1 et 2 sans objet sur un site sans Logstash)
+  if [ -x /usr/share/logstash/bin/logstash-plugin ] && ! /usr/share/logstash/bin/logstash-plugin list 2>/dev/null | grep -q '^logstash-output-gelf'; then
     log "Reparation : reinstallation du plugin logstash-output-gelf"
     JRUBY_OPTS="-J-Xmx2g" LS_JAVA_OPTS="-Xmx2g" /usr/share/logstash/bin/logstash-plugin install logstash-output-gelf >> "$JOURNAL" 2>&1 \
       && log "  plugin GELF reinstalle" || log "  ECHEC reinstallation plugin GELF"
   fi
   # 2. magasin de confiance de Logstash hors paquet (SQL SEAL en TLS)
-  if ! grep -q "cacerts-omni.jks" /etc/logstash/jvm.options; then
+  if [ -f /etc/logstash/jvm.options ] && ! grep -q "cacerts-omni.jks" /etc/logstash/jvm.options; then
     printf '\n# OMNITECH : magasin de confiance hors paquet\n-Djavax.net.ssl.trustStore=/etc/logstash/cacerts-omni.jks\n-Djavax.net.ssl.trustStorePassword=changeit\n' >> /etc/logstash/jvm.options
     log "Reparation : magasin de confiance remis dans /etc/logstash/jvm.options"
   fi
-  [ -f /etc/logstash/cacerts-omni.jks ] || { cp /etc/graylog/server/cacerts-omni.jks /etc/logstash/cacerts-omni.jks; chown root:logstash /etc/logstash/cacerts-omni.jks; chmod 640 /etc/logstash/cacerts-omni.jks; log "Reparation : /etc/logstash/cacerts-omni.jks recree"; }
+  [ ! -d /etc/logstash ] || [ ! -f /etc/graylog/server/cacerts-omni.jks ] || [ -f /etc/logstash/cacerts-omni.jks ] || { cp /etc/graylog/server/cacerts-omni.jks /etc/logstash/cacerts-omni.jks; chown root:logstash /etc/logstash/cacerts-omni.jks; chmod 640 /etc/logstash/cacerts-omni.jks; log "Reparation : /etc/logstash/cacerts-omni.jks recree"; }
   # 3. racine OMNITECH 4096 dans le JKS de Graylog (LDAPS vers les DC)
-  if ! /usr/share/graylog-server/jvm/bin/keytool -list -keystore /etc/graylog/server/cacerts-omni.jks -storepass changeit -alias omnitech-root-ca-4096 >/dev/null 2>&1; then
+  #    (sans objet si le site n'a pas de JKS dedie ni de racine a y importer)
+  if [ -f /etc/graylog/server/cacerts-omni.jks ] && [ -f /etc/graylog/server/root-ca-omnitech-4096.pem ] \
+     && ! /usr/share/graylog-server/jvm/bin/keytool -list -keystore /etc/graylog/server/cacerts-omni.jks -storepass changeit -alias omnitech-root-ca-4096 >/dev/null 2>&1; then
     /usr/share/graylog-server/jvm/bin/keytool -importcert -noprompt -trustcacerts -alias omnitech-root-ca-4096 \
       -file /etc/graylog/server/root-ca-omnitech-4096.pem -keystore /etc/graylog/server/cacerts-omni.jks -storepass changeit >/dev/null 2>&1 \
       && log "Reparation : racine 4096 remise dans le JKS Graylog" || log "ECHEC : racine 4096 absente du JKS Graylog"
@@ -91,11 +107,12 @@ controle_final(){
   attendre_api || ok=0; api=$(api_graylog)
   sleep 90
   for u in graylog-server opensearch mongod nginx logstash eraagent efs ninjarmm-agent nftables; do
+    [ -n "$(systemctl list-unit-files "$u.service" --no-legend 2>/dev/null)" ] || continue   # absent du site
     [ "$(systemctl is-active $u)" = active ] || { log "  service $u : $(systemctl is-active $u)"; ok=0; }
   done
-  lsr=$(systemctl show logstash -p NRestarts --value); [ "${lsr:-0}" -gt 3 ] && { log "  logstash redemarre en boucle (NRestarts=$lsr)"; ok=0; }
+  lsr=$(systemctl show logstash -p NRestarts --value 2>/dev/null); [ "${lsr:-0}" -gt 3 ] && { log "  logstash redemarre en boucle (NRestarts=$lsr)"; ok=0; }
   failed=$(systemctl --failed --no-legend | wc -l)
-  findmnt -n /data >/dev/null || { log "  /data NON MONTE (deverrouillage TPM2 ?)"; ok=0; }
+  volume_attendu && { findmnt -n "$DATA" >/dev/null || { log "  $DATA NON MONTE (deverrouillage TPM2 ?)"; ok=0; }; }
   log "Etat : noyau $(uname -r), OpenSearch=$st, API Graylog=$api, unites en echec=$failed, /var=$(df --output=pcent /var | tail -1 | tr -d ' ')"
   log "Versions : $(dpkg-query -W -f='${Package} ${Version}\n' graylog-server opensearch mongodb-org-server logstash 2>/dev/null | tr '\n' ';')"
   [ "$ok" = 1 ] && return 0 || return 1
@@ -118,7 +135,7 @@ fi
 log "=== oms-maj-siem $MODE ($(hostname)) ==="
 # ---------------- 1. controles prealables ----------------
 PRE=1
-findmnt -n /data >/dev/null || { log "Prealable KO : /data non monte"; PRE=0; }
+volume_attendu && { findmnt -n "$DATA" >/dev/null || { log "Prealable KO : $DATA non monte"; PRE=0; }; }
 [ "$(os_statut)" = green ] || { log "Prealable KO : OpenSearch $(os_statut)"; PRE=0; }
 [ "$(api_graylog)" = 200 ] || { log "Prealable KO : API Graylog $(api_graylog)"; PRE=0; }
 LIBRE=$(df --output=avail -BG /var | tail -1 | tr -dc 0-9); [ "${LIBRE:-0}" -ge 3 ] || { log "Prealable KO : /var ${LIBRE} Go libres"; PRE=0; }
@@ -138,13 +155,13 @@ if [ "$NB" = 0 ] && [ "$REBOOT_AVANT" = 0 ] && [ "$MODE" != --force ]; then
 fi
 
 # ---------------- 3. sauvegarde ----------------
-SAUV=/data/backups/maj-$HORO; mkdir -p "$SAUV"; chmod 700 "$SAUV"
+SAUV="$DATA/backups/maj-$HORO"; mkdir -p "$SAUV"; chmod 700 "$SAUV"
 systemctl start omni-backup-config && log "Sauvegarde chiffree omni-backup-config OK" || log "ATTENTION : omni-backup-config en echec"
 URI=$(grep -E "^mongodb_uri" /etc/graylog/server/server.conf | sed 's/^mongodb_uri *= *//')
 mongodump --quiet --uri="$URI" --out "$SAUV/mongodump" && log "mongodump OK ($SAUV)" || { log "ECHEC mongodump : arret"; apt-mark hold $PILE_HOLD >/dev/null; envoyer_mail "Mise a jour hebdomadaire ANNULEE (sauvegarde)"; exit 1; }
 tar czf "$SAUV/etc.tgz" /etc/graylog /etc/opensearch /etc/mongod.conf /etc/logstash /etc/nginx /etc/default/graylog-server /etc/apt 2>/dev/null
 dpkg -l > "$SAUV/dpkg-l.txt"
-ls -1dt /data/backups/maj-* 2>/dev/null | tail -n +5 | xargs -r rm -rf   # garde les 4 dernieres
+ls -1dt "$DATA"/backups/maj-* 2>/dev/null | tail -n +5 | xargs -r rm -rf   # garde les 4 dernieres
 
 # ---------------- 4. mise a jour ----------------
 if [ "$NB" -gt 0 ]; then

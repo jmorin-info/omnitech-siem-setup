@@ -103,7 +103,7 @@ when
    contains({F("Properties")}, "89e95b76-444d-4c62-991a-0facbeda640c", true)) &&
 ''' + " &&\n".join(f'  lowercase({F("SubjectUserName")}) != "{a}"' for a in DC_ALLOW) + f'''
 then
-{tags("dcsync", "CRITIQUE", "T1003.006", F("SubjectUserName"), 'concat("Replication d\'annuaire demandee par ", ' + F("SubjectUserName") + ')')}end'''
+{tags("dcsync", "CRITIQUE", "T1003.006", F("SubjectUserName"), 'concat("Replication d' + chr(39) + 'annuaire demandee par ", ' + F("SubjectUserName") + ')')}end'''
 
 R["omni-v5-ad-shadow-credentials"] = f'''rule "omni-v5-ad-shadow-credentials"
 // Shadow Credentials : écriture de msDS-KeyCredentialLink par un autre acteur que le compte Entra Connect EXACT
