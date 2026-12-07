@@ -82,7 +82,7 @@ api_get '/system/pipelines/rule' | jq 'length'             # attendu : 234 règl
 api_get '/streams' | jq '.total'                           # attendu : 18 streams
 ```
 
-2. Couverture MITRE ATT&CK : `docs/detections.md` et `docs/detection/mitre-navigator-layer.json` (backlog priorisé : `docs/detections.md`, registre : `docs/detections.md`).
+2. Couverture MITRE ATT&CK : `docs/detection/COUVERTURE-MITRE-ATTACK.md` et `docs/detection/mitre-navigator-layer.json` (backlog priorisé : `docs/detection/DETECTION-BACKLOG.md`, registre : `docs/detection/REGISTRE-DETECTIONS.md`).
 
 3. Canaux de notification (5) :
 

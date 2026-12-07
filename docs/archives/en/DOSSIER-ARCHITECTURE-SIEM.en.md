@@ -214,7 +214,7 @@ definitions, SOC channel); **MAIL = 26 critical "wake-me-up" alerts**
 > The complete list of the 88 definitions and their exact routing is generated/controlled
 > via `13-graylog-alerts.sh`, `21-alert-hygiene.sh`, the additional detection
 > scripts (47/48/50/51) and `22-alert-routing.sh`. See also
-> `docs/detections.md`.
+> `docs/detection/REGISTRE-DETECTIONS.md`.
 
 ## 7. "OMNI - SOC" dashboard (24 pages)
 

@@ -53,7 +53,7 @@ detections mapped to MITRE ATT&CK, and adds in-house services:
   firewalls through a threat feed, with expiry, exclusions and a simulation mode;
 - **v5 layers** (November 2026, in rollout): Active Directory and Microsoft 365 detections,
   threat-intelligence enrichment and a human-validated incident response service that only runs in
-  simulation ([details](docs/detections.md#detection-layer-v5-november-2026));
+  simulation ([details](docs/detection/DETECTIONS.md#detection-layer-v5-november-2026));
 - a **SOC web console** and an installable app (PWA), with
   [site-configured pages and widgets](docs/CONSOLE-MODULES.md) for existing Graylog streams;
 - **ISO/IEC 27001:2022 evidence**: tiered retention, integrity chain, monthly
@@ -89,7 +89,7 @@ and Entra ID, vSphere, ESET PROTECT, BunkerWeb, Vaultwarden, Linux, Aruba
 switches, SEAL physical access control (access, alarms, audit).
 
 The number of definitions measures catalogue breadth, not detection
-effectiveness. [Automated detection checks and synthetic fixtures](docs/detections.md)
+effectiveness. [Automated detection checks and synthetic fixtures](docs/detection/VALIDATION-DETECTIONS.md)
 are available; their results do not replace a controlled campaign on the target
 environment (see [Status and limitations](#status-and-limitations)).
 
@@ -128,8 +128,8 @@ flowchart LR
 ```
 
 English overview documents: [architecture](docs/architecture/ARCHITECTURE.md),
-[data sources](docs/DATA-SOURCES.md), [detection engine](docs/detections.md),
-[alerting and triage](docs/triage-and-alerting.md),
+[data sources](docs/DATA-SOURCES.md), [detection engine](docs/detection/DETECTIONS.md),
+[alerting and triage](docs/ALERTING-AND-TRIAGE.md),
 [operations and resilience](docs/OPERATIONS.md), [deployment](docs/DEPLOYMENT.md),
 [SOC console guide](docs/CONSOLE-SOC.en.md). Screenshots: [visual overview](docs/demarrage/APERCU-VISUEL.md) (French captions).
 

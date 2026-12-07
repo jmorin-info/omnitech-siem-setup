@@ -53,7 +53,7 @@ exact figure dans [INSTALLATION.md](INSTALLATION.md).
 | [Utiliser la console SOC](CONSOLE-SOC.md) | Vues, file « À traiter », SOAR et déblocage |
 | [Procédure d'exploitation](exploitation/PROCEDURE-EXPLOITATION-SIEM.md) | Contrôles quotidiens et périodiques, maintenance, capacité |
 | [Exploitation et résilience](OPERATIONS.md) | Robots, supervision, sauvegardes (en anglais) |
-| [Alerting et triage](triage-and-alerting.md) | Chaîne de notification et triage des alertes (en anglais) |
+| [Alerting et triage](ALERTING-AND-TRIAGE.md) | Chaîne de notification et triage des alertes (en anglais) |
 | [Guide de dépannage](exploitation/GUIDE-DEPANNAGE.md) | Symptôme, cause, solution |
 | [Intégration de nouvelles sources](sources/INTEGRATION-SOURCES.md) | ESET PROTECT, NPS, BunkerWeb |
 | [Inventaire des sources](sources/INVENTAIRE-SOURCES.md) | Sources surveillées, volumes, criticité |
@@ -96,7 +96,7 @@ Corpus documentaire du SMSI pour le périmètre SIEM (référentiel ISO/IEC
 | REG | [Registre de conformité](securite-conformite/REGISTRE-CONFORMITE-ISO27001.md) | Registre | Correspondance Annexe A et preuves, actions ouvertes |
 | PRA | [Plan de reconstruction](exploitation/PRA-RECONSTRUCTION-SIEM.md) | Continuité | Reconstruction sur nouveau serveur |
 | — | [Registre d'amélioration continue](securite-conformite/REGISTRE-AMELIORATION-CONTINUE.md) | Registre | Clause 10 : améliorations datées et vérifiées |
-| — | [Registre des détections](detections.md) | Registre | Catalogue des règles de détection |
+| — | [Registre des détections](detection/REGISTRE-DETECTIONS.md) | Registre | Catalogue des règles de détection |
 | — | [Cartographie SIEM et Annexe A](securite-conformite/ISO27001-MAPPING.md) | Référence | Capacités du SIEM rapprochées des mesures |
 | — | [Production des preuves](securite-conformite/ISO27001-preuves.md) | Procédure | Commandes et méthode de production des preuves |
 | — | [Politique de rétention](securite-conformite/POLITIQUE-RETENTION.md) | Politique | Rétention différenciée par source |
@@ -108,10 +108,10 @@ Corpus documentaire du SMSI pour le périmètre SIEM (référentiel ISO/IEC
 
 | Document | Objet |
 |---|---|
-| [Moteur de détection](detections.md) | Fonctionnement des détections (en anglais) |
-| [Couverture MITRE ATT&CK](detections.md) | Carte de couverture, plan de validation par technique |
-| [Backlog de détection](detections.md) | Lacunes ATT&CK identifiées et propositions |
-| [Validation continue des détections](detections.md) | Contrôle hebdomadaire en lecture seule des définitions actives, fixtures, vivacité |
+| [Moteur de détection](detection/DETECTIONS.md) | Fonctionnement des détections (en anglais) |
+| [Couverture MITRE ATT&CK](detection/COUVERTURE-MITRE-ATTACK.md) | Carte de couverture, plan de validation par technique |
+| [Backlog de détection](detection/DETECTION-BACKLOG.md) | Lacunes ATT&CK identifiées et propositions |
+| [Validation continue des détections](detection/VALIDATION-DETECTIONS.md) | Contrôle hebdomadaire en lecture seule des définitions actives, fixtures, vivacité |
 | [OMNI Sentinel](architecture/OMNI-SENTINEL.md) | Défense proactive : architecture et gouvernance |
 | [Plan de leurres](detection/DECEPTION-PLAN.md) | Semis des honeytokens |
 | [Calque ATT&CK Navigator](detection/mitre-navigator-layer.json) | Fichier généré par `57-mitre-coverage.sh` |
@@ -174,8 +174,8 @@ l'état observé à leur date et ne sont pas mis à jour.
 - **L'anglais est maintenu pour** le `README.md` racine (vitrine du dépôt) et
   les documents de présentation rédigés directement en anglais :
   [ARCHITECTURE.md](architecture/ARCHITECTURE.md),
-  [DATA-SOURCES.md](DATA-SOURCES.md), [DETECTIONS.md](detections.md),
-  [ALERTING-AND-TRIAGE.md](triage-and-alerting.md),
+  [DATA-SOURCES.md](DATA-SOURCES.md), [DETECTIONS.md](detection/DETECTIONS.md),
+  [ALERTING-AND-TRIAGE.md](ALERTING-AND-TRIAGE.md),
   [OPERATIONS.md](OPERATIONS.md), [DEPLOYMENT.md](DEPLOYMENT.md) et le guide
   anglais de la console ([CONSOLE-SOC.en.md](CONSOLE-SOC.en.md)).
 - **Les traductions anglaises des documents français ne sont plus

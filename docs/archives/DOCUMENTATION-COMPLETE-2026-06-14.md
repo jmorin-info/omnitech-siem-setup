@@ -138,13 +138,13 @@ hebdomadaires et mensuelles documentées. Aucun coût de licence.
 | Document | Objet |
 |---|---|
 | [../securite-conformite/ISO27001-MAPPING.md](../securite-conformite/ISO27001-MAPPING.md) | Document-pont : capacités SIEM ↔ contrôles Annexe A + preuves |
-| [../detections.md](../detections.md) | Catalogue des règles de détection actives (alertes Graylog) |
+| [../detection/REGISTRE-DETECTIONS.md](../detection/REGISTRE-DETECTIONS.md) | Catalogue des règles de détection actives (alertes Graylog) |
 | [../sources/INVENTAIRE-SOURCES.md](../sources/INVENTAIRE-SOURCES.md) | Inventaire des sources/actifs supervisés (AD/Sysmon, FortiGate, M365, vSphere, Veeam, ESET, BunkerWeb, NPS) |
 | [../sources/INTEGRATION-SOURCES.md](../sources/INTEGRATION-SOURCES.md) | Procédure d'intégration des nouvelles sources (ESET PROTECT, NPS, BunkerWeb WAF) |
 | [../securite-conformite/POLITIQUE-RETENTION.md](../securite-conformite/POLITIQUE-RETENTION.md) | Politique de rétention différenciée par source (preuve A.8.15) |
 | [../exploitation/PROCEDURE-INCIDENT.md](../exploitation/PROCEDURE-INCIDENT.md) | Détection → évaluation → réponse → clôture des incidents |
 | [../exploitation/PROCEDURE-EXPLOITATION-SIEM.md](../exploitation/PROCEDURE-EXPLOITATION-SIEM.md) | Exploitation courante, maintenance, contrôle du bon fonctionnement |
-| [../detections.md](../detections.md) | Carte de couverture MITRE ATT&CK (+ calque `mitre-navigator-layer.json`) + plan de validation purple-team |
+| [../detection/COUVERTURE-MITRE-ATTACK.md](../detection/COUVERTURE-MITRE-ATTACK.md) | Carte de couverture MITRE ATT&CK (+ calque `mitre-navigator-layer.json`) + plan de validation purple-team |
 | [../exploitation/SOAR-PLAYBOOKS.md](../exploitation/SOAR-PLAYBOOKS.md) | Réponse automatisée (SOAR) : catalogue de playbooks PB-01→05, garde-fous |
 | [../securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md](../securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md) | Intégrité & valeur probante des journaux (registre haché-signé) + forensique (A.8.15/5.28) |
 | [../securite-conformite/PROCEDURE-CHIFFREMENT-REPOS.md](../securite-conformite/PROCEDURE-CHIFFREMENT-REPOS.md) | Chiffrement des données au repos `/data` (LUKS2 + TPM2) (A.8.24/5.33) |
@@ -954,7 +954,7 @@ définitions, canal SOC) ; **MAIL = 26 alertes critiques « réveille-moi »**
 > La liste complète des 88 définitions et de leur routage exact se génère/contrôle
 > via `13-graylog-alerts.sh`, `21-alert-hygiene.sh`, les scripts de détections
 > additionnelles (47/48/50/51) et `22-alert-routing.sh`. Voir aussi
-> `docs/detections.md`.
+> `docs/detection/REGISTRE-DETECTIONS.md`.
 
 ## 7. Dashboard « OMNI - SOC » (24 pages)
 
@@ -1332,7 +1332,7 @@ compte-rendu est conservé comme preuve d'audit.
 | Contrôle Annexe A (2022) | Intitulé | Apport du SIEM | Preuve / emplacement |
 |--------------------------|----------|----------------|----------------------|
 | **A.8.15** | Journalisation | Collecte centralisée et inviolable des journaux de l'ensemble des sources (AD/Sysmon, FortiGate, Microsoft 365/Entra, vSphere, Veeam, **ESET PROTECT**, **WAF BunkerWeb**, télémétrie interne SIEM) ; horodatage ; protection en écriture seule | Streams Graylog (13 streams) ; `docs/securite-conformite/POLITIQUE-RETENTION.md` ; `docs/sources/INVENTAIRE-SOURCES.md` |
-| **A.8.16** | Surveillance des activités | 88 définitions (87 détections + 1 système) actives, tableaux de bord temps réel (« OMNI - SOC », 24 pages), anomalies comportementales (UEBA), surveillance réseau (NDR) | Dashboard « OMNI - SOC » ; `docs/detections.md` ; alertes Graylog |
+| **A.8.16** | Surveillance des activités | 88 définitions (87 détections + 1 système) actives, tableaux de bord temps réel (« OMNI - SOC », 24 pages), anomalies comportementales (UEBA), surveillance réseau (NDR) | Dashboard « OMNI - SOC » ; `docs/detection/REGISTRE-DETECTIONS.md` ; alertes Graylog |
 | **A.8.17** | Synchronisation des horloges | Tous les hôtes et le SIEM synchronisés NTP sur le PDC ; horodatage cohérent des événements | Conf NTP (`00-vars.env` NTP1/NTP2) ; champ `timestamp` |
 | **A.5.7** | Renseignement sur les menaces | Threat intel (Tor/Spamhaus), CISA KEV (vulnérabilités exploitées), détections ESET PROTECT (menaces/IoC endpoint), mapping MITRE ATT&CK | Pages « ATT&CK », « Vulnérabilités », « Sources externes » ; lookup threat-intel ; `lookups/mitre-attack.csv` |
 | **A.5.24** | Préparation à la gestion des incidents | Corrélation automatique des détections en **incidents** horodatés (kill-chain), priorisation P2/P3, notifications | Page « Incidents » ; `docs/exploitation/PROCEDURE-INCIDENT.md` ; `omni-incident-correlate` |

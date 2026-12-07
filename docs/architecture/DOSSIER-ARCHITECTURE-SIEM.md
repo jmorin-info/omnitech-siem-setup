@@ -214,7 +214,7 @@ définitions, canal SOC) ; **MAIL = 26 alertes critiques « réveille-moi »**
 > La liste complète des 88 définitions et de leur routage exact se génère/contrôle
 > via `13-graylog-alerts.sh`, `21-alert-hygiene.sh`, les scripts de détections
 > additionnelles (47/48/50/51) et `38-alert-triage.sh` (triage du mail). Voir aussi
-> `docs/detections.md`.
+> `docs/detection/REGISTRE-DETECTIONS.md`.
 
 ## 7. Dashboard « OMNI - SOC » (24 pages)
 
