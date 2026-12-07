@@ -82,7 +82,7 @@ api_get '/system/pipelines/rule' | jq 'length'             # expected: 234 rules
 api_get '/streams' | jq '.total'                           # expected: 18 streams
 ```
 
-2. MITRE ATT&CK coverage: `docs/detection/COUVERTURE-MITRE-ATTACK.md` and `docs/detection/mitre-navigator-layer.json` (prioritized backlog: `docs/detection/DETECTION-BACKLOG.md`, register: `docs/detection/REGISTRE-DETECTIONS.md`).
+2. MITRE ATT&CK coverage: `docs/detections.md` and `docs/detection/mitre-navigator-layer.json` (prioritized backlog: `docs/detections.md`, register: `docs/detections.md`).
 
 3. Notification channels (5):
 

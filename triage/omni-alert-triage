@@ -1723,10 +1723,28 @@ def _fp_v4_alerte(payload, ev):
 def _rodage_norm(s):
     return re.sub(r"\s+", " ", str(s or "").replace("–", "-").replace("—", "-")).strip().lower()
 
+def _rodage_regles(e):
+    """Règles de rodage par détection (07/12/2026) : OMNI_RODAGE_REGLES = « préfixe de titre|AAAA-MM-JJ ; … ».
+    Chaque nouvelle détection (ou détection corrigée qui change de volume) a sa propre fin de rodage.
+    Entrée invalide ignorée (jamais d'exception)."""
+    out = []
+    for part in (e.get("OMNI_RODAGE_REGLES") or "").split(";"):
+        if "|" not in part: continue
+        pfx, date = part.rsplit("|", 1)
+        pfx, date = _rodage_norm(pfx), date.strip()
+        if pfx and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date): out.append((pfx, date))
+    return out
+
 def _rodage(e, title, tier):
     """None = circuit normal ; sinon la raison tracée (décision « rodage »)."""
     try:
         if str(e.get("OMNI_RODAGE", "1")).strip() == "0": return None
+        # 07/12/2026 : règles par détection. Une CRITIQUE n'y est JAMAIS mise en rodage (jamais de sourdine CRITIQUE).
+        if tier != "CRITICAL":
+            _t, _auj = _rodage_norm(title), time.strftime("%Y-%m-%d")
+            for _pfx, _fin in _rodage_regles(e):
+                if _t.startswith(_pfx) and _auj <= _fin:
+                    return f"rodage(jusqu_au={_fin})"
         jusqua = (e.get("OMNI_RODAGE_JUSQUA") or "").strip()
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", jusqua): return None
         if time.strftime("%Y-%m-%d") > jusqua: return None

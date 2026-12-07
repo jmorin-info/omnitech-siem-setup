@@ -515,8 +515,12 @@ def v5_txt():
     return t
 
 def _rodage_fin():
-    j = (E.get("OMNI_RODAGE_JUSQUA") or "").strip()
-    return f"{j[8:10]}/{j[5:7]}/{j[:4]} 23:59" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", j) else "(date non fixée)"
+    """Fin de rodage la plus lointaine encore à venir (règle historique OMNI_RODAGE_JUSQUA + OMNI_RODAGE_REGLES)."""
+    dates = [(E.get("OMNI_RODAGE_JUSQUA") or "").strip()]
+    dates += [p.rsplit("|", 1)[1].strip() for p in (E.get("OMNI_RODAGE_REGLES") or "").split(";") if "|" in p]
+    dates = sorted(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and d >= time.strftime("%Y-%m-%d"))
+    j = dates[-1] if dates else ""
+    return f"{j[8:10]}/{j[5:7]}/{j[:4]} 23:59" if j else "(date non fixée)"
 
 def v5_sections_v3():
     """Sections HTML charte v3 (rodage + indicateurs)."""
@@ -530,8 +534,8 @@ def v5_sections_v3():
                         M3.badge(niv, "CRITIQUE" if niv == "CRITIQUE" else "À QUALIFIER"), e3(f"{r['ne']} : {ents}"),
                         e3(M3.quand_court(r["last"]))])
         h += M3.section("Nouvelles détections en rodage", M3.table(["Nb", "Détection", "Gravité prévue", "Entités", "Dernière"], lig),
-                        f"Détections « OMNI v5 » mises en service cette semaine : regroupées ici, sans mail unitaire, jusqu'au "
-                        f"{e3(_rodage_fin())} (hors CRITIQUE à très haute confiance comme DCSync). À relire pour valider ou corriger "
+                        f"Détections récemment mises en service ou corrigées : regroupées ici, sans mail unitaire, au plus tard jusqu'au "
+                        f"{e3(_rodage_fin())} (une alerte CRITIQUE suit toujours le circuit normal). À relire pour valider ou corriger "
                         f"chaque règle avant sa sortie de rodage.")
     if SEALR:   # v5 29/11/2026 : alarmes SEAL regroupées par alarme
         lig = []

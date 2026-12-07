@@ -22,6 +22,6 @@
 | ISO/IEC 27001 conformity register | [../../securite-conformite/REGISTRE-CONFORMITE-ISO27001.md](../../securite-conformite/REGISTRE-CONFORMITE-ISO27001.md) |
 | DR / rebuild plan | [../../exploitation/PRA-RECONSTRUCTION-SIEM.md](../../exploitation/PRA-RECONSTRUCTION-SIEM.md) |
 | SIEM ↔ ISO 27001 Annex A mapping | [../../securite-conformite/ISO27001-MAPPING.md](../../securite-conformite/ISO27001-MAPPING.md) |
-| Detection-rule registry | [../../detection/REGISTRE-DETECTIONS.md](../../detection/REGISTRE-DETECTIONS.md) |
-| MITRE ATT&CK coverage | [../../detection/COUVERTURE-MITRE-ATTACK.md](../../detection/COUVERTURE-MITRE-ATTACK.md) |
+| Detection-rule registry | [../../detections.md](../../detections.md) |
+| MITRE ATT&CK coverage | [../../detections.md](../../detections.md) |
 | Monitored-source inventory | [../../sources/INVENTAIRE-SOURCES.md](../../sources/INVENTAIRE-SOURCES.md) |

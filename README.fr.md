@@ -126,8 +126,8 @@ flowchart LR
 
 Détails : [architecture](docs/architecture/ARCHITECTURE.md),
 [dossier d'architecture](docs/architecture/DOSSIER-ARCHITECTURE-SIEM.md),
-[sources](docs/DATA-SOURCES.md), [détections](docs/detection/DETECTIONS.md),
-[alerting et triage](docs/ALERTING-AND-TRIAGE.md).
+[sources](docs/DATA-SOURCES.md), [détections](docs/detections.md),
+[alerting et triage](docs/triage-and-alerting.md).
 
 ## Prérequis
 

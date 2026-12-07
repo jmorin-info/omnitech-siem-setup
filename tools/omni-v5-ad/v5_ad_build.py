@@ -39,7 +39,9 @@ TIER0 = [h.lower() for h in SITE["hotes_tier0"]]     # contrôleurs de domaine e
 LEURRE = SITE["compte_leurre"].lower()
 TAG_LEURRE = "leurre_" + re.sub(r"[^a-z0-9]+", "_", LEURRE).strip("_")
 CANARIS = SITE["fichiers_canaris"]
-CA_MACHINE = SITE["compte_machine_ca"].lower()        # compte machine de l'autorité de certification (republication AIA)
+CA_MACHINE = SITE["compte_machine_ca"].lower()        # compte machine de l'autorité de certification (republication AIA/CDP)
+CA_PUBLICATION_ATTRS = ("cacertificatedn", "cacertificate", "certificaterevocationlist", "deltarevocationlist",
+                        "authorityrevocationlist", "crosscertificatepair")
 GPO_AGENT = SITE["gpo_agent_rmm"].lower()             # GUID entre accolades de la GPO réécrite par l'agent RMM
 GMSA_SAUV = SITE["prefixe_gmsa_sauvegarde"].lower()   # préfixe du gMSA qui installe VeeamVssSupport
 RMM_DOSSIER = SITE["dossier_agent_rmm"].lower()       # dossier d'installation propre à l'organisation dans l'agent RMM
@@ -146,10 +148,13 @@ when
     lowercase({F("ObjectClass")}) == "pkienrollmentservice" ||
     lowercase({F("ObjectClass")}) == "certificationauthority" ||
     contains(lowercase({F("ObjectDN")}), "cn=public key services,")) &&
-   // FP prouvé 27/11 11:55 : la CA republie cACertificateDN sur son objet AIA à chaque démarrage de certsvc
+   // Publication ordinaire par le compte machine de la CA elle-même : certificat de CA (AIA, à chaque démarrage
+   // de certsvc) et listes de révocation (CDP, chaque jour). FP prouvés les 27/11 (AIA) et 27/11-06/12 (CRL, 4 par jour).
    !(lowercase({F("SubjectUserName")}) == "{CA_MACHINE}" &&
-     {F("AttributeLDAPDisplayName")} == "cACertificateDN" &&
-     contains(lowercase({F("ObjectDN")}), ",cn=aia,cn=public key services,")))
+     (lowercase({F("AttributeLDAPDisplayName")}) == "cacertificatedn" || lowercase({F("AttributeLDAPDisplayName")}) == "cacertificate" ||
+      lowercase({F("AttributeLDAPDisplayName")}) == "certificaterevocationlist" || lowercase({F("AttributeLDAPDisplayName")}) == "deltarevocationlist" ||
+      lowercase({F("AttributeLDAPDisplayName")}) == "authorityrevocationlist" || lowercase({F("AttributeLDAPDisplayName")}) == "crosscertificatepair") &&
+     (contains(lowercase({F("ObjectDN")}), ",cn=aia,cn=public key services,") || contains(lowercase({F("ObjectDN")}), ",cn=cdp,cn=public key services,"))))
 then
 {tags("adcs_modele_ca", "ELEVE", "T1649", 'to_string($message.winlogbeat_winlog_event_data_SubjectUserName, to_string($message.source))', 'concat(concat("AD CS modifie (evenement ", ' + EID + '), ")")')}end'''
 
@@ -405,7 +410,8 @@ def P_adcs_mod(d):
     e = eid(d)
     if d.get("winlogbeat_winlog_channel") == "Security" and e in ("4882", "4885", "4890", "4892", "4899", "4900"): return True
     return e == "5136" and (low(g(d, "ObjectClass")) in ("pkicertificatetemplate", "pkienrollmentservice", "certificationauthority") or "cn=public key services," in low(g(d, "ObjectDN"))) \
-        and not (low(g(d, "SubjectUserName")) == CA_MACHINE and g(d, "AttributeLDAPDisplayName") == "cACertificateDN" and ",cn=aia,cn=public key services," in low(g(d, "ObjectDN")))
+        and not (low(g(d, "SubjectUserName")) == CA_MACHINE and low(g(d, "AttributeLDAPDisplayName")) in CA_PUBLICATION_ATTRS
+                 and (",cn=aia,cn=public key services," in low(g(d, "ObjectDN")) or ",cn=cdp,cn=public key services," in low(g(d, "ObjectDN"))))
 def P_service(d):
     if eid(d) != "7045" or low(d.get("source")) not in TIER0: return False
     i = low(g(d, "ImagePath")); n = g(d, "ServiceName")

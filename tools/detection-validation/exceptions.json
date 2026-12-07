@@ -1,5 +1,5 @@
 {
-  "commentaire": "Exceptions du validateur de détections. Chaque entrée reprend une décision déjà prise et tracée dans le dépôt ; la retirer réactive le contrôle. Voir docs/detection/VALIDATION-DETECTIONS.md, section Exceptions.",
+  "commentaire": "Exceptions du validateur de détections. Chaque entrée reprend une décision déjà prise et tracée dans le dépôt ; la retirer réactive le contrôle. Voir docs/detections.md, section Exceptions.",
   "exceptions": [
     {
       "titre": "OMNI - Connexion compte admin (adm-*) hors heures ouvrées",

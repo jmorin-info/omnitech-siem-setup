@@ -27,7 +27,7 @@ nombre de règles.
 | Fait | Tests hors ligne des dépendances de détection et des processeurs de pipeline | `tests/test_detection_dependencies.py`, `tests/test_pipeline_processors.py` |
 | Fait | Test hors ligne du calcul de dérive des définitions d'événements | `tools/test-converge-diff.sh` |
 | Fait | Tests unitaires des moteurs de corrélation, ML et graphe | `oms-xdr/tests`, `oms-ml/tests`, `oms-graph/tests` |
-| Fait | Plan de validation par technique (test Atomic Red Team et `alert_tag` attendu pour onze techniques) | [COUVERTURE-MITRE-ATTACK.md](detection/COUVERTURE-MITRE-ATTACK.md) |
+| Fait | Plan de validation par technique (test Atomic Red Team et `alert_tag` attendu pour onze techniques) | [COUVERTURE-MITRE-ATTACK.md](detections.md) |
 | Fait | Rejeu sur 30 jours des règles de la couche de corrélation v3 avant mise en production | [journal des modifications](../CHANGELOG.md), `tools/omni-v3/` |
 | À faire | Jeux d'événements de référence versionnés par détection (positif attendu, négatif attendu) rejoués automatiquement contre les pipelines | |
 | À faire | Exécution planifiée de scénarios contrôlés sur un poste de test et journal des campagnes (technique, détecté oui/non, délai) | |
