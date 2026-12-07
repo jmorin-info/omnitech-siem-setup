@@ -59,7 +59,7 @@ depuis le dépôt configuré, le port local 8090 et les alias web standards
 `/var/www/siem-soc` et `/var/www/siem-mobile`. Une copie applicative séparée, un port
 différent ou des alias personnalisés bloquent le plan de publication automatique ;
 suivre la procédure manuelle adaptée au service au lieu d'annoncer un alignement
-qui laisserait une ancienne copie active. Voir [les mises à jour](UPDATES.md).
+qui laisserait une ancienne copie active. Voir [les mises à jour](updating.md).
 La redirection historique de `/m/` vers `/soc/` est également acceptée et conservée.
 
 ### Pages propres au site
@@ -232,7 +232,7 @@ route nginx : il passe par `location /m/api/`, qui doit continuer à poser
 
 ### Publier une mise à jour en production
 
-Commencer par [le guide des mises à jour](UPDATES.md) : le clone exécuté par les
+Commencer par [le guide des mises à jour](updating.md) : le clone exécuté par les
 services est un composant actif, sa modification constitue une mise en production.
 Le plan doit être relu avant application et les sauvegardes vérifiées, notamment
 `/etc/default/omni-mobile` et `/var/lib/omni-mobile`.

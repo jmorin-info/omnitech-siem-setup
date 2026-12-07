@@ -39,7 +39,7 @@
     {"id": "entree", "type": "input_running", "input": "raw_tcp", "severity": "critique"},
     {"id": "champs", "type": "fields_present", "stream": "OMNI - FortiManager", "fields": ["devname", "user", "operation"], "days": 1, "severity": "avertissement"}
   ],
-  "rollback": {"objects": "by_name", "keeps_data": true, "notes": "Aucun fichier système : retour = marqueur (modules rollback). Migration d'une entrée Syslog historique : retour par l'export de l'entrée (docs/MODULES.md §8)."},
+  "rollback": {"objects": "by_name", "keeps_data": true, "notes": "Aucun fichier système : retour = marqueur (modules rollback). Migration d'une entrée Syslog historique : retour par l'export de l'entrée (docs/modules.md §8)."},
   "uninstall": {"objects": "by_name", "keeps_data": true, "notes": "Entrées FortiManager (Raw …), stream et pipeline OMNI - FortiManager et règles omni-fmg-* retirés à la main par nom après export ; l'index omni-fortimanager est conservé jusqu'à sa rétention."},
   "legacy": {
     "scripts": ["63-fortimanager.sh"],

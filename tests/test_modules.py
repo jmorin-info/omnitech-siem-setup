@@ -1,4 +1,4 @@
-"""Contrat de module (docs/MODULES.md) : manifestes, activation par site, cycle de vie, à blanc, sans réseau."""
+"""Contrat de module (docs/modules.md) : manifestes, activation par site, cycle de vie, à blanc, sans réseau."""
 from __future__ import annotations
 
 import copy

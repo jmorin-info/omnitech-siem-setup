@@ -24,7 +24,7 @@ source ./00-vars.env
 source ./lib-graylog.sh
 source ./lib-modules.sh
 [[ $EUID -eq 0 ]] || die "root requis"
-omni_module_enabled fortimanager || { skip "module fortimanager inactif (docs/MODULES.md)"; exit 0; }
+omni_module_enabled fortimanager || { skip "module fortimanager inactif (docs/modules.md)"; exit 0; }
 require_api
 
 FMG_IP="${FMG_IP:-10.33.80.252}"
@@ -41,9 +41,9 @@ create_input() {  # titre json
 }
 for PROTO in tcp udp; do
   # Une entree Syslog historique occupe deja le port : jamais remplacee ici
-  # (procedure de migration avec export et retour : docs/MODULES.md, module fortimanager).
+  # (procedure de migration avec export et retour : docs/modules.md, module fortimanager).
   if api_get "/system/inputs" | jq -e --arg t "${FMG_INPUT_LEGACY} ${PROTO^^}" '.inputs[]|select(.title==$t)' >/dev/null; then
-    warn "entree historique '${FMG_INPUT_LEGACY} ${PROTO^^}' presente : entree brute ${PROTO^^} non creee (migration : docs/MODULES.md)"
+    warn "entree historique '${FMG_INPUT_LEGACY} ${PROTO^^}' presente : entree brute ${PROTO^^} non creee (migration : docs/modules.md)"
     continue
   fi
   TYPE="org.graylog2.inputs.raw.${PROTO}.Raw${PROTO^^}Input"

@@ -359,7 +359,7 @@ def main(argv=None):
     write_private(state_path, state)
     write_private(metadata_path, {"schema_version": 1, "source_root": str(ROOT), "source_revision": revision,
                                   "profile": "core-soc", "installed_at": state["finished_at"]})
-    print("Core SOC installation completed. Open https://" + cfg["SIEM_FQDN"] + "/soc/ . See docs/INSTALLATION.md for acceptance checks.")
+    print("Core SOC installation completed. Open https://" + cfg["SIEM_FQDN"] + "/soc/ . See docs/installation.md for acceptance checks.")
     return 0
 
 

@@ -3,16 +3,16 @@ from pathlib import Path
 import subprocess
 
 GROUPS = {
-    "core": ("Socle Graylog / OpenSearch / MongoDB", "Installation neuve automatisée", "docs/INSTALLATION.md"),
+    "core": ("Socle Graylog / OpenSearch / MongoDB", "Installation neuve automatisée", "docs/installation.md"),
     "console": ("Console SOC, PWA et backend", "Publication et réparation automatisées", "docs/CONSOLE-DEPLOIEMENT.md"),
-    "modules": ("WatchGuard / UniFi / Palo Alto", "Plan et installation explicite ; préversion", "docs/INTEGRATIONS-MODULAIRES.md"),
-    "updates": ("Versions et mises à jour", "Code seulement ; migrations séparées", "docs/UPDATES.md"),
+    "modules": ("WatchGuard / UniFi / Palo Alto", "Plan et installation explicite ; préversion", "docs/modules.md"),
+    "updates": ("Versions et mises à jour", "Code seulement ; migrations séparées", "docs/updating.md"),
     "analytics": ("ML, XDR, graphe et triage", "Configuration et recette du site nécessaires", "docs/ALERTING-AND-TRIAGE.md"),
-    "collectors": ("Agents, pare-feu et collecteurs", "Identifiants et configuration côté sources nécessaires", "docs/DATA-SOURCES.md"),
+    "collectors": ("Agents, pare-feu et collecteurs", "Identifiants et configuration côté sources nécessaires", "docs/agent-kit.md"),
     "seal": ("Contrôle d'accès physique SEAL", "SQL et droits du site nécessaires", "seal/README.md"),
     "runtime": ("Robots, services et état déployé", "Inventaire ; aucune activation globale implicite", "docs/OPERATIONS.md"),
-    "maintenance": ("Scripts de provisioning et maintenance", "Actions historiques : revue individuelle", "docs/AUDIT-PORTABILITE-2026-11-19.md"),
-    "reference": ("Documentation, tests et ressources communes", "Référence et qualification", "docs/00-INDEX.md"),
+    "maintenance": ("Scripts de provisioning et maintenance", "Actions historiques : revue individuelle", "docs/installation.md"),
+    "reference": ("Documentation, tests et ressources communes", "Référence et qualification", "docs/README.md"),
 }
 
 

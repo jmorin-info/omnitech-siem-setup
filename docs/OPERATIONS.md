@@ -2,7 +2,7 @@
 
 Day-to-day runbook for the OMNI SIEM platform. The authoritative French procedures are
 [exploitation/PROCEDURE-EXPLOITATION-SIEM.md](exploitation/PROCEDURE-EXPLOITATION-SIEM.md) and
-[exploitation/GUIDE-DEPANNAGE.md](exploitation/GUIDE-DEPANNAGE.md).
+[exploitation/GUIDE-DEPANNAGE.md](troubleshooting.md).
 
 ## Service health
 
@@ -115,7 +115,7 @@ ISO-aligned per-source retention tiers (illustrative):
 | Security-relevant | Windows Security, vSphere, ESET | 180 days |
 | Cloud audit | Microsoft 365 | 365 days |
 
-Policy: [securite-conformite/POLITIQUE-RETENTION.md](securite-conformite/POLITIQUE-RETENTION.md).
+Policy: [securite-conformite/POLITIQUE-RETENTION.md](security-model.md).
 
 ## Alerting hygiene
 
@@ -134,10 +134,10 @@ Policy: [securite-conformite/POLITIQUE-RETENTION.md](securite-conformite/POLITIQ
 | Add a legitimate egress (stop an exfil FP) | append the IP/CIDR to `EXFIL_ALLOW_DEST` in `00-vars.env` (Warning: no inline comment on the value line) |
 | Add / tune a detection | the relevant `NN-*.sh` provisioning script, then re-run it |
 | Investigate an entity | `/soc/` console → entity 360° dossier |
-| Troubleshoot | [exploitation/GUIDE-DEPANNAGE.md](exploitation/GUIDE-DEPANNAGE.md) |
+| Troubleshoot | [exploitation/GUIDE-DEPANNAGE.md](troubleshooting.md) |
 
 ## Encryption &amp; access
 
 - Data volume: LUKS-encrypted (`/data`); the LUKS header is backed up off-box.
 - TLS everywhere; SSH locked down; console exposure per RSSI policy.
-- Volume-encryption procedure: [securite-conformite/PROCEDURE-CHIFFREMENT-REPOS.md](securite-conformite/PROCEDURE-CHIFFREMENT-REPOS.md).
+- Volume-encryption procedure: [securite-conformite/PROCEDURE-CHIFFREMENT-REPOS.md](security-model.md#encryption-at-rest).

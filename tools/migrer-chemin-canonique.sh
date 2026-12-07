@@ -7,7 +7,7 @@
 #   bash tools/migrer-chemin-canonique.sh            plan seul (lecture seule)
 #   sudo bash tools/migrer-chemin-canonique.sh --apply
 #
-# Aligné sur le plan de cohérence du 21/11/2026 (docs/AUDIT-COHERENCE-2026-11-21.md, § 5) :
+# Aligné sur le plan de cohérence du 21/11/2026 (docs/troubleshooting.md, § 5) :
 #   étape 0 : archives (ancienne copie, /etc/systemd/system, /etc/nginx) ;
 #   étape 2 : venvs dans le dépôt canonique (omni-deploy deploy venvs) ;
 #   étape 3 : drop-ins 50-depot-reference.conf, UNE transaction par service, du moins
@@ -223,5 +223,5 @@ Migration appliquée. Transactions : ${DEPLOY[*]} history
 L'ancienne copie $ANCIEN est conservée pour le retour arrière.
 Étape 4, après un cycle complet de timers (24 h) sans incident, NON exécutée ici :
   bash tools/retirer-ancienne-copie.sh   (plan, puis --apply : contrôles, mv et lien symbolique)
-Étape 5, après 7 jours sans incident : retrait des copies obsolètes (voir docs/DEPLOYMENT.md).
+Étape 5, après 7 jours sans incident : retrait des copies obsolètes (voir docs/updating.md).
 EOF

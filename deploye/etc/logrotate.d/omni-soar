@@ -1,0 +1,8 @@
+/var/log/omni-soar/decisions.log {
+    weekly
+    rotate 26
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

@@ -1,174 +1,80 @@
-# Volet Windows / Active Directory — étapes exactes
+# windows/
 
-Tout ce qui se passe côté **DC (BX-AD-01-IT-VM / 10.33.50.250)** et côté
-**postes/serveurs**. Ordre conseillé : 1 → 5, en pilote d'abord.
+Windows and Active Directory side of Omni SIEM: the endpoint agent configuration published in the kit, the Group
+Policy deployment channel, the local audit baseline, and supporting scripts for certificates, inventory and deception.
 
-> ** Voie recommandée (12/06) : `Install-OmniSiem-NinjaOne.ps1`** — script
-> UNIQUE et definitif pour NinjaOne (SYSTEM, 64 bits, planification
-> quotidienne). Il REMPLACE `Deploy-SiemAgents-NinjaOne.ps1` +
-> `Set-OmniAudit-NinjaOne.ps1` : certificat de collecte vérifié, politique d'audit, Sysmon,
-> Winlogbeat (restart seulement si la conf change), canal « Veeam Backup »
-> ajouté automatiquement sur le serveur Veeam, et vérification de santé
-> (test output 5044 + scan des erreurs de canal). Résumé [OK]/[KO] par
-> composant, exit 1 si un composant est KO (visible dans NinjaOne).
-> Les sections GPO/NETLOGON ci-dessous restent valables comme voie alternative
-> sans NinjaOne.
+The full procedure (publication, deployment channels, verification) is in
+[Endpoint agent kit](../docs/agent-kit.md). This file is a reference of what each file does, where it runs and which
+parameters it takes.
 
-## 0. Préparer le point de distribution (1 fois, sur le DC)
+> [!CAUTION]
+> Several scripts carry default values (OU paths, share paths, CA name, certificate template) from the deployment they
+> were written for. Always pass your own values explicitly, and run the scripts that support it in simulation first.
 
-```powershell
-# Sur BX-AD-01-IT-VM, en admin du domaine :
-$d = "C:\Windows\SYSVOL\sysvol\omnitech.security\scripts\SIEM"   # = NETLOGON\SIEM
-New-Item -ItemType Directory -Path $d -Force
-# Y déposer :
-# - Sysmon64.exe                  <- https://live.sysinternals.com/Sysmon64.exe
-# - sysmonconfig-omnitech.xml     <- ce kit
-# - winlogbeat-oss-8.17.4-windows-x86_64.zip
-# <- https://artifacts.elastic.co/downloads/beats/winlogbeat/
-# !! version OSS obligatoire (la standard refuse une sortie non-Elastic)
-# - winlogbeat.yml                <- ce kit (vérifier le FQDN du SIEM dedans)
-# - omnitech-rootca.pem           <- export Base64 de la Root CA :
-# Sur BX-PKI2022 : certutil -ca.cert C:\temp\rootca.cer
-# puis renommer .cer (déjà en Base64 ? sinon : certutil -encode rootca.cer omnitech-rootca.pem)
-```
-NETLOGON est répliqué sur les deux DC et lisible par les comptes ordinateurs :
-parfait pour un déploiement sans Internet.
+## Files published in the kit
 
-## 1. GPO d'audit (sur le DC)
+`95-kit-deploy.sh` copies these files to `/kit/` and replaces the site markers in the served copies.
 
-```powershell
-cd <kit>\windows
-# Lie par défaut à omnitech.security/Entreprise + Domain Controllers :
-.\Deploy-AuditGPO.ps1
-```
-Ce que la GPO applique : la stratégie d'audit avancée du CSV (4624/4625, 4688,
-4768/4769/4776, gestion des comptes, 4662/5136, USB/Removable Storage, NPS,
-Certification Services pour la PKI, 1102…), la **ligne de commande dans les
-4688**, le **PowerShell Script Block + Module Logging**, un journal Security de
-**2 Go**, et le forçage de la stratégie avancée (SCENoApplyLegacyAuditPolicy).
+| File | Purpose | Runs on | Parameters |
+|---|---|---|---|
+| `Install-OmniSiem-NinjaOne.ps1` | Core idempotent installer: checksum manifest, optional root CA, local audit policy (not on domain controllers), Sysmon, Winlogbeat, health check, daily `OMNI-Inventory` task (02:00). Also served as `agent.ps1`. Exit 0 or 1 | Any Windows host, as SYSTEM (RMM) or through `kit/install.ps1` | `-BaseUrl`, `-WinlogbeatVersion`, `-InstallDir` (`C:\Program Files\Winlogbeat`), `-SecurityLogMB` (`2048`), `-SkipAudit`, `-Simulation`, `-KitPath`, `-StagingDir` |
+| `winlogbeat.yml` | Winlogbeat configuration: channels, event ID ranges, Beats TLS output to `<SIEM_FQDN>:5044` with full verification, site tag. Markers `__SIEM_FQDN__`, `__SITE_NAME__`, `__BEATS_CA_FILE__` | Endpoints (copied by the installer) | None; never copy the unrendered file to hosts |
+| `sysmonconfig-*.xml` | Sysmon configuration (filtering is done here; Winlogbeat ships the whole Sysmon channel) | Endpoints | None |
+| `audit-baseline.csv` | Advanced audit policy baseline in `auditpol /backup` format (one line per subcategory) | Read by the installer and by `Deploy-AuditGPO.ps1` | None |
+| `Get-OmniInventory.ps1` | Writes installed software (event 9101) and OS and patch level (event 9102) as `key=value` messages to the `OMNI-Inventaire` log; feeds KEV matching and patch age on the SIEM | Endpoints, daily as SYSTEM (task created by the installer) | None |
 
-Vérification sur un client pilote :
-```cmd
-gpupdate /force
-auditpol /get /category:*
-wevtutil gl Security        :: maxSize doit afficher 2147483648
-```
+## Group Policy channel
 
-Notes DC : les sous-catégories *DS Access/DS Changes* ne produisent des
-événements **que** sur les contrôleurs de domaine — la détection DCSync (4662)
-fonctionne avec la SACL par défaut de la partition. Les 5136 exhaustifs
-peuvent demander un élargissement de SACL (optionnel, plus tard).
+| File | Purpose | Runs on | Parameters |
+|---|---|---|---|
+| `Deploy-AuditGPO.ps1` | Creates or updates the `OMNI-AUDIT-Baseline` GPO: audit CSV in SYSVOL, command line in 4688, PowerShell script block and module logging, Security log 2 GB, advanced policy enforced; links it to the given OUs | A domain controller or admin host with the GroupPolicy and ActiveDirectory modules, as a domain admin | `-GpoName` (`OMNI-AUDIT-Baseline`), `-CsvPath` (`audit-baseline.csv` next to the script), `-LinkTo` (always set: your workstation and server OUs plus Domain Controllers) |
+| `Deploy-AgentsGPO.ps1` | Creates the `OMNI-SIEM-Agents` GPO with the SYSTEM scheduled task `OMNI-SIEM-Deploy`: at boot (5-minute delay) and daily at 12:00 with up to 2 hours of random delay, running the deploy script from `\\<domain>\NETLOGON\SIEM`. Refuses to run if a required file is missing from the share | Same as above | `-GpoName` (`OMNI-SIEM-Agents`), `-LinkTo` (always set; start with a pilot OU), `-DeployScript` (`Deploy-SysmonWinlogbeat.ps1`) |
+| `Deploy-SysmonWinlogbeat.ps1` | Installs or updates Sysmon and Winlogbeat OSS from the NETLOGON share, validates the configuration with `winlogbeat test config` before starting, configures service recovery. Log `C:\ProgramData\OMNI-SIEM\deploy.log`. Exit 0 or 1 | Endpoints, started by the GPO task (or an RMM) as SYSTEM | `-Share` (always set: `\\<domain>\NETLOGON\SIEM`), `-WinlogbeatVersion` (must match the zip in the share), `-InstallDir` |
 
-## 2. Déploiement des agents sur le parc
+Share content for the GPO channel: `Sysmon64.exe`, the Sysmon configuration, `winlogbeat-oss-<version>-windows-x86_64.zip`,
+the rendered `winlogbeat.yml` downloaded from `/kit/`, the CA file, and `Deploy-SysmonWinlogbeat.ps1`. The CA file name
+expected by the script must match `BEATS_CA_FILE`, the name used in the rendered `winlogbeat.yml`.
 
-### Voie unique recommandée : `Install-OmniSiem-NinjaOne.ps1`
+## Certificates and PKI
 
-**Un seul script, pour toutes les machines Windows** — postes, serveurs,
-contrôleurs de domaine, machines hors domaine. Dans NinjaOne :
-*Administration > Scripting* → nouveau script PowerShell, coller le fichier,
-exécution **SYSTEM**, **64 bits**, planification **quotidienne**.
+| File | Purpose | Runs on | Parameters |
+|---|---|---|---|
+| `Get-OmniCertExpiry.ps1` | Reports certificates that expire within the threshold as event 9001 in the `OMNI-Certificats` log (error below 15 days, warning otherwise). On a certification authority it reads the CA database (all issued, non-revoked certificates); elsewhere the `LocalMachine\My` store | The issuing CA, optionally critical servers; daily | `-WarnDays` (`60`) |
+| `Install-OmniCertTasks-PKI.ps1` | One-shot setup on the CA: downloads `Get-OmniCertExpiry.ps1` and `Sign-OmniSiemCsr.ps1` from the kit, creates the `OMNI-Certificats` log, the daily `OMNI-CertExpiry` task (08:00, SYSTEM) and, when a signer account is given, the `OMNI-SiemCertSign` task (every 20 minutes). Requires Winlogbeat on the CA | The issuing CA, as administrator | `-BaseUrl` (always set: `https://<SIEM_FQDN>/kit`), `-InstallDir` (`C:\ProgramData\OMNI-SIEM`), `-WarnDays` (`60`), `-SignerUser`, `-SignerPassword` |
+| `Sign-OmniSiemCsr.ps1` | Picks up the SIEM certificate request (`graylog.csr`) from an exchange share, submits it to AD CS with a Server Authentication template and drops `graylog-signed.crt` back in PEM. The private key never leaves the SIEM | A domain member with access to the CA and the share, ideally the CA; scheduled every 15 to 30 minutes under an account with Enroll rights | `-CertDir` (always set: the exchange share), `-Template` (set your Web Server template name) |
+| `Activer-Audit-ADCS.ps1` | Enables full AD CS auditing: `AuditFilter` 127, template load auditing flag, and an audit ACE on the Public Key Services container (events 4898 to 4900 on the CA, 5136 on domain controllers). Saves the previous values first; requires a `certsvc` restart, to be planned | The issuing CA, as an AD CS and domain admin | `-CA` (always set: `<host>\<CA name>`), `-Appliquer` (apply; simulation otherwise), `-Retour` (restore the saved values and remove the ACE) |
 
-Il converge vers l'état cible et vérifie chaque étape :
+## Deception
 
-| Étape | Ce qu'elle fait |
+| File | Purpose | Runs on | Parameters |
+|---|---|---|---|
+| `New-OmniCanary.ps1` | Creates a canary (honeytoken) account: attractive name and description, random password never used, a decoy SQL SPN that traps Kerberoasting (event 4769), no privileged membership. The account name must match a line of `lookups/canary-accounts.csv` (then re-run `35-canary.sh`) | A domain controller or admin host with the ActiveDirectory module | `-SamAccountName` (`svc_sql_adm`), `-DisplayName`, `-Description`, `-OuPath` (always set), `-SpnHost` (always set), `-SpnPort` (`1433`) |
+| `Poser-Canaris-Fichiers.ps1` | Places decoy files in file share folders with an audit ACE (read, success) so that opening one raises event 4663; access rights are not changed. Names must match `fichiers_canaris` in the AD detection site file. Simulation by default | A file server (local or UNC paths), with file system auditing enabled | `-Dossiers` (required), `-Noms` (pass your own names; never publish real canary names), `-Appliquer`, `-Retour`, `-Journal` (always set a local log path) |
+
+> [!WARNING]
+> A canary placed in a DFS-R replicated folder is replicated to every member of the group. Choose folders
+> accordingly.
+
+## Fleet hygiene
+
+| File | Purpose | Runs on | Parameters |
+|---|---|---|---|
+| `Invoke-ParcHygiene.ps1` | Removes unneeded software, updates required software through `winget`, installs Windows updates. Never touches protected products (security agents, RMM, Sysmon, Winlogbeat, backup, supported .NET runtimes). Exit 0 OK, 1 error, 2 reboot required | Endpoints, as SYSTEM from an RMM | Configuration block at the top of the file: `$SIMULATION`, `$SCOPE` (`All`, `Uninstall`, `Update`, `Windows`), `$INCLUDE_DOTNET_EOL`, `$ALLOW_REBOOT`. First run: `$SIMULATION = $true` on one machine |
+
+## archive/
+
+Superseded scripts kept for history; the kit does not serve them.
+
+| File | Replaced by |
 |---|---|
-| Root CA | installe le certificat de collecte après téléchargement HTTPS validé et contrôle SHA256 |
-| Audit | baseline `auditpol`, ligne de commande dans les 4688, ScriptBlock 4104, politique avancée forcée, journal Security 2 Go |
-| Sysmon | installe, ou met à jour la configuration **seulement si son hash a changé** |
-| Winlogbeat | version cible, configuration et CA ; ajoute automatiquement le canal `Veeam Backup` si le journal existe sur la machine |
-| Santé | `test config` avant démarrage, `test output` vers 5044, lecture des logs pour détecter une erreur d'ouverture de canal |
-| Inventaire | tâche quotidienne `OMNI-Inventory` (alimente la détection de vulnérabilités) |
+| `archive/Deploy-SiemAgents-NinjaOne.ps1` | `Install-OmniSiem-NinjaOne.ps1` (Sysmon and Winlogbeat steps) |
+| `archive/Set-OmniAudit-NinjaOne.ps1` | `Install-OmniSiem-NinjaOne.ps1` (audit policy step) |
 
-Il est **idempotent** : il ne redémarre un service que si quelque chose a
-réellement changé, et peut donc tourner tous les jours comme mécanisme
-d'auto-réparation. Codes de sortie : `0` = tout OK, `1` = au moins un composant
-en échec (le résumé par composant est affiché dans NinjaOne, le détail dans
-`C:\ProgramData\OMNI-SIEM\install.log`).
+## Conventions
 
-Tout est téléchargé depuis le SIEM (`https://<fqdn-du-siem>/kit/`). Le certificat
-HTTPS doit être reconnu par Windows avant l'exécution. Si le site utilise une CA
-privée, la déployer d'abord via GPO/NinjaOne. Le script refuse les certificats
-TLS non valides et les fichiers absents du manifeste `SHA256SUMS`.
-
-Pour publier le kit du site, définir `SIEM_FQDN`, `SIEM_IP`, `SITE_NAME` et
-éventuellement `GRAYLOG_BEATS_CERT_FILE` dans `00-vars.env`, puis lancer
-`sudo bash 95-kit-deploy.sh`. Le certificat désigné est public (aucune clé
-privée) et n'est jamais commité. `SHA256SUMS` est régénéré après validation de
-tous les fichiers nécessaires ; une erreur arrête la publication.
-
-> Les scripts `Deploy-SiemAgents-NinjaOne.ps1` et `Set-OmniAudit-NinjaOne.ps1`
-> sont **remplacés** par celui-ci et déplacés dans `archive/`. Ne pas les
-> déployer : ils font la même chose en deux fois.
-
-### Cas particuliers
-
-- **Contrôleurs de domaine** : le script applique la baseline d'audit en local.
-  Si la GPO `OMNI-AUDIT-Baseline` s'applique aussi, elle prime au refresh —
-  la configuration étant identique, il n'y a aucun conflit.
-- **Serveur Veeam** : rien à faire, le canal `Veeam Backup` est détecté et
-  ajouté automatiquement à la configuration de cette machine uniquement.
-- **Linux** : non couvert par ce script PowerShell. Utiliser `kit/install.sh`
-  (ou `linux-omni.sh`), distribué par le même kit.
-
-### Alternative : déploiement par GPO
-
-`Deploy-AgentsGPO.ps1` pousse une tâche planifiée SYSTEM qui exécute
-`Deploy-SysmonWinlogbeat.ps1` depuis NETLOGON. Cette voie **ne couvre que
-Sysmon et Winlogbeat** : la politique d'audit doit alors être poussée
-séparément par la GPO `OMNI-AUDIT-Baseline` (`Deploy-AuditGPO.ps1`).
-À réserver aux parcs sans NinjaOne — sinon la voie unique ci-dessus est
-préférable, puisqu'elle couvre audit et agents en une seule exécution.
-
-Suivi du déploiement, côté SIEM : recherche Graylog `streams:OMNI - Sysmon`
-avec agrégation sur `host`, ou tableau de bord *OMNI - Windows Securite*.
-
-## 3. Côté FortiAnalyzer (10.33.80.253)
-
-*System Settings > Advanced > Log Forwarding > Create New* :
-mode **Forwarding**, serveur `10.33.220.10`, protocole **syslog** port `1514`
-(ou **CEF** port `5555` → alors créer l'input CEF dans Graylog : System >
-Inputs > CEF TCP). Ajouter des **filtres** : event severity ≥ warning,
-sous-types auth/admin/vpn/ips/av/local-in — le trafic *accept* verbeux reste
-dans le FAZ (c'est lui le lac réseau, Graylog fait la corrélation).
-
-## 4. DNS (sur le DC)
-
-```powershell
-Add-DnsServerResourceRecordA -ZoneName "omnitech.security" -Name "bx-it-graylog-vm" -IPv4Address "10.33.220.10" -CreatePtr
-```
-
-## 5. Ce que produisent les clients (modèle de données entrant)
-
-| Canal Windows collecté | EventID clés | Usage détection |
-|---|---|---|
-| Security | 4624/4625/4634/4648/4740 | auth, bruteforce, latéralisation |
-| Security | 4768/4769/4771/4776 | Kerberos, Kerberoasting, NTLM |
-| Security | 4720-4756 | cycle de vie comptes/groupes |
-| Security | 4662/5136 | DCSync, modifs AD |
-| Security | 4688 (+cmdline), 4697/4698, 7045 | exécution, services, tâches |
-| Security | 1102, 4719 | effacement journal, sabotage audit |
-| Sysmon | 1, 3, 6, 7, 8, 10, 11, 12-14, 17-21, 22, 25 | process+hash, réseau, LSASS, persistance, DNS |
-| PowerShell/Operational | 4103, 4104 | script blocks malveillants |
-| Defender/Operational | 1116/1117, 5001/5007 | détections, désactivation AV |
-| System | 104, 7045, 6008… | services, arrêts anormaux |
-
-Les pipelines Graylog (script 12) normalisent ensuite vers : `event_id`,
-`event_source`, `event_action`, `event_category`, `user`, `host`, `src_ip`,
-`dest_ip`, `dest_port`, `process_name`, `process_path`, `command_line`,
-`parent_process`, `dns_query`, `logon_type_label`, `failure_reason`,
-`priv_group_label`, `alert_tag` — ce sont ces champs qu'utilisent les
-détections (script 13) et les dashboards (script 14).
-
-## 6. Compléments SIEM v5 (27/11/2026)
-
-- `winlogbeat.yml` lit le canal **Directory Service** des contrôleurs de domaine (liaisons LDAP non
-  signées ou sans liaison de canal, réplication) ; les autres machines l'ignorent. Le modèle doit
-  aussi être reporté dans le script NinjaOne qui réécrit la configuration Winlogbeat des DC.
-- `Activer-Audit-ADCS.ps1` : audit complet de l'autorité de certification (filtre d'audit,
-  `EDITF_AUDITCERTTEMPLATELOAD`, SACL sur `CN=Public Key Services`) ; simulation par défaut,
-  `-Appliquer`, `-Retour` ; redémarrage de `certsvc` à planifier. Attention : les événements 4890 à
-  4900 de l'autorité ne sont pas dans les plages `event_id` du canal Security de `winlogbeat.yml`
-  et doivent y être ajoutés sur la PKI pour être collectés.
-- `Poser-Canaris-Fichiers.ps1` : fichiers canaris audités (4663) dans des dossiers de partage ;
-  noms passés par `-Noms` (identiques à `fichiers_canaris` de `site.json`), simulation par défaut.
-  Prérequis : audit « Système de fichiers » (réussite) actif sur le serveur cible.
+- Scripts are Windows PowerShell 5.1 compatible, ASCII-only in the kit sources, and independent of the Windows display
+  language (checked by `tests/test_endpoint_kit.py`).
+- Event IDs in `winlogbeat.yml` are written as ranges; see
+  [Event ID range rule](../docs/agent-kit.md#event-id-range-rule).
+- `Activer-Audit-ADCS.ps1` and `Poser-Canaris-Fichiers.ps1` simulate unless `-Appliquer` is given and undo with
+  `-Retour`. The GPO scripts and `New-OmniCanary.ps1` act immediately: run them on a pilot OU first.

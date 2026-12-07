@@ -11,7 +11,7 @@
 #         * oms-maj-siem.timer : dimanche 04:30 (+ 0 a 10 min aleatoires),
 #           Persistent=false (pas de rattrapage si la machine est arretee ;
 #           regle confirmee le 22/11/2026 : un rattrapage au demarrage ferait une
-#           maj + un redemarrage a heure imprevue, cf. docs/UPDATES.md) ;
+#           maj + un redemarrage a heure imprevue, cf. docs/updating.md) ;
 #         * redemarrage seulement si /var/run/reboot-required existe a la fin du
 #           passage (paquet installe le jour meme OU correctif unattended-upgrades
 #           de la semaine), apres les controles prealables et la sauvegarde ;
@@ -25,7 +25,7 @@
 #           (LUKS2 + TPM2), et envoie le compte rendu par mail.
 #       Si le deverrouillage TPM2 echoue, /data n'est pas monte : le compte rendu
 #       le signale et l'ouverture se fait a la main (passphrase de secours, voir
-#       docs/securite-conformite/PROCEDURE-CHIFFREMENT-REPOS.md).
+#       docs/security-model.md).
 #     - Stack SIEM EXCLU de unattended-upgrades (repos tiers + compat stricte
 #       Graylog<->OpenSearch<->Mongo) : mise a jour par oms-maj-siem dans les
 #       series epinglees (/etc/apt/preferences.d/oms-siem-series).

@@ -4,7 +4,7 @@ This bundle pins Graylog 7.2.2, OpenSearch 2.19.7 and MongoDB 8.0.38. nginx serv
 HTTPS, `/soc/`, `/m/` and the console API. It is a staging/DR infrastructure profile;
 it does not reproduce every native collector, robot and response service.
 Read the [full Docker procedure](README-DOCKER.md) and
-[installation guide](../docs/INSTALLATION.md) before using existing data.
+[installation guide](../docs/installation.md) before using existing data.
 
 ```bash
 cd docker
@@ -23,7 +23,7 @@ allows internal HTTP only to the `graylog` service name; browser access uses HTT
 
 A fresh stack has no site configuration. Import Content Packs or restore a
 compatible backup, provide certificates/GeoIP where required and configure devices.
-The [WatchGuard/UniFi/Palo Alto modules](../docs/INTEGRATIONS-MODULAIRES.md) require
+The [WatchGuard/UniFi/Palo Alto modules](../docs/modules.md) require
 explicit UDP port publication and firewall configuration. Their default loopback
 bind must be changed to receive forwarded container traffic.
 
@@ -34,7 +34,7 @@ collectors are not automatically installed by the default Compose profile.
 
 `deploy.sh up` rejects MongoDB containers outside series 8.0, Graylog outside series 7.2
 and unidentified orphan Mongo volumes. Do not bypass these guards on existing data.
-Database upgrades require a separate migration; [code updates](../docs/UPDATES.md)
+Database upgrades require a separate migration; [code updates](../docs/updating.md)
 do not migrate databases.
 
 Restore requires explicit replacement intent and verified source versions:

@@ -16,7 +16,7 @@ SOC_ADMIN_DIR=/var/lib/omni-mobile/admin
 
 # Suite de tests hors ligne du candidat : interpréteur disposant de requirements-dev.txt
 # (pytest, PyYAML, requests, numpy, scikit-learn, joblib). Sans lui, le contrôle « tests »
-# est bloquant. Exemple de création : voir docs/UPDATES.md, section 13.
+# est bloquant. Exemple de création : voir docs/updating.md, section 13.
 UPDATE_TEST_PYTHON=/opt/omni-siem/test-venv/bin/python
 # Compte non privilégié qui exécute les tests (setpriv) ; « aucun » = pas de changement de compte.
 UPDATE_TEST_USER=nobody

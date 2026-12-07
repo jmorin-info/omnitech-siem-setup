@@ -290,7 +290,7 @@ def evaluate(config, source: Path, probes: Probes | None = None):
     def legacy():
         found = probes.legacy_references(LEGACY_HOME)
         add("chemin-canonique", "avertissement", not found,
-            f"{len(found)} fichier(s) en service référencent encore {LEGACY_HOME} (voir docs/DEPLOYMENT.md, migration)"
+            f"{len(found)} fichier(s) en service référencent encore {LEGACY_HOME} (voir docs/updating.md, migration)"
             if found else "aucune référence à l'ancien emplacement " + LEGACY_HOME)
     guarded("chemin-canonique", "avertissement", legacy)
 

@@ -1,23 +1,19 @@
-Distribution complète du dépôt : archive source avec révision Git réelle,
-paquet Debian/Ubuntu, paquet RPM, catalogue de tous les fichiers et commande `omni-siem`.
-Les paquets ne contiennent aucun secret de site ni bases de données préremplies.
-Le parcours `adopt` prépare une installation existante dans le chemin canonique,
-avec détection bornée, conservation de la révision et des secrets, adaptation des
-références reconnues et retour arrière. Les données des bases ne sont pas déplacées.
+Complete distribution of the repository: a source archive carrying the real Git revision, a Debian/Ubuntu package,
+an RPM package, a catalogue of every file, and the `omni-siem` command. The packages contain no site secret and no
+pre-filled database.
 
-Le socle serveur (MongoDB, OpenSearch, Graylog, collecte de base, détections,
-dashboards, console SOC et sauvegarde) s'installe explicitement après configuration.
-Les extensions figurent dans le catalogue ; leurs dépendances, identifiants et
-actions restent propres au site. Aucun script de purge ni de réponse active n'est
-lancé globalement.
+The `adopt` path moves an existing installation to the canonical checkout: bounded discovery, revision and secrets
+kept, recognized references updated, and rollback available. Database data is not moved.
 
-Consulter `docs/DISTRIBUTION.md` pour les commandes, les plateformes, la reprise et
-les limites. Ubuntu 26.04 reste expérimental. Le RPM distribue le projet et les
-outils ; il ne qualifie pas le serveur SIEM sur RHEL/Rocky/Fedora.
+The server core (MongoDB, OpenSearch, Graylog, base collection, detections, dashboards, SOC console and backup) is
+installed explicitly, after configuration. Extensions are listed in the catalogue; their dependencies, credentials and
+actions remain specific to each site. No purge script and no active response is run globally.
 
-Cette livraison est une préversion. La publication du brouillon attend les
-contrôles du commit retenu et la recette VM avec l'option `package_install`.
-Le canal de préversion APT/DNF signé est préparé par un workflow séparé, qui exige
-les preuves du commit exact et vérifie les fichiers hébergés avant publication.
-Suivre `docs/DISTRIBUTION-SIGNATURES.md` après sa réussite. Les versions publiques
-antérieures restent inchangées. Cette signature ne qualifie pas une version 1.0 stable.
+See `docs/installation.md` for the commands, platforms, package channel, adoption and limits, and `docs/updating.md`
+for updates. Ubuntu 26.04 remains experimental. The RPM distributes the project and its tools; it does not qualify the
+SIEM server on RHEL, Rocky Linux or Fedora.
+
+This release is a pre-release. Publishing the draft waits for the checks of the selected commit and for the VM
+acceptance run with the `package_install` option. The signed APT/DNF pre-release channel is prepared by a separate
+workflow, which requires the evidence for the exact commit and verifies the hosted files before publishing. Earlier
+public releases are unchanged. This signature does not qualify a stable 1.0 release.

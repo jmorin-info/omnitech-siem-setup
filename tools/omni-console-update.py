@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mise à jour de l'environnement depuis la console SOC (voir docs/UPDATES.md, section 13).
+"""Mise à jour de l'environnement depuis la console SOC (voir docs/updating.md, section 13).
 
   omni-console-update.py status                 état publié (lecture seule)
   omni-console-update.py plan [--tests]         plan et vérifications sur origin/main déjà récupéré,
