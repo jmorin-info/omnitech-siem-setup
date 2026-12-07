@@ -43,6 +43,8 @@ def test_catalog_contract_is_valid():
     (lambda w: w.update(title="Messages reçus (7 j)"), "title announces 604800 s but the widget covers 86400 s"),
     (lambda w: w.update(sort_by="card(host)"), "sort_by must name one of the widget series"),
     (lambda w: w.update(sort_dir="up"), "sort_dir must be asc or desc"),
+    (lambda w: w.update(trend="up"), "trend is for single numbers"),
+    (lambda w: w.update(type="terms", field="host", query="_exists_:host", trend="lower"), "trend is for single numbers"),
     (lambda w: (w.update(type="terms", field="alert_tag"), w.pop("query", None)), "sparse field without a selective query"),
 ])
 def test_contract_refuses_widgets_that_depend_on_absent_data(change, message):
@@ -298,6 +300,26 @@ def test_console_palette_colours_tables_and_breakdowns():
     tables = [w for s in built["view"]["state"].values() for w in s["widgets"] if w["type"] == "aggregation"]
     sorted_asc = [w for w in tables if any(item.get("direction") == "Ascending" for item in w["config"].get("sort", []))]
     assert sorted_asc, "the silent-host table must list the oldest last message first"
+
+
+def test_trend_numbers_use_the_native_previous_period_search_type():
+    caps, cat = socle.load_capabilities(), socle.load_socle()
+    spec = next(s for s in cat["dashboards"] if s["key"] == "soc-complet")
+    streams = {t: "%024x" % i for i, t in enumerate(sorted({t for p in spec["pages"] for t in p.get("stream_titles", [])}))}
+    built = socle.build_socle_dashboard(caps, cat, spec, set(caps["sources"]) | set(caps["features"]), streams)
+    types = {t["id"]: t for q in built["search"]["queries"] for t in q["search_types"]}
+    trended = [(w, s["widget_mapping"][w["id"]]) for s in built["view"]["state"].values() for w in s["widgets"]
+               if (w.get("config") or {}).get("visualization_config", {}).get("trend")]
+    assert trended
+    for widget, mapping in trended:
+        chart, trend = (types[i] for i in mapping)
+        assert chart["name"] == "chart" and trend["name"] == "trend"
+        assert trend["timerange"] == {"type": "offset", "source": "search_type", "id": chart["id"]}
+        assert widget["config"]["visualization_config"]["trend_preference"] in ("LOWER", "HIGHER", "NEUTRAL")
+    # Les autres parcours n'en portent pas : le coût reste limité aux synthèses et au SOC.
+    for page in spec["pages"]:
+        if not page["title"].startswith(("Direction · ", "SOC · ")):
+            assert not any(w.get("trend") for w in page.get("widgets", [])), page["title"]
 
 
 def test_complete_dashboard_tabs_stay_under_the_opensearch_timeout_budget():

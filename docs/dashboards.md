@@ -16,6 +16,7 @@
 - [Catalog reference](#catalog-reference)
 - [Configuration](#configuration)
 - [Colors](#colors)
+- [Trends and expected zeros](#trends-and-expected-zeros)
 - [Performance](#performance)
 - [Operating it](#operating-it)
 - [Troubleshooting](#troubleshooting)
@@ -157,6 +158,7 @@ the number means and where to dig: another tab, a console page such as `/soc/#p=
 | `pos` | `[col, row, width, height]` on the 12-column grid. |
 | `description` | What the widget measures and where to dig. |
 | `may_be_empty` | Reason an empty result is normal (for example "no critical detection over 7 days"); `soc-check` then reports `expected-empty`. |
+| `trend` | Single-number `count` widgets only: `lower`, `higher` or `neutral`, the direction that is good news. Adds the comparison with the previous period (see [Trends](#trends)). |
 
 ## Configuration
 
@@ -199,6 +201,29 @@ Dashboards use the console palette so that a severity has the same color everywh
 
 For each tab, the generator adds a highlighting rule for every palette field shown in the tab, and fixes the series colors of timelines
 split on a palette field (for example firewall actions). `load_palette` refuses an unknown level or a color that is not `#rrggbb` in lower case.
+
+## Trends and expected zeros
+
+### Trends
+
+A number with `trend` shows how it moved since the previous period of the same length: yesterday for a 24-hour widget, the previous week
+for a 7-day widget. The generator uses the mechanism of the Graylog web interface itself: next to the widget search type (named `chart`), it
+adds a copy named `trend` whose time range is `{"type": "offset", "source": "search_type", "id": "<chart id>"}`, maps both to the widget,
+and sets `visualization_config` to `{"trend": true, "trend_preference": "LOWER"}` (or `HIGHER`, `NEUTRAL`). Graylog colors the delta green
+when it moves in the preferred direction.
+
+The catalog enables trends on the `Direction ·` and `SOC ·` tabs only, for counts and distinct counts over 7 days or less: `lower` for
+security signals, `neutral` for volumes. Each trend runs one extra query, so hunting, operations and integration tabs do not carry them.
+
+### Expected zeros
+
+Many security signals are zero on a healthy day: account lockouts, Office starting a shell, impossible travel, failed backups. These widgets
+carry `may_be_empty` with the reason, and `soc-check` reports them as `expected-empty` instead of failures. A widget without `may_be_empty`
+that stays empty points to a broken query or a missing source, and fails the check.
+
+> [!TIP]
+> Before marking a widget `may_be_empty`, search its query over a longer window. Zero over 7 days for an event that every estate produces
+> (for example account lockouts) usually means the event is not audited or not forwarded.
 
 ## Performance
 

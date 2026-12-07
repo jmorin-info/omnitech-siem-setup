@@ -29,7 +29,8 @@ IDENT = re.compile(r"[a-z][a-z0-9_]{0,63}")
 TITLE_RANGE = re.compile(r"(?<![<>\d])(\d+) (h|j)\b")
 UNITS = {"h": 3600, "j": 86400}
 DEFAULT_RANGE = 86400
-SLOW_TAB_SECONDS = 20       # au-delà, soc-check signale l'onglet comme lent (OpenSearch abandonne à 60 s)
+TRENDS = {"lower", "higher", "neutral"}   # sens favorable de la tendance (trend_preference Graylog)
+SLOW_TAB_SECONDS = 20      # au-delà, soc-check signale l'onglet comme lent (OpenSearch abandonne à 60 s)
 
 
 def title_ranges(title):
@@ -177,6 +178,9 @@ def check_socle(capabilities, socle):
                         problems.append(where + ("field never produced by its required sources: " + field,))
                 if widget.get("sort_by") and widget["sort_by"] not in [name for name, _, _ in widget_series(widget)]:
                     problems.append(where + ("sort_by must name one of the widget series",))
+                if widget.get("trend") and (widget["trend"] not in TRENDS or widget["type"] != "count"
+                                            or widget.get("viz", "numeric") != "numeric"):
+                    problems.append(where + ("trend is for single numbers: lower, higher or neutral",))
                 if widget.get("sort_dir", "desc") not in ("asc", "desc"):
                     problems.append(where + ("sort_dir must be asc or desc",))
                 for announced in title_ranges(widget["title"]):
@@ -363,12 +367,23 @@ def build_socle_dashboard(capabilities, socle, spec, enabled, stream_ids):
                           "sort": [dict(s) for s in sort], "rollup": True, "event_annotation": False}
                 if palette_chart_colours(item.get("split") or ""):
                     config["formatting_settings"] = {"chart_colors": palette_chart_colours(item["split"])}
+                chart = {"id": sid, "type": "pivot", "name": "chart", **common, "series": st_series,
+                         "row_groups": row_groups, "column_groups": col_groups, "sort": sort, "rollup": True}
+                searches.append(chart)
+                mapping[wid] = [sid]
+                if item.get("trend"):
+                    # Tendance native Graylog : même agrégation sur la période précédente (intervalle « offset »),
+                    # nommée « trend », comme la crée l'interface pour un nombre avec tendance.
+                    config["visualization_config"] = {"trend": True, "trend_preference": item["trend"].upper()}
+                    trend_id = stable_id(slug, f"catalog:{key}:{page_number}:{number}:trend")
+                    searches.append(dict(chart, id=trend_id, name="trend",
+                                         timerange={"type": "offset", "source": "search_type", "id": sid}))
+                    mapping[wid] = [sid, trend_id]
                 widgets.append({"id": wid, "type": "aggregation", **common, "stream_categories": [], **described,
                                 "config": config})
-                searches.append({"id": sid, "type": "pivot", "name": "chart", **common, "series": st_series,
-                                 "row_groups": row_groups, "column_groups": col_groups, "sort": sort, "rollup": True})
             positions[wid] = {"col": col, "row": row, "width": width, "height": height}
-            mapping[wid], titles[wid] = [sid], item["title"]
+            mapping.setdefault(wid, [sid])
+            titles[wid] = item["title"]
             kept.append((page["title"], item, query_id, sid))
         if not widgets:
             continue
