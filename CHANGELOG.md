@@ -9,6 +9,7 @@ revisions of this file.
 ## [Unreleased]
 
 ### Added
+- Graduated response and SOC interactions (`omni-v5-reponse` 2.0, simulation only): playbook levels with one-click approval, temporary actions with auto-undo or reminder, user confirmation "was this you?", user reporting, crisis drafts, IT feedback sheet, simulated outbox; console module `mobile/soc/app-interactions.js`; documentation `docs/response-and-soar.md` and `docs/soc-interactions.md` (replace the former SOAR playbook and automated response pages).
 - English documentation set under `docs/`: a documentation hub, 21 guides in reading order, one page per integration
   module, a glossary, and a hero `README.md` with brand banners (`docs/assets/brand/`). `README.fr.md` is a short
   French overview.

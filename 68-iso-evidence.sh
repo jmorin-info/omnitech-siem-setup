@@ -60,7 +60,7 @@ Chaque section référence le ou les contrôles de l'Annexe A qu'elle atteste.
 ## A.5.24 / A.5.25 / A.5.26 — Gestion, appréciation et réponse aux incidents
 - Corrélation kill-chain (oms-xdr) + scoring de risque (MITRE + UEBA 0-100).
 - Réponse : SOAR-light (blocage IP via feed FortiGate, sans creds) ; actionneurs ESET/AD en dry-run (human-in-the-loop) ; notification 2-tiers + **app mobile PWA** (alertes/push, VPN-only).
-- Procédures : \`docs/exploitation/PROCEDURE-INCIDENT.md\`, \`docs/exploitation/REPONSE-AUTOMATISEE.md\`.
+- Procédures : \`docs/exploitation/PROCEDURE-INCIDENT.md\`, \`docs/response-and-soar.md\`.
 
 ## A.8.32 — Gestion du changement / A.5.37 — Procédures d'exploitation
 - Tout le provisioning sous Git (dépôt privé) ; scripts idempotents ; procédures \`docs/security-model.md\`.
