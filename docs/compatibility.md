@@ -196,8 +196,26 @@ HTTPS. `lib-platform.sh` accepts plain HTTP on the loopback interface only.
 | 5044 | Beats input (Winlogbeat) |
 | 1514 | Syslog input |
 | 8090 | Local Python service |
+| 1521, 1522, 1523 (UDP) | WatchGuard, UniFi and Palo Alto modules (only when the module is active) |
 
 A co-hosted application must not listen on these ports.
+
+### Firewall rules for module inputs
+
+`tools/render-firewall.py` renders the `inet omni_siem` nftables table and never applies it. A module input port
+gets an `accept` rule only when both conditions hold:
+
+1. the module is active on the site (`site.modules` in `/etc/omni-siem/integrations.json`, or the historical
+   module set when the file has no `site.modules`);
+2. its source network `NET_<MODULE>` (for example `NET_WATCHGUARD`) is set in `00-vars.env`.
+
+Otherwise the rendered table carries a comment such as `# module unifi: udp 1522 closed (NET_UNIFI not set)`.
+Ports already opened by a historical source setting (`IP_FAZ`, `IP_ESET`, `IP_FORTIMANAGER`) are not duplicated.
+
+```bash
+set -a; . /opt/omni-siem/repository/00-vars.env; set +a
+python3 /opt/omni-siem/repository/tools/render-firewall.py > /tmp/omni_siem.nft   # review, then install-firewall.py
+```
 
 ## Configuration
 
@@ -209,6 +227,9 @@ A co-hosted application must not listen on these ports.
 | `SIEM_FQDN` | `${SIEM_HOSTNAME}.${SIEM_DOMAIN}` | Name in the Graylog certificate; used for HTTPS when the API URL is derived. |
 | `DATA_MOUNT` | `/data` | Data path; checked as a volume only when declared in `/etc/fstab`. |
 | `BACKUP_DIR` | empty | Backup target; should sit on a disk distinct from the data. |
+| `SITE_LABEL` | empty: `SITE_NAME` | Name in mail subjects, senders and report headers: `SIEM <SITE_LABEL>`. |
+| `NET_<MODULE>` | empty: port closed | Source network allowed to reach the input of an active module (`NET_WATCHGUARD`, `NET_UNIFI`, `NET_PALOALTO`…). |
+| `OMNI_RESTORE_DRILL_PRODUCTION_HOSTS`, `_ADDRESSES`, `_DOMAINS` | empty: the drill refuses to run | Environment variables (or `/etc/omni-siem/restore-drill.json`) naming the production server, so the restore drill never runs on it. |
 | `OS_HEAP`, `GL_HEAP` | `4g`, `2g` in `00-vars.env.example` | JVM heaps written at installation. |
 | `OMNI_SITE_VARS` | `/opt/omni-siem/repository/00-vars.env` | Environment variable: another site file (tests, migrations). |
 | `OMNI_GRAYLOG_URL` | unset | Environment variable: forces the API URL for one run. |

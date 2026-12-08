@@ -334,3 +334,38 @@ def test_restore_drill_picks_a_large_index_monthly(tmp_path, args, used, expecte
                          capture_output=True, text=True, env=env, timeout=60)
     assert out.returncode == 0, out.stdout + out.stderr
     assert expected in out.stdout
+
+
+# ----------------------------------------------------------------------------- mail label
+@pytest.mark.parametrize("site,title", [({"SITE_LABEL": "ACME", "SITE_NAME": "site-01"}, "SIEM ACME"),
+                                        ({"SITE_NAME": "site-01"}, "SIEM site-01"), ({}, "SIEM")])
+def test_siem_title_follows_the_site(site, title):
+    assert omni_site.siem_title(site) == title
+
+
+# ----------------------------------------------------------------------------- firewall
+def _firewall():
+    spec = importlib.util.spec_from_file_location("omni_render_firewall", ROOT / "tools" / "render-firewall.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_firewall_opens_module_ports_only_for_active_modules(tmp_path):
+    fw = _firewall()
+    site = tmp_path / "integrations.json"
+    site.write_text(json.dumps({"schema_version": 1, "site": {"modules": ["watchguard", "unifi", "fortigate"]}}), encoding="utf-8")
+    active = dict(fw.active_module_ports(str(site)))
+    assert active["watchguard"] == [("udp", 1521)] and active["unifi"] == [("udp", 1522)]
+    assert "paloalto" not in active and "bitdefender" not in active
+    text = fw.render({"NET_ADMIN": "192.0.2.0/24", "NET_WATCHGUARD": "198.51.100.0/24", "IP_FAZ": "203.0.113.5"},
+                     sorted(active.items()))
+    assert 'udp dport 1521 ip saddr 198.51.100.0/24 accept comment "module watchguard"' in text
+    assert "# module unifi: udp 1522 closed (NET_UNIFI not set)" in text
+    assert "# module fortigate: tcp 1514 handled by IP_FAZ" in text
+    assert "1523" not in text
+
+
+def test_firewall_historical_site_keeps_pre_contract_modules(tmp_path):
+    active = dict(_firewall().active_module_ports(str(tmp_path / "absent.json")))
+    assert {"watchguard", "unifi", "paloalto"} <= set(active) and "bitdefender" not in active

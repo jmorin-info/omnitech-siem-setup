@@ -14,7 +14,10 @@ spec = spec_from_file_location("omni_restore_drill", ROOT / "tools/omni-restore-
 drill = module_from_spec(spec)
 spec.loader.exec_module(drill)
 
-LAB = {"env": {drill.GARDE_ENV: "1"}, "hostname": "siem-lab", "fqdn": "siem.lab.test", "adresses": ["10.0.2.15"],
+PROD_ENV = {"OMNI_RESTORE_DRILL_PRODUCTION_HOSTS": "siem-prod", "OMNI_RESTORE_DRILL_PRODUCTION_ADDRESSES": "10.0.2.99",
+            "OMNI_RESTORE_DRILL_PRODUCTION_DOMAINS": "corp.example", "OMNI_RESTORE_DRILL_CONFIG": "/nonexistent"}
+PROD = drill.identifiants_production(PROD_ENV)
+LAB = {"env": {**PROD_ENV, drill.GARDE_ENV: "1"}, "hostname": "siem-lab", "fqdn": "siem.lab.test", "adresses": ["10.0.2.15"],
        "noeud": {"name": "siem-lab"}, "index": [{"index": "omni-winsec_0", "docs": 10, "octets": 2048}]}
 TZ = dt.timezone(dt.timedelta(hours=1))
 
@@ -26,13 +29,14 @@ def test_isolated_lab_is_accepted():
 
 
 @pytest.mark.parametrize("champ,valeur,attendu", [
-    ("env", {}, "variable de garde"),
-    ("env", {drill.GARDE_ENV: "yes"}, "variable de garde"),
-    ("hostname", "bx-it-graylog-vm", "nom d'hôte"),
-    ("hostname", "BX-IT-GRAYLOG-VM", "nom d'hôte"),
-    ("fqdn", "bx-it-graylog-vm.omnitech.security", "nom d'hôte"),
-    ("adresses", ["10.0.2.15", "10.33.220.10"], "adresse IP"),
-    ("noeud", {"name": "bx-it-graylog-vm"}, "nœud OpenSearch"),
+    ("env", dict(PROD_ENV), "variable de garde"),
+    ("env", {**PROD_ENV, drill.GARDE_ENV: "yes"}, "variable de garde"),
+    ("env", {drill.GARDE_ENV: "1", "OMNI_RESTORE_DRILL_CONFIG": "/nonexistent"}, "identifiants de production"),
+    ("hostname", "siem-prod", "nom d'hôte"),
+    ("hostname", "SIEM-PROD", "nom d'hôte"),
+    ("fqdn", "siem-prod.corp.example", "nom d'hôte"),
+    ("adresses", ["10.0.2.15", "10.0.2.99"], "adresse IP"),
+    ("noeud", {"name": "siem-prod"}, "nœud OpenSearch"),
     ("noeud", None, "injoignable"),
     ("index", [{"index": "omni-fortigate_124", "docs": 2_000_000, "octets": 10}], "index préexistants"),
     ("index", [{"index": "omni-winsec_124", "docs": 5, "octets": 2 << 30}], "index préexistants"),
@@ -48,16 +52,16 @@ def test_hidden_system_indices_do_not_count_as_production_data():
 
 
 def test_production_profile_lists_every_reason():
-    raisons = drill.motifs_refus(env={}, hostname="bx-it-graylog-vm", fqdn="bx-it-graylog-vm.omnitech.security",
-                                 adresses=["10.33.220.10"], noeud={"name": "bx-it-graylog-vm"},
+    raisons = drill.motifs_refus(env=dict(PROD_ENV), hostname="siem-prod", fqdn="siem-prod.corp.example",
+                                 adresses=["10.0.2.99"], noeud={"name": "siem-prod"},
                                  index=[{"index": "omni-winsec_120", "docs": 735_488_623, "octets": 1 << 40}])
     assert len(raisons) == 5
 
 
 def test_ip_output_parsing():
     sortie = ("1: lo    inet 127.0.0.1/8 scope host lo\n"
-              "2: eno1    inet 10.33.220.10/24 brd 10.33.220.255 scope global eno1\n")
-    assert drill.adresses_ipv4(sortie) == ["10.33.220.10", "127.0.0.1"]
+              "2: eno1    inet 10.0.2.99/24 brd 10.0.2.255 scope global eno1\n")
+    assert drill.adresses_ipv4(sortie) == ["10.0.2.99", "127.0.0.1"]
 
 
 def test_cat_indices_normalisation_tolerates_closed_indices():
@@ -74,7 +78,7 @@ def test_read_only_http_refuses_write_methods():
 
 
 def refus():
-    return {"hote": "bx-it-graylog-vm", "raisons_refus": ["nom d'hôte de production"], "accepte": False}
+    return {"hote": "siem-prod", "raisons_refus": ["nom d'hôte de production"], "accepte": False}
 
 
 def test_execution_is_refused_before_any_write(monkeypatch, tmp_path):
@@ -110,7 +114,7 @@ def test_lab_fixture_commands_reuse_the_integration_guard(monkeypatch, tmp_path)
 SERVER_CONF = """# commentaire
 http_bind_address = 127.0.0.1:9000
 http_enable_tls = true
-http_external_uri = https://bx-it-graylog-vm.omnitech.security/
+http_external_uri = https://siem-prod.corp.example/
 transport_email_enabled = true
 mongodb_uri = mongodb://ancien:dummy-old@127.0.0.1:27017/graylog
 mongodb_uri = mongodb://graylog:dummy%2Fvalue@127.0.0.1:27017/graylog?authSource=admin&replicaSet=rs0
@@ -147,8 +151,11 @@ def test_local_graylog_address(proprietes, url):
 
 
 def test_production_archive_detection_requires_network_isolation_proof():
-    assert drill.archive_de_production(drill.lire_proprietes(SERVER_CONF))
-    assert not drill.archive_de_production({"http_external_uri": "https://siem.lab.test/"})
+    assert drill.archive_de_production(drill.lire_proprietes(SERVER_CONF), PROD)
+    assert not drill.archive_de_production({"http_external_uri": "https://siem.lab.test/"}, PROD)
+    # production non décrite : toute archive est traitée comme une archive de production
+    vide = drill.identifiants_production({"OMNI_RESTORE_DRILL_CONFIG": "/nonexistent"})
+    assert drill.archive_de_production({"http_external_uri": "https://siem.lab.test/"}, vide)
 
 
 def test_required_members_follow_the_backup_restorability_check():

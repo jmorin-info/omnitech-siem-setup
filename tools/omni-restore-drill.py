@@ -40,11 +40,30 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = 1
 GARDE_ENV = "OMNI_RESTORE_DRILL_ISOLATED"
-PRODUCTION_HOTES = frozenset({"bx-it-graylog-vm"})
-PRODUCTION_ADRESSES = frozenset({"10.33.220.10"})
-# Domaines dont la présence dans server.conf signale une archive de production :
-# l'exercice exige alors la preuve que la VM ne joint pas le réseau de production.
-PRODUCTION_DOMAINES = ("omnitech.security", "omnitech-security.fr")
+# Identifiants du site de production, propres au site : variables OMNI_RESTORE_DRILL_PRODUCTION_HOSTS,
+# _ADDRESSES et _DOMAINS (listes séparées par des virgules), sinon /etc/omni-siem/restore-drill.json
+# (production_hosts, production_addresses, production_domains ; autre chemin : OMNI_RESTORE_DRILL_CONFIG).
+# Sans les trois listes, l'exercice refuse de tourner. Un domaine présent dans le server.conf d'une archive
+# signale une archive de production : l'exercice exige alors la preuve que la VM ne joint pas ce réseau.
+CONFIG_GARDE = "/etc/omni-siem/restore-drill.json"
+
+
+def identifiants_production(env, fichier=None):
+    """{"hotes", "adresses", "domaines"} du site de production (valeurs en minuscules)."""
+    try:
+        doc = json.loads(Path(fichier or env.get("OMNI_RESTORE_DRILL_CONFIG") or CONFIG_GARDE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = {}
+    doc = doc if isinstance(doc, dict) else {}
+
+    def liste(cle_env, cle_doc):
+        brut = env.get(cle_env)
+        valeurs = brut.split(",") if brut else (doc.get(cle_doc) or [])
+        return {str(v).strip().lower().rstrip(".") for v in valeurs if str(v).strip()}
+
+    return {"hotes": frozenset(h.split(".")[0] for h in liste("OMNI_RESTORE_DRILL_PRODUCTION_HOSTS", "production_hosts")),
+            "adresses": frozenset(liste("OMNI_RESTORE_DRILL_PRODUCTION_ADDRESSES", "production_addresses")),
+            "domaines": tuple(sorted(liste("OMNI_RESTORE_DRILL_PRODUCTION_DOMAINS", "production_domains")))}
 SEUIL_DOCS = 1_000_000
 SEUIL_OCTETS = 1 << 30
 OPENSEARCH = "http://127.0.0.1:9200"
@@ -125,20 +144,26 @@ def index_depuis_cat(lignes):
     return resultat
 
 
-def motifs_refus(*, env, hostname, fqdn, adresses, noeud, index, seuil_docs=SEUIL_DOCS, seuil_octets=SEUIL_OCTETS):
+def motifs_refus(*, env, hostname, fqdn, adresses, noeud, index, seuil_docs=SEUIL_DOCS, seuil_octets=SEUIL_OCTETS,
+                 production=None):
     """Raisons de refuser l'exercice ; liste vide = hôte acceptable."""
     raisons = []
+    prod = production or identifiants_production(env)
     if env.get(GARDE_ENV) != "1":
         raisons.append(f"variable de garde {GARDE_ENV}=1 absente")
+    manquants = [cle for cle in ("hotes", "adresses", "domaines") if not prod[cle]]
+    if manquants:
+        raisons.append("identifiants de production non déclarés (" + ", ".join(manquants)
+                       + ") : OMNI_RESTORE_DRILL_PRODUCTION_HOSTS/_ADDRESSES/_DOMAINS ou " + CONFIG_GARDE)
     noms = {str(n).lower().rstrip(".").split(".")[0] for n in (hostname, fqdn) if n}
-    if noms & PRODUCTION_HOTES:
+    if noms & prod["hotes"]:
         raisons.append("nom d'hôte de production")
-    if set(adresses or ()) & PRODUCTION_ADRESSES:
+    if set(adresses or ()) & prod["adresses"]:
         raisons.append("adresse IP de production présente sur l'hôte")
     if noeud is None:
         raisons.append("OpenSearch local injoignable : contrôle des index impossible")
     else:
-        if str(noeud.get("name", "")).lower() in PRODUCTION_HOTES:
+        if str(noeud.get("name", "")).lower() in prod["hotes"]:
             raisons.append("nœud OpenSearch de production")
         utiles = [i for i in index if not i["index"].startswith(".")]
         docs = sum(i["docs"] for i in utiles)
@@ -195,10 +220,13 @@ def adresse_graylog(proprietes):
     return f"{schema}://{hote}:{port or 9000}/api"
 
 
-def archive_de_production(proprietes):
+def archive_de_production(proprietes, production=None):
+    prod = production or identifiants_production(os.environ)
+    if not prod["hotes"] or not prod["domaines"]:
+        return True  # production non décrite : l'archive est traitée comme une archive de production
     for cle in ("http_external_uri", "http_publish_uri"):
         hote = (urllib.parse.urlsplit(proprietes.get(cle, "")).hostname or "").lower()
-        if hote.split(".")[0] in PRODUCTION_HOTES or hote.endswith(PRODUCTION_DOMAINES):
+        if hote.split(".")[0] in prod["hotes"] or hote.endswith(prod["domaines"]):
             return True
     return False
 

@@ -28,6 +28,8 @@ def load_env(path="/opt/omni-siem/repository/00-vars.env"):
     except OSError: pass
     return env
 ENV = load_env()
+# Libellé des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME, de 00-vars.env).
+SIEM_TITRE = ("SIEM " + (ENV.get("SITE_LABEL") or ENV.get("SITE_NAME") or "")).strip()
 
 def es(idx, body):
     req = urllib.request.Request(f"{OS_URL}/{idx}/_search", data=json.dumps(body).encode(),
@@ -227,7 +229,7 @@ def build_html(d, period):
   </table></div>
 </div></section>
 
-<footer>Document genere automatiquement par le SIEM OMNITECH &middot; CONFIDENTIEL &middot; Imprimer &gt; Enregistrer au format PDF</footer>
+<footer>Document genere automatiquement par le {SIEM_TITRE} &middot; CONFIDENTIEL &middot; Imprimer &gt; Enregistrer au format PDF</footer>
 </div></body></html>"""
 
 MOIS_FR = ["", "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet",

@@ -48,6 +48,8 @@ api_locale(){
 API_LOCALE="$(api_locale)"
 MAIL_A="$(site_var OMS_MAJ_MAIL_TO)"; [ -n "$MAIL_A" ] || MAIL_A="$(site_var ALERT_EMAIL)"
 MAIL_DE="$(site_var SMTP_FROM)"
+# Libelle des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME, de 00-vars.env).
+ETIQ="$(site_var SITE_LABEL)"; [ -n "$ETIQ" ] || ETIQ="$(site_var SITE_NAME)"; SIEM_TITRE="SIEM${ETIQ:+ $ETIQ}"
 SMTP=""; SMTP_HOTE="$(site_var SMTP_RELAY)"; SMTP_PORT_SITE="$(site_var SMTP_PORT)"
 [ -n "$SMTP_HOTE" ] && SMTP="smtp://${SMTP_HOTE}:${SMTP_PORT_SITE:-25}"
 case "$(site_var SMTP_STARTTLS)" in
@@ -63,7 +65,7 @@ RAPPORT="$ETAT/rapport-en-cours.txt"
 log(){ echo "$(date '+%F %T') $*" | tee -a "$JOURNAL" >> "$RAPPORT"; }
 envoyer_mail(){ # $1 = objet
   local f; f=$(mktemp)
-  { echo "From: SIEM OMNITECH <$MAIL_DE>"; echo "To: $MAIL_A"; echo "Subject: [SIEM OMNITECH] $1"
+  { echo "From: $SIEM_TITRE <$MAIL_DE>"; echo "To: $MAIL_A"; echo "Subject: [$SIEM_TITRE] $1"
     echo "Content-Type: text/plain; charset=UTF-8"; echo; cat "$RAPPORT"; } > "$f"
   if [ -n "$SMTP" ] && [ -n "$MAIL_A" ] && [ -n "$MAIL_DE" ]; then
     curl -s "${CURL_TLS[@]}" --max-time 30 --url "$SMTP" --mail-from "$MAIL_DE" --mail-rcpt "$MAIL_A" --upload-file "$f" || log "ATTENTION : envoi du mail impossible"

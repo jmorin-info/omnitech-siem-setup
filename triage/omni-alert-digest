@@ -289,7 +289,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
         f'<tr><td align="center"><table width="640" cellpadding="0" cellspacing="0" '
         f'style="background:#fff;border:1px solid {LINE};border-radius:10px;border-top:3px solid #101828;overflow:hidden">'
         f'<tr><td style="padding:24px 32px 0">'
-        f'<div style="font-size:11px;letter-spacing:1.5px;color:{LAB};text-transform:uppercase">SIEM OMNITECH &middot; SOC</div>'
+        f'<div style="font-size:11px;letter-spacing:1.5px;color:{LAB};text-transform:uppercase">{SIEM_TITRE} &middot; SOC</div>'
         f'<div style="font-size:20px;font-weight:600;color:{INK};margin-top:8px">Récapitulatif des alertes retenues</div>'
         f'<div style="font-size:12px;color:{MUT};margin-top:4px">{esc(since_txt)}</div></td></tr>'
         f'<tr><td style="padding:16px 32px 0"><table cellpadding="0" cellspacing="0"><tr>'
@@ -306,7 +306,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
         f'Les signaux écartés comme faux positifs en sont volontairement absents ; le détail complet reste en console.</div>'
         f'</td></tr></table></td></tr></table></body>')
 
-    txt = [f"SIEM OMNITECH - Recapitulatif des alertes retenues", since_txt, "",
+    txt = [f"{SIEM_TITRE} - Recapitulatif des alertes retenues", since_txt, "",
            f"{n} alerte(s) retenue(s) | {crit} critique(s) | {len(by_title)} detection(s) | {len(by_entity)} entite(s)",
            f"{trend} | {dropped} signal(aux) ecarte(s) ({taux} % du volume traite)", ""]
     if chains:
@@ -339,6 +339,14 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
 # =============================================================================
 sys.path.insert(0, os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"))
 import omni_smtp  # noqa: E402  messagerie du site (00-vars.env), aucun relais implicite
+# Libellé des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME ; 00-vars.env, surchargé par
+# l'environnement du robot).
+try:
+    _SITE = omni_smtp.read_env(os.environ.get("OMNI_SITE_VARS") or "/opt/omni-siem/repository/00-vars.env")
+except Exception:  # noqa: BLE001 - libellé générique si le fichier de site est illisible
+    _SITE = {}
+_SITE = {**_SITE, **{k: v for k, v in E.items() if k in ("SITE_LABEL", "SITE_NAME") and v}}
+SIEM_TITRE = ("SIEM " + (_SITE.get("SITE_LABEL") or _SITE.get("SITE_NAME") or "")).strip()
 try:
     import omni_mail_v3 as M3
 except Exception as _ex:
@@ -709,7 +717,7 @@ def main():
                                 + esc("\n".join(_t5).strip()) + f'</pre></td></tr><tr><td style="padding:20px 32px 0"><a href="{SOC}"', 1)
     except Exception as ex:
         print(f"[v5] texte v5 en echec ({ex!r})", file=sys.stderr)
-    sujet = f"{E.get('SMTP_SUBJECT_PREFIX','[SIEM OMNITECH]')} Récapitulatif - {len(rows)} alerte(s) retenue(s)"
+    sujet = f"{E.get('SMTP_SUBJECT_PREFIX', '[' + SIEM_TITRE + ']')} Récapitulatif - {len(rows)} alerte(s) retenue(s)"
     if M3 is not None and E.get("OMNI_MAIL_CHARTE", "v3").lower() != "v2":   # v4 : charte v3
         try:
             sujet, html = render_v3(rows, hours, since_txt, prev_rows, dropped)

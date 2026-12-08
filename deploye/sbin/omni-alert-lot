@@ -73,6 +73,14 @@ def card(i, a):
 # =============================================================================
 sys.path.insert(0, os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"))
 import omni_smtp  # noqa: E402  messagerie du site (00-vars.env), aucun relais implicite
+# Libellé des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME ; 00-vars.env, surchargé par
+# l'environnement du robot).
+try:
+    _SITE = omni_smtp.read_env(os.environ.get("OMNI_SITE_VARS") or "/opt/omni-siem/repository/00-vars.env")
+except Exception:  # noqa: BLE001 - libellé générique si le fichier de site est illisible
+    _SITE = {}
+_SITE = {**_SITE, **{k: v for k, v in E.items() if k in ("SITE_LABEL", "SITE_NAME") and v}}
+SIEM_TITRE = ("SIEM " + (_SITE.get("SITE_LABEL") or _SITE.get("SITE_NAME") or "")).strip()
 CFG = omni_smtp.settings(E, to="LOT_RECIPIENTS")
 try:
     import omni_mail_v3 as M3
@@ -200,7 +208,7 @@ def main():
     n = len(items); titres = {}
     for a in items: titres[a.get("titre", "")] = titres.get(a.get("titre", ""), 0) + 1
     top = ", ".join(t for t, _ in sorted(titres.items(), key=lambda x: -x[1])[:2])
-    pfx = E.get("SMTP_SUBJECT_PREFIX", "[SIEM OMNITECH]")
+    pfx = E.get("SMTP_SUBJECT_PREFIX", f"[{SIEM_TITRE}]")
     subj = f"{pfx} [ÉLEVÉ] {n} alerte(s) à qualifier — {top}" + (" …" if len(titres) > 2 else "")
     synth = "".join(f'<tr><td style="padding:3px 0;font-size:12.5px;color:{BODY}"><b style="color:{INK}">{c}×</b>&nbsp; {esc(t)}</td></tr>'
                     for t, c in sorted(titres.items(), key=lambda x: -x[1]))
@@ -210,7 +218,7 @@ def main():
     page = (f'<!doctype html><html><body style="margin:0;background:{BG};font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">'
             f'<table width="100%" cellpadding="0" cellspacing="0" style="background:{BG};padding:24px 10px"><tr><td align="center">'
             f'<table width="640" cellpadding="0" cellspacing="0" style="max-width:640px;background:#fff;border:1px solid #e8eaed;border-top:3px solid {AMB};border-radius:12px;overflow:hidden">'
-            f'<tr><td style="padding:24px 32px 6px"><div style="font-size:11px;letter-spacing:1.5px;color:{LAB};text-transform:uppercase">SIEM OMNITECH · SOC</div>'
+            f'<tr><td style="padding:24px 32px 6px"><div style="font-size:11px;letter-spacing:1.5px;color:{LAB};text-transform:uppercase">{SIEM_TITRE} · SOC</div>'
             f'<div style="font-size:12px;font-weight:600;color:{AMB};text-transform:uppercase;margin-top:10px">Élevé — à qualifier</div>'
             f'<div style="font-size:20px;font-weight:600;color:{INK};margin-top:4px">{n} alerte(s) de la dernière heure</div>'
             f'<div style="font-size:12.5px;color:{MUT};margin-top:6px">Regroupées pour limiter les interruptions. Les alertes CRITIQUES '

@@ -237,6 +237,17 @@ def siem_hostname(site: dict | None = None) -> str:
     return site.get("SIEM_HOSTNAME") or socket.gethostname().split(".")[0]
 
 
+def site_label(site: dict | None = None) -> str:
+    """Site name shown in mails and reports: SITE_LABEL, else SITE_NAME, else empty."""
+    site = load_site() if site is None else site
+    return (site.get("SITE_LABEL") or site.get("SITE_NAME") or "").strip()
+
+
+def siem_title(site: dict | None = None) -> str:
+    """« SIEM <label> », or « SIEM » when the site has no label."""
+    return ("SIEM " + site_label(site)).strip()
+
+
 # ----------------------------------------------------------------------------- storage
 class DataVolume(NamedTuple):
     path: str            # DATA_MOUNT (default /data)

@@ -63,6 +63,8 @@ site_var(){ # site_var CLE -> valeur dans le fichier de site (sans expansion)
 MAIL_A="$(site_var OMS_MAJ_MAIL_TO)"; [ -n "$MAIL_A" ] || MAIL_A="$(site_var ALERT_EMAIL)"
 HOTE_GELF="$(site_var SIEM_HOSTNAME)"; case "$HOTE_GELF" in ''|*'$'*) HOTE_GELF="$(hostname -s)" ;; esac
 MAIL_DE="$(site_var SMTP_FROM)"
+# Libelle des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME, de 00-vars.env).
+ETIQ="$(site_var SITE_LABEL)"; [ -n "$ETIQ" ] || ETIQ="$(site_var SITE_NAME)"; SIEM_TITRE="SIEM${ETIQ:+ $ETIQ}"
 SMTP=""; SMTP_HOTE="$(site_var SMTP_RELAY)"; SMTP_PORT_SITE="$(site_var SMTP_PORT)"
 [ -n "$SMTP_HOTE" ] && SMTP="smtp://${SMTP_HOTE}:${SMTP_PORT_SITE:-25}"
 case "$(site_var SMTP_STARTTLS)" in
@@ -89,8 +91,8 @@ alerte(){ # $1 objet, $2 texte
   log "ALERTE : $1 - $2"
   [ -n "$SMTP" ] && [ -n "$MAIL_A" ] && [ -n "$MAIL_DE" ] || { log "messagerie du site non configuree : pas de mail"; return 0; }
   local f; f=$(mktemp)
-  printf 'From: SIEM OMNITECH <%s>\nTo: %s\nSubject: [SIEM OMNITECH] Snapshots OpenSearch : %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n\nJournal : %s (serveur %s)\n' \
-    "$MAIL_DE" "$MAIL_A" "$1" "$2" "$JOURNAL" "$(hostname)" > "$f"
+  printf 'From: %s <%s>\nTo: %s\nSubject: [%s] Snapshots OpenSearch : %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n\nJournal : %s (serveur %s)\n' \
+    "$SIEM_TITRE" "$MAIL_DE" "$MAIL_A" "$SIEM_TITRE" "$1" "$2" "$JOURNAL" "$(hostname)" > "$f"
   curl -s "${CURL_TLS[@]}" --max-time 30 --url "$SMTP" --mail-from "$MAIL_DE" --mail-rcpt "$MAIL_A" --upload-file "$f" >/dev/null || log "envoi du mail impossible"
   rm -f "$f"
 }
