@@ -221,7 +221,7 @@ def phase_preflight(args: argparse.Namespace) -> int:
     worst = rep.worst()
     print(f"\n  Bilan preflight : {worst}")
     if worst == "FAIL":
-        print("  -> Blocages a lever avant la Phase 0 (voir seal/docs/RECON.md, section Blocages).")
+        print("  -> Blocages a lever avant la Phase 0 (voir le rapport de reconnaissance du site, hors depot).")
         return 1
     return 0
 
@@ -324,7 +324,7 @@ def phase_recon(args: argparse.Namespace) -> int:
     with open(args.recon_out, "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False, indent=2, default=str)
     print(f"\n  Sortie brute (gitignore) : {args.recon_out}")
-    print("  -> Consolider dans seal/docs/RECON.md et FAIRE VALIDER avant la Phase 1.")
+    print("  -> Consolider dans le rapport de reconnaissance du site (hors depot) et FAIRE VALIDER avant la Phase 1.")
     return 0
 
 

@@ -4,10 +4,10 @@ import subprocess
 
 GROUPS = {
     "core": ("Socle Graylog / OpenSearch / MongoDB", "Installation neuve automatisée", "docs/installation.md"),
-    "console": ("Console SOC, PWA et backend", "Publication et réparation automatisées", "docs/CONSOLE-DEPLOIEMENT.md"),
+    "console": ("Console SOC, PWA et backend", "Publication et réparation automatisées", "docs/soc-console.md"),
     "modules": ("WatchGuard / UniFi / Palo Alto", "Plan et installation explicite ; préversion", "docs/modules.md"),
     "updates": ("Versions et mises à jour", "Code seulement ; migrations séparées", "docs/updating.md"),
-    "analytics": ("ML, XDR, graphe et triage", "Configuration et recette du site nécessaires", "docs/ALERTING-AND-TRIAGE.md"),
+    "analytics": ("ML, XDR, graphe et triage", "Configuration et recette du site nécessaires", "docs/triage-and-alerting.md"),
     "collectors": ("Agents, pare-feu et collecteurs", "Identifiants et configuration côté sources nécessaires", "docs/agent-kit.md"),
     "seal": ("Contrôle d'accès physique SEAL", "SQL et droits du site nécessaires", "seal/README.md"),
     "runtime": ("Robots, services et état déployé", "Inventaire ; aucune activation globale implicite", "docs/platform-operations.md"),

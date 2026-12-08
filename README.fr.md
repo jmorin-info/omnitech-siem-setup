@@ -47,11 +47,14 @@ Ubuntu 26.04 est expérimental.
 
 | Besoin | Guide (en anglais) |
 |---|---|
-| Comprendre l'ensemble | [Architecture](docs/architecture.md) |
-| Installer un site | [Installation](docs/installation.md), [Configuration du site](docs/site-configuration.md) |
+| Comprendre l'ensemble | [Architecture](docs/architecture.md), [Compatibilité](docs/compatibility.md) |
+| Installer un site | [Installation](docs/installation.md), [Configuration du site](docs/site-configuration.md), [Kit d'agents](docs/agent-kit.md) |
 | Ajouter une intégration | [Modules d'intégration](docs/modules.md) |
-| Exploiter la plateforme | [Exploitation](docs/platform-operations.md), [Mises à jour](docs/updating.md) |
-| Traiter les alertes | [Console SOC](docs/soc-console.md), [Tri et alertes](docs/triage-and-alerting.md) |
+| Exploiter la plateforme | [Exploitation](docs/platform-operations.md), [Sauvegarde et restauration](docs/backup-and-restore.md), [Mises à jour](docs/updating.md) |
+| Détecter | [Détections](docs/detections.md), [Renseignement sur les menaces](docs/threat-intelligence.md), [Tri et alertes](docs/triage-and-alerting.md) |
+| Traiter les alertes | [Console SOC](docs/soc-console.md), [Tableaux de bord](docs/dashboards.md), [Chemins d'attaque](docs/attack-paths.md) |
+| Répondre | [Réponse et SOAR](docs/response-and-soar.md), [Interactions SOC](docs/soc-interactions.md) |
 | Sécurité | [Modèle de sécurité](docs/security-model.md), [Signaler une vulnérabilité](SECURITY.md) |
+| Tout le reste | [Centre de documentation](docs/README.md) : dépannage, tests, glossaire |
 
 Licence : [GNU GPL v3](LICENSE).

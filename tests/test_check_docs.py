@@ -44,6 +44,7 @@ def run(tool, tmp_path, monkeypatch, denylist=""):
 
 def test_clean_tree_passes_and_planned_pages_are_warnings(tmp_path, monkeypatch):
     tool = load_tool()
+    monkeypatch.setattr(tool.links, "PLANNED", {"docs/soc-console.md"})
     errors, warnings = run(tool, tree(tmp_path, base_files()), monkeypatch)
     assert errors == []
     assert any("soc-console.md" in w for w in warnings)
@@ -91,8 +92,16 @@ def test_legacy_documents_only_produce_warnings(tmp_path, monkeypatch):
     files = base_files()
     files["docs/detection/OLD.md"] = "# Ancien\n\nLes règles sont dans le dépôt et pour les analystes. " * 20 + "\n```\nx\n```\n"
     tool = load_tool()
+    monkeypatch.setattr(tool, "LEGACY", ("docs/detection/*",))
     errors, warnings = run(tool, tree(tmp_path, files), monkeypatch, denylist="ancien\n")
     assert errors == [] and any("docs/detection/OLD.md" in w for w in warnings)
+
+
+def test_unplanned_missing_page_is_not_a_warning(tmp_path, monkeypatch):
+    tool = load_tool()
+    monkeypatch.setattr(tool.links, "PLANNED", set())
+    _, warnings = run(tool, tree(tmp_path, base_files()), monkeypatch)
+    assert not any("soc-console.md" in w for w in warnings)
 
 
 def test_cli_exit_code(tmp_path, monkeypatch):
@@ -107,3 +116,10 @@ def test_cli_exit_code(tmp_path, monkeypatch):
 def test_repository_documentation_passes():
     errors, _ = load_tool().check(ROOT)
     assert errors == [], "\n".join(errors)
+
+
+def test_repository_has_no_legacy_document_or_pending_page():
+    tool = load_tool()
+    assert tool.LEGACY == () and not tool.links.PLANNED and not tool.links.PLANNED_PREFIXES
+    _, warnings = tool.check(ROOT)
+    assert warnings == [], "\n".join(warnings)

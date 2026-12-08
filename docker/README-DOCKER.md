@@ -1,108 +1,98 @@
-# Docker : socle, console et reprise isolée
+# Docker: core stack, console and isolated recovery
 
-Le bundle démarre Graylog 7.2.2, OpenSearch 2.19.7, MongoDB 8.0.38, la console SOC
-et nginx TLS. Il sert au staging et à la reprise en environnement isolé.
-Il ne remplace pas automatiquement tous les services du déploiement natif.
-La configuration initiale Graylog est vide : importer des Content Packs ou
-restaurer une sauvegarde compatible, puis configurer réellement les sources.
+> A Compose bundle for staging and for recovery in an isolated environment. It does not replace every service of a
+> native installation.
 
-## Démarrage neuf
+The bundle pins Graylog 7.2.2, OpenSearch 2.19.7 and MongoDB 8.0.38, and adds the SOC console and nginx with TLS.
+nginx serves HTTPS, `/soc/`, `/m/` and the console API. A fresh stack has no Graylog configuration: import content
+packs or restore a compatible backup, then configure the real sources. Read the
+[installation guide](../docs/installation.md) before using existing data.
 
-Docker Engine/Compose v2, mémoire suffisante et `vm.max_map_count=262144` sont
-nécessaires. Dimensionner les heaps dans `.env` ; les paramètres d'exemple ne
-constituent pas un dimensionnement de production.
+## Fresh start
+
+Docker Engine with Compose v2, enough memory and `vm.max_map_count=262144` are required. Size the heaps in `.env`;
+the example values are not a production sizing.
 
 ```bash
 cd docker
 cp .env.example .env
 chmod 600 .env
-# Renseigner les secrets et SERVER_NAME.
+# Fill in the secrets, the memory sizing and SERVER_NAME.
 docker compose config --quiet
 bash deploy.sh up
 bash deploy.sh status
 ```
 
-Accès navigateur : `https://<SERVER_NAME>/soc/` et `https://<SERVER_NAME>/`.
-Le certificat provisoire auto-signé doit être remplacé par un certificat approuvé.
-`/soc/` n'existe pas sur le port 9000 : ce port Graylog est publié uniquement sur
-loopback pour le diagnostic. Les ports de collecte publiés sont listés dans
-`docker-compose.yml` ; les restreindre aux sources attendues au niveau de l'hôte.
-MongoDB et OpenSearch ne sont pas publiés vers le réseau externe.
+Open `https://<SERVER_NAME>/soc/` and `https://<SERVER_NAME>/` through nginx on port 443, and replace the temporary
+self-signed certificate with a trusted one. `/soc/` does not exist on port 9000: that Graylog port is published on
+loopback only, for diagnosis. The published input ports are listed in `docker-compose.yml`; restrict them to the
+expected sources at host level. MongoDB and OpenSearch are not published outside the container network.
 
-La console écrit sa configuration privée dans `/app/data`. L'API Graylog utilise
-HTTP dans le réseau Docker interne, avec une option explicite limitée au nom de
-service `graylog` ; le navigateur utilise HTTPS. Ne pas exposer ce réseau interne.
-Les secrets `.env` et leurs variantes fichiers ne doivent pas être versionnés.
+The console writes its private configuration to `/app/data`. It calls the Graylog API over HTTP inside the internal
+Docker network, through an explicit option limited to the `graylog` service name; browsers always use HTTPS. Never
+expose the internal network, and never commit `.env` or its file-backed variants.
 
-## Périmètre
+## Scope
 
-| Élément | Traitement |
+| Item | How it is provided |
 |---|---|
-| Socle Graylog/OpenSearch/MongoDB, nginx, console/PWA | Services de base Compose |
-| Streams, pipelines, dashboards et détections | Import de packs ou restauration de configuration compatible |
-| TLS des inputs | Certificats et clés dans `certs/` aux chemins attendus par leur configuration |
-| GeoIP | Bases MMDB dans `geoip/`, si les traitements activés les utilisent |
-| XDR | Profil `analytics` explicite, configuration propre au site |
-| ML, graphe, triage, robots, M365/SEAL et autres collecteurs | Extensions distinctes, non fournies par le simple `up` |
-| Logs historiques OpenSearch | Restauration de snapshots distincte du dump MongoDB |
+| Graylog, OpenSearch, MongoDB, nginx, console and PWA | Base Compose services |
+| Streams, pipelines, dashboards and detections | Content-pack import or restore of a compatible configuration |
+| Input TLS | Certificates and keys in `certs/`, at the paths their configuration expects |
+| GeoIP | MMDB databases in `geoip/`, when the enabled processing uses them |
+| XDR correlation | Explicit `analytics` profile with a site configuration |
+| ML, attack graph, triage, robots, Microsoft 365, SEAL and other collectors | Separate extensions, not started by `up` |
+| OpenSearch log history | Snapshot restore, separate from the MongoDB dump |
 
-Le profil XDR exige les bons identifiants de streams et paramètres du site :
+The XDR profile needs a site YAML file with the correct stream identifiers:
 
 ```bash
-# Après préparation d'un fichier YAML du site :
-OMS_CONFIG_HOST=/chemin/du/site-xdr.yaml OMS_CONFIG_FILE=/app/site-config.yaml \
+# After preparing the site YAML file:
+OMS_CONFIG_HOST=/path/to/site-xdr.yaml OMS_CONFIG_FILE=/app/site-config.yaml \
   docker compose --profile analytics up -d
 ```
 
-Les modules WatchGuard/UniFi/Palo Alto sont décrits dans
-[INTEGRATIONS-MODULAIRES.md](../docs/modules.md). Leurs nouveaux ports
-UDP doivent être publiés dans Compose et autorisés au pare-feu ; ils ne sont pas
-ouverts implicitement par l'import du pack. Le bind de l'input doit correspondre
-au conteneur (`0.0.0.0` pour recevoir le trafic publié).
+The WatchGuard, UniFi and Palo Alto modules are described in [Integration modules](../docs/modules.md). Their UDP
+ports must be published in Compose and allowed by the firewall; importing the pack does not open them. The input bind
+address must match the container (`0.0.0.0` to receive published traffic).
 
-## Versions existantes et restauration
+## Existing versions and restore
 
-`deploy.sh up` refuse les conteneurs MongoDB hors série 8.0, Graylog hors série 7.2
-et les anciens volumes Mongo orphelins non identifiés. Ne pas contourner ce garde-fou
-par `compose up` sur d'anciennes données : utiliser une migration préparée.
-La procédure de [mise à jour du code](../docs/updating.md) ne migre pas les bases.
+`deploy.sh up` refuses MongoDB containers outside series 8.0, Graylog outside series 7.2 and unidentified orphan
+MongoDB volumes. Do not bypass these guards with `docker compose up` on old data: prepare a migration. Code
+[updates](../docs/updating.md) never migrate databases.
 
-Une restauration remplace la configuration Graylog. Utiliser un environnement
-isolé et vérifier les versions de la sauvegarde, les certificats, les chemins,
-les notifications et les connecteurs avant sa mise en réseau. Le `password_secret`
-Graylog doit correspondre à la sauvegarde pour relire les secrets chiffrés stockés
-en base ; une valeur neuve ne remplace pas ce secret d'origine.
+A restore replaces the Graylog configuration. Use an isolated environment and review the backup versions,
+certificates, paths, notifications and connectors before connecting it to real sources. Keep the original Graylog
+`password_secret`: it decrypts the credentials stored in the database, and a new value cannot replace it.
 
 ```bash
 CONFIRM_RESTORE=YES SOURCE_MONGODB_SERIES=8.0 SOURCE_GRAYLOG_SERIES=7.2 \
-  bash deploy.sh restore /chemin/omni-siem-config_DATE.tar.gz.enc
+  bash deploy.sh restore /path/to/omni-siem-config_DATE.tar.gz.enc
 ```
 
-Les lookups restaurés sont conservés dans `runtime-lookups/` (hors Git), puis
-montés en lecture seule. Un dump MongoDB ne restaure ni les logs OpenSearch ni
-les états locaux de tous les robots. La copie des collections ne prouve donc pas
-à elle seule une reprise opérationnelle. Tester une vraie restauration complète.
+Restored lookups are kept in `runtime-lookups/` (ignored by Git) and mounted read-only. A MongoDB dump restores
+neither the OpenSearch logs nor the local state of every robot, so a successful import does not prove an operational
+recovery: test a complete restore. See [Backup and restore](../docs/backup-and-restore.md).
 
-## Diagnostic et secrets fichiers
+## Diagnosis and file-backed secrets
 
 ```bash
 bash deploy.sh logs console
 bash deploy.sh logs nginx
 bash deploy.sh logs graylog
-bash deploy.sh down  # arrête les conteneurs ; conserve les volumes
+bash deploy.sh down  # stops the containers and keeps the volumes
 ```
 
-Pour une configuration avec secrets fichiers :
+With file-backed secrets:
 
 ```bash
 bash gen-secrets.sh
-# Placer les valeurs non vides requises par Compose dans .env, puis :
+# Put the non-empty values Compose still requires in .env, then:
 docker compose -f docker-compose.yml -f docker-compose.secrets.yml config --quiet
 docker compose -f docker-compose.yml -f docker-compose.secrets.yml up -d
 ```
 
-Vérifier `/soc/`, ses scripts et `/m/api/` selon
-[CONSOLE-DEPLOIEMENT.md](../docs/CONSOLE-DEPLOIEMENT.md). Les scripts natifs qui
-modifient nginx/systemd ne s'appliquent pas à ce bundle. La syntaxe Compose et
-l'entrypoint sont testés ; un démarrage complet avec Docker et une recette sur
-les équipements restent à réaliser sur la cible.
+Check `/soc/`, its scripts and `/m/api/` as described in [SOC console troubleshooting](../docs/soc-console.md#troubleshooting).
+The native scripts that change nginx or systemd do not apply to this bundle. The Compose syntax and the console
+entrypoint are tested; a full Docker start and an acceptance test with real devices remain to be done on the target.

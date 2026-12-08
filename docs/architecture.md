@@ -153,6 +153,7 @@ An event follows the same path whatever its origin:
 | `omni-alert-triage` | `127.0.0.1:8089` | Alert scoring, correlation, false-positive suppression, mail rendering | [Triage and alerting](triage-and-alerting.md) |
 | `omni-soar` | `127.0.0.1:8088` | Blocklist webhook with exclusions, limits and expiry | [Response and SOAR](response-and-soar.md) |
 | `omni-mobile-api` | `127.0.0.1:8090` | Backend of the SOC console (`/m/api/`) | [SOC console](soc-console.md) |
+| `omni-v5-reponse` | `127.0.0.1:8091` | Graduated response and SOC interactions (`/m/reponse/`), simulation by default | [Response and SOAR](response-and-soar.md) |
 | `omni-*-fetch`, `omni-*-correl*` | timers | Module collectors and correlators | [Integration modules](modules.md) |
 | `omni-ueba-*`, `omni-ndr-*`, `omni-geo-flux` | timers | Behavioral analytics robots | [Detections](detections.md) |
 | `omni-ti-feeds`, `omni-v5-ti-fetch`, `omni-leak-*` | timers | Threat intelligence and leak monitoring | [Threat intelligence](threat-intelligence.md) |
@@ -203,7 +204,7 @@ Loopback-only listeners, never exposed:
 | `127.0.0.1:9000` | Graylog API and UI (behind nginx) |
 | `127.0.0.1:9200` | OpenSearch |
 | `127.0.0.1:27017` | MongoDB (replica set `rs0`) |
-| `127.0.0.1:8088` / `8089` / `8090` | `omni-soar` / `omni-alert-triage` / `omni-mobile-api` |
+| `127.0.0.1:8088` / `8089` / `8090` / `8091` | `omni-soar` / `omni-alert-triage` / `omni-mobile-api` / `omni-v5-reponse` |
 | `127.0.0.1:12201` | GELF input used by collectors and robots |
 | `127.0.0.1:12202` | GELF TCP input of the optional Logstash relay |
 

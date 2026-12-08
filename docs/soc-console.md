@@ -16,6 +16,8 @@
 - [How it works](#how-it-works)
 - [Pages](#pages)
 - [Analyst workflows](#analyst-workflows)
+- [Site pages and widgets](#site-pages-and-widgets)
+- [SOC indicators](#soc-indicators)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Installable app and offline use](#installable-app-and-offline-use)
 - [Authentication and roles](#authentication-and-roles)
@@ -140,6 +142,79 @@ Click any entity chip. The entity file opens with risk score and factors, a unif
 
 Start the day on **Overview**: the *To handle* strip lists exactly what is pending. Then check **Health & Collection** for silent sources, and **Attack paths** weekly for new tiering violations.
 
+## Site pages and widgets
+
+The **Modules** page (section **Visibility**) lets SOC administrators compose views from logs the site already collects. The settings belong to the site: they live outside the repository, in `SOC_MODULES_DIR/config.json` (`/var/lib/omni-mobile/modules/config.json` by default), and a code update never replaces them.
+
+### Create a page
+
+1. Sign in as a SOC administrator and open **Modules** > **Configure pages and widgets**.
+2. Choose **Create a page**, or a preset: **WatchGuard**, **UniFi**, **Palo Alto** or **Vulnerabilities**. A preset prepares widgets; it installs neither a collector nor a content pack.
+3. Give a title and a description, then choose the time range (1 to 30 days) and the **minimum role**. A new page is visible to administrators only by default.
+4. Select at least one **Graylog stream** from the server list.
+5. Review the optional filters: normalized sources (`event_source`), integration identifiers (`omni_integration_id`) and an extra Lucene expression. They narrow the stream scope; they never widen it.
+6. Add, rename, remove or reorder widgets, and link one or more native **Graylog dashboards**. Presets propose every catalog dashboard whose name matches the product.
+7. Enter a reason, click **Simulate the change**, review the result, then **Publish these settings**.
+
+The simulation validates the configuration and shows the change; it does not prove that logs match the filters. With `SOC_ADMIN_DRY_RUN=1`, publishing changes nothing. A concurrent change is refused: reopen the editor to load the latest revision. Writes go through the same controls as the rest of the administration space (role, origin, network, CSRF token, reason, audit log), and every read checks the page's minimum role on the server.
+
+### Widget types
+
+| Type | Result |
+|---|---|
+| Counter | Exact number of messages that match the page filters. |
+| Timeline | Hourly volume up to two days, daily beyond. |
+| Field breakdown | Top values of an aggregatable field (at most 50), with their volumes. |
+| Logs | Latest messages (date, source, content), at most 20. |
+
+A configuration holds at most 20 pages and 12 widgets per page. Every query keeps the selected streams, the time range and the `SOC_LOG_INDICES` scope; partial or failed answers are shown as **unavailable**, never as zero. No script, query URL or arbitrary index can be added to a widget. A text field may need its `keyword` sub-field to be aggregatable.
+
+The catalog reads streams and dashboards with the service token named by `SOC_GRAYLOG_TOKEN_FILE` (at most 100 dashboards). A token limited to event definitions can receive empty lists with HTTP 200: share the relevant streams and dashboards with the service account, read-only, and check the result with that account. A dashboard link opens the native Graylog view; Graylog widgets are not converted into console widgets.
+
+### What happens when a machine is added
+
+The path is: **agent or syslog → Graylog input → normalization → stream and index set → console search and widgets**.
+
+- A new machine that sends to an already selected stream appears in the widgets as soon as its messages are indexed and match the filters.
+- A new stream must be added to the page; a new index prefix must also be allowed in `SOC_LOG_INDICES`.
+- A device that sends nothing is not discovered by widgets: configure its agent or syslog forwarding, and check its reception in Graylog first.
+- Declare the sources whose silence must raise a warning in `SOC_EXPECTED_SOURCES` (see [Expected sources](#expected-sources)); a widget page does not watch silence on its own.
+
+> [!NOTE]
+> Installing a module never publishes a page to users. The administrator chooses the scope and the roles first. The configuration backups of `08-backup.sh` and `30-backup-config.sh` include `/var/lib/omni-mobile`; add a custom `SOC_MODULES_DIR` to the site backup if you move it.
+
+## SOC indicators
+
+The **Indicators** page measures the SOC from data the platform really records, and states what cannot be measured yet. The same computation runs in the console and on the command line: the backend loads `tools/omni-soc-kpi.py` (path in `SOC_KPI_TOOL`) and passes it its own OpenSearch search function.
+
+| Indicator | Source | Definition |
+|---|---|---|
+| Alert volume | `gl-events*`, `alert: true` | Per severity (`priority`), per source stream, per detection and per day; non-alert events counted apart. |
+| MTTD (mean time to detect) | Graylog events | Processing time minus source event time. Exact for single-message detections; for aggregations the delay is bounded by the window (lower and upper bounds). Negative delays (clock drift) are excluded and counted. |
+| Time to take, time to close | `cases.json` (`history[]`, `closed_ts`) | First dated action, and closure, minus the incident time. A *human* value excludes automated actors (`--auto-actor-regex`). |
+| Alert to SOAR block | `event_source: siem_soar` | Block time minus the last alert with the same IP in the previous 24 hours. |
+| False positives | `event_source: alert_triage` | Decisions caused by a false-positive rule; noise below the threshold and language-model rejections are reported apart. |
+| ATT&CK coverage | Event definitions | Techniques cited by **enabled** definitions (identifier or mapped `alert_tag`), techniques without an active definition, active definitions without alerts. |
+
+Durations are reported with count, mean, median, 90th percentile, minimum and maximum. A failed search (timeout, shard failure, missing aggregation) stops the computation: it is never shown as zero.
+
+- **Console.** `GET /m/api/soc-kpi?days=N` (1 to 90, default 30) is restricted to analysts and administrators (readers receive `403`). The result is cached and refreshed in the background. A missing tool answers `503 kpi_unavailable`; a computation error answers `502`. ATT&CK coverage needs `SOC_GRAYLOG_TOKEN_FILE`; without it, coverage is shown as unavailable.
+- **Command line.** The tool is read-only: `_search` requests on OpenSearch, optional `GET` calls to the Graylog API, state files read but never written.
+
+```bash
+cd /opt/omni-siem/repository
+python3 tools/omni-soc-kpi.py --days 30                      # Markdown on standard output
+python3 tools/omni-soc-kpi.py --days 7 --format json         # JSON
+python3 tools/omni-soc-kpi.py --days 30 --graylog-api https://127.0.0.1:9000/api \
+    --graylog-cacert <GRAYLOG_API_CA> --graylog-token-file /etc/omni-mobile/graylog-admin.token \
+    --json-out /tmp/kpi.json --md-out /tmp/kpi.md
+```
+
+Main options: `--opensearch` (default `http://127.0.0.1:9200`), `--log-index` (`omni-*`), `--cases-file`, `--admin-dir`, `--mitre-csv`, `--tz` (`Europe/Paris`), `--since` / `--until`, `--graylog-definitions` / `--graylog-streams` (offline JSON exports instead of API calls).
+
+> [!TIP]
+> Time to take is only meaningful when analysts qualify incidents from the console with their own account: use **Take** in the incident queue, which records a dated *in progress* entry.
+
 ## Keyboard shortcuts
 
 Press <kbd>?</kbd> in the console for the same list.
@@ -260,8 +335,9 @@ Settings are read from `/etc/default/omni-mobile` (path overridable with `MOBILE
 | `SOC_LOG_INDICES` | `omni-*,graylog_*` | Indices searched by the global log search. |
 | `SOC_CASE_WINDOW_DAYS` | `14` | Incident queue window (1–60 days). |
 | `SOC_CASE_MAX` | `500` | Maximum incidents read for the queue (50–2000); the page warns when it truncates. |
+| `SOC_KPI_TOOL` | `<OMNI_REPO_DIR>/tools/omni-soc-kpi.py` | Indicator tool loaded by the **Indicators** page (the native install embeds a copy under `/opt/omni-siem/console/tools/`). |
 | `SOC_KPI_TZ` | `Europe/Paris` | Time zone of the SOC indicators. |
-| `SOC_EXPECTED_SOURCES` | *(built-in list)* | Freshness thresholds as `source:minutes` pairs (one CSV line); sources enabled by the site profile are added. |
+| `SOC_EXPECTED_SOURCES` | *(variable absent: historical list)* | Freshness thresholds as `source:minutes` pairs (one CSV line); an explicitly empty value declares no source. Sources enabled by the site profile are added. See [Expected sources](#expected-sources). |
 | `SOC_ORIGINS` | `SIEM_FQDN`, `SIEM_IP` and the Graylog host | Allowed `Origin` host names for writes. |
 | `SOC_ADMINS` | *(empty)* | Comma-separated Graylog accounts that are always administrators. |
 | `SOC_DEFAULT_ROLE` | `analyste` | Role of authenticated accounts without an explicit role (`analyste` or `lecteur`). |
@@ -291,6 +367,24 @@ Settings are read from `/etc/default/omni-mobile` (path overridable with `MOBILE
 The attack-path artifact is read from `/var/lib/omni-mobile/attack-graph.json`.
 
 ## Operating it
+
+### Install the console on an existing SIEM
+
+A new site gets the console from `sudo bash install.sh --apply`. On an existing SIEM, from an up-to-date checkout:
+
+```bash
+sudo bash tools/install-console.sh   # plan only: routes to add and assets to publish
+sudo bash 71-soc-console.sh          # install missing parts and publish (reads 00-vars.env)
+```
+
+The console is served by nginx on port 443 under `/soc/`; port 9000 serves Graylog only, so a working Graylog page does not mean the console is installed.
+
+- **Assets.** Every public file of `mobile/soc/` is copied to `/var/www/siem-soc` (scripts, libraries, map images, icons, manifest, service worker).
+- **nginx.** Missing routes are added to `/etc/nginx/sites-enabled/graylog` (another vhost: `NGINX_SITE=/path/to/vhost`) inside a managed block, without replacing existing locations or access rules. The previous file is backed up, `nginx -t` validates the change, and the file is restored if validation or reload fails.
+- **Backend.** When `omni-mobile-api` does not exist yet, it is installed under `/opt/omni-siem/console` with a dedicated system account `omni-console`, locally generated secrets and `/etc/default/omni-mobile`. The embedded indicator tool and lookups stay readable even when the initial clone sits in a protected home directory. A managed backend records `backend.json`; a later publication checks its fingerprint, backs up the old code, activates the new one, checks health and restores the old code on failure. A locally modified backend blocks activation.
+- **Existing custom service.** Its code and configuration stay in place. Check `systemctl cat omni-mobile-api`: a repository update does not necessarily change its `ExecStart`.
+
+Authentication uses the existing Graylog accounts; LDAPS is not a prerequisite. A TLS Graylog API needs its FQDN and CA (`SIEM_FQDN`, `GRAYLOG_API_CA`).
 
 ### Deploy or update the console
 
@@ -326,7 +420,70 @@ The attack-path artifact is read from `/var/lib/omni-mobile/attack-graph.json`.
 > [!IMPORTANT]
 > Every front-end change must bump `VERSION` in `mobile/soc/sw.js` and the `?v=` strings in `mobile/soc/index.html`, otherwise installed clients keep the previous shell.
 
-Administrators can also run the whole update from **Administration > Updates**, which adds a plan, candidate tests, automatic rollback on failure and an audit trail.
+Administrators can also run the whole update from **Administration > Updates**, which adds a plan, candidate tests, automatic rollback on failure and an audit trail. The one-click update accepts a backend run from the configured checkout, local port 8090 and the standard web roots `/var/www/siem-soc` and `/var/www/siem-mobile`; a separate application copy, another port or custom aliases block the automatic plan, and the manual procedure above applies. See [Updating](updating.md).
+
+After any publication, check the services, `/soc/`, the assets and the API with the commands of [Troubleshooting](#troubleshooting), accept **Reload**, and, as a SOC administrator, run one simulation in **Modules** and find its trace in **Administration > Log**.
+
+### Set the site identity and the log scope
+
+Edit only the variables you need in `/etc/default/omni-mobile`, then run `sudo systemctl restart omni-mobile-api`. New installations write the site values from `00-vars.env`; an existing file is preserved.
+
+```ini
+SIEM_FQDN=siem.corp.example
+SIEM_IP=192.0.2.10
+SOC_ORIGINS=siem.corp.example,192.0.2.10
+SOC_LOG_INDICES=omni-*,graylog_*
+SOC_ADMINS=alice
+```
+
+- `SIEM_FQDN` and `SIEM_IP` feed the **Deployment** page; no reference-site value is ever used as a fallback.
+- `SOC_ORIGINS` lists the host names or IPs allowed for browser writes, without scheme or path. When the console is also reached through another name (reverse proxy, firewall publication), add it, defaults included, otherwise administration writes are refused ("origin missing or refused" in the audit log).
+- `SOC_ADMINS` must name at least one Graylog account. Without it, nobody sees the administration space, push notifications or SOAR approvals; `omni-deploy verify` warns with `console:administrateurs` and `tools/omni-console-check.py` fails.
+- `SOC_LOG_INDICES` bounds the indices used by search and global views. Patterns need an explicit prefix ending with `-` or `_`; `*`, `_all`, system prefixes and paths are refused. Add the site's own prefixes, for example `omni-*,graylog_*,corp-*`.
+
+In Docker, set `SIEM_IP` and `SOC_LOG_INDICES` in `docker/.env` (`SERVER_NAME` provides the FQDN and the allowed origin), then run `docker compose up -d console`.
+
+### Expected sources
+
+`SOC_EXPECTED_SOURCES` declares the only sources whose silence must be reported, with the maximum delay without logs in minutes:
+
+```ini
+SOC_EXPECTED_SOURCES=watchguard:120,unifi:240,paloalto:120
+```
+
+Names match the `event_source` field (lowercase letter first, then letters, digits, `-` or `_`), each source once, with a whole number of minutes between `1` and `43200`. An invalid value stops the backend at start-up without echoing the value. An explicitly empty value (`SOC_EXPECTED_SOURCES=`) declares no expected source, which is what new native and Docker installations write; a missing variable keeps the historical list for existing sites. Natively, set it in `00-vars.env` before installing, or in `/etc/default/omni-mobile` afterwards; in Docker, in `docker/.env`. The setting watches log arrival only: it creates no input, firewall rule or device configuration.
+
+### Give the console a Graylog service token
+
+The **Detections** tab of the administration space and the **Modules** catalog call the Graylog API with a dedicated token.
+
+1. In Graylog, create a service user (for example `soc-console`) limited to reading and editing event definitions, and share the streams and dashboards used by **Modules** with it, read-only.
+2. Create an access token for that user and store it in `/etc/omni-mobile/graylog-admin.token`, readable by the service account only (native profile: `root:omni-console`, mode `640`). Never commit it.
+3. Set `SOC_GRAYLOG_TOKEN_FILE=/etc/omni-mobile/graylog-admin.token` and restart `omni-mobile-api`.
+
+### Privileged executor
+
+The backend is confined and writes only under `/var/lib/omni-mobile`. Actions that change `/etc/omni-soar/*` or `/etc/omni-alert-triage.env`, or restart a service, are dropped in `SOC_ADMIN_DIR/exec/pending` and applied by `omni-soc-admin-exec` (root, oneshot, started by a path unit and a 5-minute catch-up timer; files in `mobile/` and `mobile/systemd/`). Without the executor, such requests stay *sent to the executor*; the **Supervision** tab shows its last run. Its restart allow-list, `SOC_EXEC_RESTARTABLE` in `/etc/default/omni-soc-admin-exec` (template `mobile/systemd/omni-soc-admin-exec.default.example`), is empty by default and must contain every service listed in `SOC_ADMIN_RESTARTABLE`.
+
+> [!NOTE]
+> On a new installation where the backend runs as `omni-console`, `/etc/omni-alert-triage.env` is usually not readable by that account: the **Settings** tab says so, and adding false-positive rules fails until the triage token is available.
+
+### nginx rate-limit zones
+
+The vhost relies on two `limit_req` zones, `omni_api` (used by `location /m/api/`) and `omni_auth` (Graylog login), declared in `/etc/nginx/conf.d/omni-ratelimit.conf` (source `deploye/nginx/omni-ratelimit.conf`, installed by `omni-deploy`). On a new server, deploy that file before reusing such a vhost, otherwise `nginx -t` fails. `/var/www/siem-mobile/sw-retire.js`, which retires the former `/m/` service worker, exists only on historical sites and is not in the repository: keep it when reinstalling such a site. `location /m/api/` must keep `proxy_set_header X-Real-IP $remote_addr;`, which the administration network restriction relies on.
+
+### Docker variant
+
+The console is a separate Compose service; the front end stays `https://<SERVER_NAME>/soc/` on port 443 and Graylog port 9000 is published on loopback for diagnosis. Do not run the native nginx or systemd scripts in this variant.
+
+```bash
+cd docker
+docker compose ps
+docker compose logs --tail=80 console nginx
+docker compose config --quiet
+```
+
+The entrypoint writes its private configuration to the data volume with the container user's rights, and accepts secrets from the environment or `*_FILE` files. Plain HTTP is allowed only to the internal service name `graylog`; the browser always uses HTTPS. An OpenSearch error answers `502` or `503`: it never means "no logs". See [Installation](installation.md) for the Compose stack.
 
 ### Daily checks
 
@@ -338,7 +495,12 @@ Administrators can also run the whole update from **Administration > Updates**, 
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `Not Found` on `/soc/` | Assets not published or nginx route missing | Run `tools/deploy-console.py` (plan), then `--apply`. |
+| `Not Found` on `/soc/` | Assets not published, nginx route missing, or URL with `:9000` | Use the URL without `:9000`; run `tools/deploy-console.py` (plan), then `--apply`. |
+| Page loads but stays blank, or scripts answer `404` | Only part of the assets was copied | Publish every asset (`app-boot.js`, `app-loader.js`, `app.js`, icons, libraries) with `tools/deploy-console.py --apply`. |
+| `502 Bad Gateway` on `/m/api/` | `omni-mobile-api` stopped or not listening on `127.0.0.1:8090` | `systemctl status omni-mobile-api`; `journalctl -u omni-mobile-api -n 50`. Republishing static files does not fix the backend. |
+| `401` from the API without signing in | Expected for a protected route | Sign in with a valid Graylog account. |
+| Sign-in refused with a TLS error | Backend does not trust the Graylog API certificate | Fix `GRAYLOG_CACERT` and the API host name; never disable TLS validation. |
+| Page answers but charts stay empty | Source, pipeline or field missing | Check the source in **Health & Collection**; HTTP 200 does not prove that data arrives. |
 | Old interface after an update | Service worker still serves the previous shell | Accept **Reload**, or close every console tab; check that `sw.js` `VERSION` changed. |
 | **Session expired** right after login | Clock skew, `MOBILE_SECRET` changed, or cookie blocked | Check server time and the secret; the cookie path is `/m`. |
 | A page shows **unavailable** | Backend read failed or connector not configured | Use **Retry**; check `journalctl -u omni-mobile-api` and the connector page in **Health & Collection**. |
@@ -346,6 +508,19 @@ Administrators can also run the whole update from **Administration > Updates**, 
 | Administration buttons refused with *network* | Client IP outside `SOC_ADMIN_NETS` | Connect from an internal network; check the reverse proxy passes the real client IP to nginx. |
 | **Detections** tab empty in Administration | No Graylog token | Set `SOC_GRAYLOG_TOKEN_FILE`. |
 | First load of **Indicators** or **Health** is slow after a restart | Cold cache | Wait for the warm-up (about a minute); later reads are served from cache. |
+| **Indicators** shows *unavailable* | `SOC_KPI_TOOL` missing, or an OpenSearch search failed | Check the path in `/etc/default/omni-mobile`; rerun the tool on the command line to see the failing search. |
+| **Modules** catalog lists no stream or dashboard | Service token valid but nothing shared with its account | Share the streams and dashboards with the service user, read-only. |
+
+Diagnostic commands:
+
+```bash
+systemctl status nginx omni-mobile-api --no-pager
+nginx -t
+nginx -T 2>/dev/null | grep -E 'location|siem-soc|8090'
+ls -l /var/www/siem-soc/index.html /var/www/siem-soc/app-boot.js
+curl -fsS http://127.0.0.1:8090/m/api/vapid
+journalctl -u omni-mobile-api -n 50 --no-pager
+```
 
 ## Security notes
 

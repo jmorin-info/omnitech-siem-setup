@@ -17,6 +17,7 @@
 - [Playbooks](#playbooks)
 - [Safeguards](#safeguards)
 - [Audit trail](#audit-trail)
+- [Incident handling workflow](#incident-handling-workflow)
 - [Configuration](#configuration)
 - [Operating it](#operating-it)
 - [Simulation to live: switch by switch](#simulation-to-live-switch-by-switch)
@@ -175,6 +176,25 @@ notification — is written twice:
   entry), so any edit or deletion breaks the chain; the console **Journal** tab verifies the whole chain;
 - a GELF message with `event_source=reponse`, `reponse_etape`, `action`, `cible`, `demandeur`, `valideur`, `mode`,
   `aurait_fait` and `execute=non`. Search: `event_source:reponse`.
+
+## Incident handling workflow
+
+The platform covers the technical part of an incident procedure; roles, escalation criteria and communication belong
+to the organization's own procedure. The table maps each step to the [ISO 27001](glossary.md#iso-27001):2022 Annex A
+control it supports and to the place where the analyst works.
+
+| Step | Control | Where | What happens |
+|---|---|---|---|
+| Detect | A.5.24 Preparation | Detections, oms-xdr correlation | Event definitions and behavioral robots raise alerts; correlation groups them into incidents with a risk score and the ATT&CK tactics in sequence. |
+| Notify | A.5.24 | Triage | One triage service scores, deduplicates and batches alerts, then sends a mail, an hourly batch or a digest line. See [Triage and alerting](triage-and-alerting.md). |
+| Assess and decide | A.5.25 Assessment | Console **Incidents**, **Entities** | The analyst reads the attack narrative, the entity risk and the evidence, then records *false positive*, *true positive (handled)* or escalates. Escalate when the technique is critical (credential dumping, ransomware, DCSync), a privileged account is involved, the entity score is 80 or more, or several tactics follow each other. |
+| Respond | A.5.26 Response | SOAR, graduated response | Hostile public IPs are blocked automatically with a time limit; identity and endpoint actions are proposed as playbooks and validated by a second person. Manual containment (disable the account, isolate the host, revoke sessions), eradication (persistence, vulnerability, password reset) and recovery follow the site procedure. |
+| Collect evidence | A.5.28 Evidence | Graylog, integrity chain | The raw `message` field is retained; an export can be sealed with `sha256sum` and attested with `omni-integrity --verify` to establish the chain of custody. See [Security model](security-model.md#log-integrity). |
+| Learn | A.5.27 Lessons | Detections, triage | Recurring false positives become false-positive rules or threshold changes; weekly and monthly reports consolidate trends for the management review. |
+
+> [!TIP]
+> Pivot on the `identity` field to follow one person across directory, Microsoft 365, VPN and endpoint sources, and on
+> `src_hostname` to resolve an internal IP to a host.
 
 ## Configuration
 

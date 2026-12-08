@@ -36,9 +36,12 @@ connection *allowed* to a botnet controller is an incident.
 ```mermaid
 flowchart LR
   classDef src     fill:#0A0F1C,stroke:#22D3EE,color:#E5E7EB,stroke-width:1.5px
+  classDef ingest  fill:#0A0F1C,stroke:#3B82F6,color:#E5E7EB,stroke-width:1.5px
   classDef proc    fill:#0A0F1C,stroke:#A78BFA,color:#E5E7EB,stroke-width:1.5px
   classDef store   fill:#0A0F1C,stroke:#94A3B8,color:#E5E7EB,stroke-width:1.5px
   classDef detect  fill:#0A0F1C,stroke:#F59E0B,color:#E5E7EB,stroke-width:1.5px
+  classDef respond fill:#0A0F1C,stroke:#EF4444,color:#E5E7EB,stroke-width:1.5px
+  classDef ui      fill:#0A0F1C,stroke:#00E5A0,color:#E5E7EB,stroke-width:1.5px
   F[Feodo Tracker / ThreatFox / URLhaus /<br/>MalwareBazaar / Tor exit list]:::src --> X[omni-v5-ti-fetch<br/>every 2 h at :17]:::proc
   X --> T[(CSV lookup tables<br/>/etc/graylog/lookup/ti/)]:::store
   T --> P[Pipeline stage 19<br/>OMNI v5 - TI enrichissement]:::proc

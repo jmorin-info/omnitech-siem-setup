@@ -1,4 +1,4 @@
-# OMS-XDR Integration ↔ existing OMNITECH SIEM
+# OMS-XDR integration with the existing SIEM
 
 **06/18/2026.** oms-xdr does **not** run in parallel with the SIEM: it grafts onto it as a
 **correlation + LLM + response** layer, consuming the detections already produced.
@@ -8,7 +8,7 @@
 | oms-xdr module | Integration status | Decision |
 |---|---|---|
 | `correlation.py` + `rules.yaml` | **Rewired** onto `alert_tag` + normalized fields (`event_id`/`src_ip`/`user`/`host`) and real stream IDs | Consumes detections; overlaps `omni-incident-correlate` → **to arbitrate** (see §3) |
-| `enrich.py` (Ollama/Mistral) | **Net-new** — this is the validated local LLM triage ("local first") | Keep; internal Ollama 10.33.120.55 |
+| `enrich.py` (Ollama/Mistral) | **Net-new** — this is the validated local LLM triage ("local first") | Keep; internal Ollama 192.0.2.55 |
 | `remediation.py` (playbooks) | **Net-new**, structured by scenario; complements the `alert-explain` lookup (by tag) | Keep both (tag-level vs scenario-level) |
 | `responder.py` (FGT/AD/Ninja) | **= the response actuators**; dry-run double-lock | FGT: **delegate to the `omni-soar` feed** (no direct FortiOS write); AD/Ninja = net-new |
 | `netscan.py` (active nmap) | **Disabled** (`enabled:false`) | KEV + passive first decision |
@@ -47,7 +47,7 @@ Dry-run by default (double lock `dry_run=false` AND `auto_*`), netscan disabled,
   logon signals; Ollama connection timeout brought down to 5 s (non-blocking daemon).
 
 ### Identified follow-ups
-1. **Ollama unreachable** from the SIEM VM (10.33.220.10 → 10.33.120.55:11434 timeout):
+1. **Ollama unreachable** from the SIEM VM (192.0.2.10 → 192.0.2.55:11434 timeout):
    open the firewall flow to enable LLM narration (deterministic fallback OK in the meantime).
 2. **Service account false positives** (e.g. `ninjaone`): add a configurable exclusion
    (or consume the `account_class` field from the existing enrichment).

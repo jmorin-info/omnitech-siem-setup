@@ -84,6 +84,20 @@
 | [SECURITY](../SECURITY.md) | How to report a vulnerability |
 | [LICENSE](../LICENSE) | GNU General Public License v3.0 |
 
+## Component documents
+
+Some components keep a short reference next to their code.
+
+| Document | Purpose |
+|---|---|
+| [docker/README-DOCKER.md](../docker/README-DOCKER.md) | Compose bundle for staging and isolated recovery |
+| [integrations/README.md](../integrations/README.md) | Module catalog: one directory and versioned manifest per module |
+| [windows/README-WINDOWS.md](../windows/README-WINDOWS.md) | Windows and Active Directory scripts of the endpoint kit |
+| [oms-xdr/README.md](../oms-xdr/README.md) | Incident correlation and response layer |
+| [oms-ml/README.md](../oms-ml/README.md) | Machine-learning scoring layer |
+| [oms-graph/README.md](../oms-graph/README.md) | Attack-path engine (see also [Attack paths](attack-paths.md)) |
+| [seal/README.md](../seal/README.md) | Optional connector for a physical access-control database |
+
 ## Conventions used in these pages
 
 - Commands run as root on the SIEM host unless stated otherwise. Paths are absolute.

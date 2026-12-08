@@ -36,13 +36,8 @@ EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pyte
 # Pages livrées par des branches de travail parallèles : tant qu'elles ne sont pas fusionnées, un lien
 # vers elles n'est pas compté comme cassé (tools/check-docs.py le signale en avertissement).
 # Retirer une entrée dès que la page existe dans la branche principale.
-PLANNED = {
-    "docs/compatibility.md", "docs/platform-operations.md", "docs/backup-and-restore.md",
-    "docs/detections.md", "docs/threat-intelligence.md", "docs/triage-and-alerting.md",
-    "docs/dashboards.md", "docs/soc-console.md", "docs/attack-paths.md",
-    "docs/response-and-soar.md", "docs/soc-interactions.md",
-}
-PLANNED_PREFIXES = ("docs/assets/screenshots/",)
+PLANNED: set[str] = set()
+PLANNED_PREFIXES: tuple[str, ...] = ()
 
 
 def is_planned(root: Path, resolved: Path) -> bool:

@@ -79,6 +79,27 @@ flowchart LR
 
 Read the full picture, with ports and trust boundaries, in [Architecture](docs/architecture.md).
 
+## Screenshots
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/overview.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/overview-light.png">
+    <img alt="SOC console overview: threat level, items to handle, KPI cards and 24-hour activity" src="docs/assets/screenshots/overview.png" width="100%">
+  </picture>
+</p>
+
+| Incident queue | Incident drawer |
+|---|---|
+| [![Grouped incident queue with filters and bulk actions](docs/assets/screenshots/incidents.png)](docs/soc-console.md#triage-the-incident-queue) | [![Incident drawer with entities, decision buttons and ATT&CK guide](docs/assets/screenshots/incident-drawer.png)](docs/soc-console.md#triage-the-incident-queue) |
+| **Attack paths** | **ATT&CK graph** |
+| [![Attack-path map with tiering violations and chokepoints](docs/assets/screenshots/attack-paths.png)](docs/attack-paths.md) | [![Entities linked to the ATT&CK techniques they triggered](docs/assets/screenshots/attack-graph.png)](docs/soc-console.md#pages) |
+
+<p align="center">
+  <img alt="Incident queue on a phone" src="docs/assets/screenshots/mobile-incidents.png" width="260"><br>
+  <sub>The console is an installable PWA with a phone layout. Every screenshot uses synthetic data.</sub>
+</p>
+
 ## Quick start
 
 > [!IMPORTANT]

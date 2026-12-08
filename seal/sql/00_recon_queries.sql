@@ -9,7 +9,7 @@
 
    Objectif : decoder la semantique des codes (REEV_CODE, LIFESTAGE, Status...),
    etablir la chaine identite badge -> matricule -> UPN, mesurer la volumetrie.
-   Les resultats alimentent seal/docs/RECON.md (a faire VALIDER par l'operateur
+   Les resultats alimentent le rapport de reconnaissance du site (hors depot) (a faire VALIDER par l'operateur
    avant d'ecrire la moindre regle de detection).
 ============================================================================ */
 SET NOCOUNT ON;

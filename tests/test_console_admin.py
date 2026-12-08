@@ -640,7 +640,7 @@ def test_no_emoji_in_admin_deliverables():
     import re
     emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]")
     files = [SOC / "app-admin.js", ROOT / "mobile" / "omni-soc-admin-exec", Path(__file__),
-             ROOT / "docs" / "soc-console.md", ROOT / "docs" / "attack-paths.md", ROOT / "docs" / "CONSOLE-DEPLOIEMENT.md"]
+             ROOT / "docs" / "soc-console.md", ROOT / "docs" / "attack-paths.md"]
     files += sorted((ROOT / "mobile" / "systemd").glob("omni-soc-admin-exec*"))
     for f in files:
         assert not emoji.search(f.read_text(encoding="utf-8")), f

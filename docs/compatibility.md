@@ -52,7 +52,7 @@ Status meanings: **production** runs a production site today; **tested** passes 
 | Debian 13 | production | 3.13 | 257 | MongoDB packages from the Debian 12 (bookworm) repository. |
 | Debian 12 | tested | 3.11 | 252 | Offline suites only. |
 | Ubuntu 22.04 LTS | tested | 3.10 | 249 | Offline suites only; standard support ends in April 2027. |
-| Ubuntu 26.04 | experimental | 3.14 | — | Requires `OMNI_EXPERIMENTAL_UBUNTU_2604=1`; uses the MongoDB packages for Ubuntu 24.04. |
+| Ubuntu 26.04 | experimental | 3.14 | — | Requires `install.sh --experimental-ubuntu-2604` (sets `OMNI_EXPERIMENTAL_UBUNTU_2604=1`); uses the MongoDB packages for Ubuntu 24.04. See [Ubuntu 26.04 acceptance](#ubuntu-2604-acceptance). |
 | Any other distribution or release | unsupported | — | — | `lib-platform.sh` stops with `Unsupported platform`. |
 
 > [!NOTE]
@@ -88,6 +88,40 @@ that is not listed as information, not as a failure.
 
 The same workflow runs ShellCheck and Ruff (`tools/ci-lint.sh`), the secrets scan, the deployment manifest check and a
 full deployment plan in a scratch root.
+
+### Ubuntu 26.04 acceptance
+
+The experimental flag keeps the pinned versions and every real check; it is not a vendor support commitment. The
+manually started workflow `.github/workflows/ubuntu-vm.yml` runs `tools/test-ubuntu-vm.sh`, which qualifies one commit
+on a disposable virtual machine and never contacts a production SIEM:
+
+1. Downloads the official Ubuntu 26.04 amd64 cloud image and checks its SHA-256 against the published sum.
+2. Boots it with QEMU/KVM (16 GiB, two vCPUs with AVX, 60 GiB virtual disk) and transfers a Git bundle of the commit,
+   without local Git configuration, private `00-vars.env` or production credential.
+3. Writes a fictitious lab configuration, generates local secrets and runs the whole `core-soc` profile.
+4. Checks services, package versions, MongoDB authentication and the `rs0` primary, the Graylog API, inputs, streams,
+   rules, pipeline connections, detections and the SOC dashboard.
+5. Checks HTTPS with a verified certificate, compares the published console assets with their sources by SHA-256, and
+   signs in and out of the console with a real session.
+6. Installs the WatchGuard, UniFi and Palo Alto content packs, sends their UDP fixtures, checks the indexed fields and
+   routing, and runs each module's saved search through the Graylog API (job complete, six widget results, injected
+   messages present).
+7. Runs the installed backup job (MongoDB archive, configuration archive, OpenSearch snapshot `SUCCESS`) and the
+   dedicated MongoDB backup robot, including a `graylog.*` restore into a child instance bound to a private Unix socket.
+
+The report `ubuntu-2604-acceptance` holds the commit, kernel, image fingerprint and check results, without message
+bodies or secrets. The result is positive only if installation **and** every check succeed; a prerequisite, download,
+boot or test failure is always a failure. To reproduce on a dedicated Linux host with KVM, 16 GiB of RAM and 20 GiB
+free, install QEMU, `cloud-image-utils`, `genisoimage`, Git, OpenSSH, curl and Python, then run
+`bash tools/test-ubuntu-vm.sh` from a clean clone (the script refuses to overwrite a previous `ubuntu-vm-report.json`;
+set `OMNI_VM_REPORT` to a new path).
+
+> [!NOTE]
+> An acceptance run qualifies one image, one kernel and one commit. It does not certify other Ubuntu variants,
+> hypervisors or production loads; fixtures do not replace real device logs, and the lab mail relay does not validate
+> a site relay. Microsoft 365, SEAL, SOAR responses, full restores and the analytics extensions need their own
+> configuration and acceptance. `tools/test-integration-vm.py` writes data and requires the lab identity and marker: it
+> is not a diagnostic for an existing SIEM.
 
 ## Site sizes
 
@@ -150,9 +184,11 @@ flowchart LR
   lib --> robots
   lib --> doctor
   classDef src     fill:#0A0F1C,stroke:#22D3EE,color:#E5E7EB,stroke-width:1.5px
-  classDef store   fill:#0A0F1C,stroke:#94A3B8,color:#E5E7EB,stroke-width:1.5px
+  classDef ingest  fill:#0A0F1C,stroke:#3B82F6,color:#E5E7EB,stroke-width:1.5px
   classDef proc    fill:#0A0F1C,stroke:#A78BFA,color:#E5E7EB,stroke-width:1.5px
+  classDef store   fill:#0A0F1C,stroke:#94A3B8,color:#E5E7EB,stroke-width:1.5px
   classDef detect  fill:#0A0F1C,stroke:#F59E0B,color:#E5E7EB,stroke-width:1.5px
+  classDef respond fill:#0A0F1C,stroke:#EF4444,color:#E5E7EB,stroke-width:1.5px
   classDef ui      fill:#0A0F1C,stroke:#00E5A0,color:#E5E7EB,stroke-width:1.5px
 ```
 
@@ -194,8 +230,9 @@ HTTPS. `lib-platform.sh` accepts plain HTTP on the loopback interface only.
 | 27017 | MongoDB |
 | 12201 | GELF HTTP input (robots) |
 | 5044 | Beats input (Winlogbeat) |
-| 1514 | Syslog input |
-| 8090 | Local Python service |
+| 1514 | FortiAnalyzer syslog input (only when the `fortigate` module is active) |
+| 1519 | Linux rsyslog input (only when `92-linux.sh` is installed) |
+| 8090 | Console backend `omni-mobile-api` (loopback) |
 | 1521, 1522, 1523 (UDP) | WatchGuard, UniFi and Palo Alto modules (only when the module is active) |
 
 A co-hosted application must not listen on these ports.

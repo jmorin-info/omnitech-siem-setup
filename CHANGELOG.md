@@ -8,11 +8,35 @@ revisions of this file.
 
 ## [Unreleased]
 
+Seven work streams delivered together: platform, detections, dashboards, SOC console, response and interactions,
+compatibility, and repository with documentation.
+
 ### Added
-- Graduated response and SOC interactions (`omni-v5-reponse` 2.0, simulation only): playbook levels with one-click approval, temporary actions with auto-undo or reminder, user confirmation "was this you?", user reporting, crisis drafts, IT feedback sheet, simulated outbox; console module `mobile/soc/app-interactions.js`; documentation `docs/response-and-soar.md` and `docs/soc-interactions.md` (replace the former SOAR playbook and automated response pages).
+- **Response and interactions** (`omni-v5-reponse` 2.0, simulation only): eight playbooks on three levels (verify,
+  reversible containment, strong containment) linked to the oms-xdr rules, one-click approval from the console with
+  separation of duties, temporary actions with automatic undo or reminder, user confirmation "was this you?" with
+  asymmetric trust, user reporting form, crisis drafts, IT feedback sheet (KEV, tiering, recurring incidents),
+  simulated outbox, SHA-256 chained audit with a GELF copy, fail-closed switches. Console page
+  `mobile/soc/app-interactions.js`. Documentation: `docs/response-and-soar.md`, `docs/soc-interactions.md`.
+- **Detections**: per-rule burn-in in triage (`OMNI_RODAGE_REGLES`, prefix and end date; a critical alert never goes
+  to burn-in) and a v6 layer in burn-in (DCShadow T1207, host firewall disabled T1562.004, mass account disabling or
+  deletion T1531, remote service creation T1569.002, BITS jobs T1197).
+- **SOC console**: grouped incident queue (`GET /m/api/case-groups`, window `SOC_CASE_WINDOW_DAYS`, cap
+  `SOC_CASE_MAX`, truncation stated), persistent filters and sorting, bulk qualification (500 incidents per request),
+  decision drawer with notes, history, ATT&CK guide and direct links, hot-group toasts, keyboard shortcuts and a
+  global search over incidents, entities and logs.
+- **Dashboards**: core catalog revision 5 with reading paths (`Direction ·`, `SOC ·`, `Chasse ·`, `Exploitation ·`,
+  `Intégration ·`), native trend indicators, console palette (`integrations/palette.json`), per-tab timing in
+  `soc-check`, and a visible copy "<title> (ancien YYYYMMDD)" before any view loses or renames a tab or widget.
+- **Compatibility**: shared site library `deploye/lib/omni-siem/omni_site.py` (reads `00-vars.env` without executing
+  it, resolves the Graylog API URL and CA, the GELF host and the data volume), read-only diagnosis
+  `tools/omni-doctor.py`, CI matrix `.github/workflows/ci.yml` (Ubuntu 22.04 and 24.04, Python 3.10 to 3.13, lint,
+  secrets, manifest, deployment plan), manual Ubuntu 26.04 VM workflow, `SITE_LABEL` for mail and report headers.
+- **Backup**: monthly restore test of the largest eligible index by `oms-snap-siem --test-restauration` (first
+  Wednesday, bounded by `TEST_MENSUEL_MAX_GO` and `TEST_MENSUEL_DISQUE_MAX_PCT`).
 - English documentation set under `docs/`: a documentation hub, 21 guides in reading order, one page per integration
-  module, a glossary, and a hero `README.md` with brand banners (`docs/assets/brand/`). `README.fr.md` is a short
-  French overview.
+  module, a glossary, and a hero `README.md` with brand banners (`docs/assets/brand/`) and synthetic screenshots
+  (`docs/assets/screenshots/`). `README.fr.md` is a short French overview.
 - Documentation gate `tools/check-docs.py`, run by `run-tests.sh`: link and anchor resolution, navigation footers,
   fenced code languages, Mermaid class definitions, rejection of internal data (hashed deny-list plus an optional local
   list) and of non-English prose.
@@ -24,15 +48,43 @@ revisions of this file.
 - `tools/ponctuel/oms-regroupe-index-20261114.py`: one-off index-set regrouping tool, dry-run by default.
 
 ### Changed
+- **Platform**: `best_compression` index templates for the largest index sets (FortiGate, Windows Security, Sysmon,
+  other Windows logs; effective at the next rotation); `omni-m365-fetch` retries GELF sends and transient Graph
+  errors; `omni-source-watchdog` gets a longer timeout and one retry.
+- **Detections**: oms-xdr deduplicates incidents per rule and entity over 720 minutes, ignores empty entities and
+  bounds its state to seven days.
+- **SOC console**: browser writes require a same-origin `Origin` (or `Referer`) header; logout revokes the session
+  server-side; API answers carry `Cache-Control: no-store` and `nosniff`; heavy reads use a stale-while-revalidate
+  cache with warm-up; charts load on first use; English labels and accent-button contrast fixed.
+- **Compatibility**: seven robots, `oms-maj-siem`, `oms-snap-siem`, `32-disk-guard.sh` and `lib-platform.sh` read site
+  values (API scheme and port from `server.conf`, `DATA_MOUNT`, `SIEM_HOSTNAME`, disk-guard thresholds) instead of
+  reference-site constants; Python floor lowered to 3.10; `tools/render-firewall.py` opens a module port only when the
+  module is active and `NET_<MODULE>` is set; `omni-restore-drill` refuses to run without the production identifiers.
 - `generer-manifeste.sh` rewritten: strict mode, stable sorted output without a date, `--verifier` mode, console assets
-  and nginx snippets mapped to their real targets. The manifest now lists 298 entries.
+  and nginx snippets mapped to their real targets.
 - Executable bit set on every script with a shebang; removed from modules without one.
-- `CONTRIBUTING.md`, `SECURITY.md` and the issue and pull-request templates rewritten in English.
+- `CONTRIBUTING.md`, `SECURITY.md` and the issue and pull-request templates rewritten in English. Sub-project
+  documents (`seal/`, `oms-xdr/`, `oms-ml/`, `oms-graph/`, `docker/`) are English only, with documentation-safe
+  examples.
+
+### Fixed
+- AD CS detection no longer fires on the CA's own CRL and certificate publication; RAT/RMM (T1219) and Run key
+  (T1547.001) detections are case-insensitive.
+- Console entity search (wildcard on an IP field made every search fail); entity file and timeline show an error with
+  **Retry** instead of an endless spinner.
+- Dashboards: 42 message lists restored, field and query errors corrected, slow widgets rewritten.
+- `26-graylog-objets-manuels.sh` works with jq 1.6 (Ubuntu 22.04); `omni-self-health` no longer reports a missing data
+  volume on sites without one; `modules verify` no longer fails when `ninjaone` is active.
+- Documentation gate: every Mermaid flowchart declares the shared classes; no legacy document remains.
 
 ### Removed
 - Superseded French and duplicated English documents (`docs/architecture/`, `docs/sources/`, `docs/reference/`,
-  `docs/securite-conformite/`, `docs/archives/`, dated audit and status reports). Their content now lives in the
-  English guides; Git history keeps the originals.
+  `docs/securite-conformite/`, `docs/archives/`, `docs/demarrage/`, `docs/detection/`, `docs/exploitation/`,
+  the console deployment, console modules and Ubuntu 26.04 qualification pages, French twins of sub-project documents, dated audit and
+  status reports). Their content now lives in the English guides; Git history keeps the originals.
+- Site-specific documents that do not belong in a public repository: the deception seeding plan, the internal
+  incident procedure, the SEAL reconnaissance report, the oms-xdr project brief, and the console screenshots of the
+  reference installation (`docs/captures/`).
 - Generated ISO evidence packs are no longer tracked; `docs/archives/preuves-iso/` stays as the output directory.
 
 ## 2026-12-05

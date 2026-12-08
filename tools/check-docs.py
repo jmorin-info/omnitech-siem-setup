@@ -77,13 +77,9 @@ FRENCH_WORDS = {
     "leur", "leurs", "comme", "sans", "sous", "chez", "entre", "depuis", "après", "avant", "tous",
     "toutes", "ainsi", "alors", "lors", "dont", "très", "il", "elle", "ils", "elles",
 }
-LEGACY = (
-    # Documents of parallel work streams, migrated then deleted by their owners.
-    "docs/ALERTING-AND-TRIAGE.md", "docs/CONSOLE-*.md", "docs/OPERATIONS.md", "docs/QUALIFICATION-UBUNTU2604.md",
-    "docs/demarrage/*", "docs/detection/*", "docs/exploitation/*",
-    # Sub-project documents not translated yet, and the production mirror.
-    "seal/*", "oms-xdr/*", "oms-ml/*", "oms-graph/*", "docker/*", "windows/archive/*", "deploye/*",
-)
+# Glob patterns of documents awaiting migration or translation (none at the moment). Add a pattern only
+# for the duration of a migration, and remove it once the document is migrated.
+LEGACY: tuple[str, ...] = ()
 FRENCH_ALLOWED = {"README.fr.md"}
 MERMAID_TYPES = ("flowchart", "graph", "sequenceDiagram", "stateDiagram", "classDiagram", "erDiagram", "gantt",
                  "pie", "journey", "mindmap", "timeline", "quadrantChart", "gitGraph", "block-beta",

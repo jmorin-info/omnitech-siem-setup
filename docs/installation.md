@@ -509,7 +509,7 @@ bash deploy.sh up
 
 `deploy.sh` also accepts `down`, `status`, `logs` and `restore`. A restore requires `CONFIRM_RESTORE=YES`,
 `SOURCE_MONGODB_SERIES=8.0` and `SOURCE_GRAYLOG_SERIES=7.2`. The `analytics` profile mounts a site file through
-`OMS_CONFIG_HOST` (seen as `/app/site-config.yaml`). Details: [`docker/README-DOCKER.en.md`](../docker/README-DOCKER.en.md).
+`OMS_CONFIG_HOST` (seen as `/app/site-config.yaml`). Details: [`docker/README-DOCKER.md`](../docker/README-DOCKER.md).
 
 ## Troubleshooting
 

@@ -1,17 +1,15 @@
-# Scripts remplacés — ne pas utiliser
+# Superseded scripts: do not use
 
-Ces scripts sont conservés pour l'historique uniquement. Ils sont **entièrement
-couverts** par `../Install-OmniSiem-NinjaOne.ps1`, qui est le script unique à
-déployer depuis NinjaOne.
+These scripts are kept for history only. They are **fully covered** by `../Install-OmniSiem-NinjaOne.ps1`, the single
+script to deploy from NinjaOne.
 
-| Script archivé | Remplacé par |
+| Archived script | Replaced by |
 |---|---|
-| `Deploy-SiemAgents-NinjaOne.ps1` | `Install-OmniSiem-NinjaOne.ps1` (étapes Sysmon + Winlogbeat) |
-| `Set-OmniAudit-NinjaOne.ps1` | `Install-OmniSiem-NinjaOne.ps1` (étape politique d'audit) |
+| `Deploy-SiemAgents-NinjaOne.ps1` | `Install-OmniSiem-NinjaOne.ps1` (Sysmon and Winlogbeat steps) |
+| `Set-OmniAudit-NinjaOne.ps1` | `Install-OmniSiem-NinjaOne.ps1` (audit policy step) |
 
-Les lancer en plus du script unique ne casse rien (ils sont idempotents et
-appliquent la même configuration), mais c'est inutile et cela double le temps
-d'exécution sur chaque machine.
+Running them in addition to the single script breaks nothing (they are idempotent and apply the same configuration),
+but it is useless and doubles the run time on every machine.
 
-Le kit publié par `95-kit-deploy.sh` ne distribue déjà que le script unique :
-ces fichiers ne sont pas servis aux machines.
+The kit published by `95-kit-deploy.sh` already distributes the single script only: these files are not served to
+endpoints. See [Endpoint agent kit](../../docs/agent-kit.md).
