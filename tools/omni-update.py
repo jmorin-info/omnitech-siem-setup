@@ -184,7 +184,7 @@ def content(repo, item):
     return git(repo, "cat-file", "blob", item[2], binary=True)
 
 
-def plan(source, state, target):
+def plan(source, state, target, reviewed=()):
     source = source.resolve()
     base, head = current_revision(source, state)
     repo, candidate = repository(source, state, target, base)
@@ -230,7 +230,10 @@ def plan(source, state, target):
             "base_code_revision": base, "target": candidate, "code_files": code,
             "preserved_or_manual_files": withheld, "conflicts": sorted(set(conflicts)),
             "migration_review_required": migrations,
-            "can_apply_code": not conflicts and not migrations,
+            # A reviewed core/dependency file is never copied by apply-code: the operator installs it with the
+            # procedure of its layer. Naming it with --reviewed only lets the rest of the code update proceed.
+            "migration_reviewed": sorted(set(migrations) & set(reviewed)),
+            "can_apply_code": not conflicts and not (set(migrations) - set(reviewed)),
             "modules_changed": modules_changed,
             "modules_next_step": "omni-integrations modules plan" if modules_changed else None,
             "scope": "application code and static assets only; Git HEAD, runtime publication, configuration and databases unchanged"}
@@ -424,9 +427,9 @@ def restore(source, state, transaction, interrupted=False):
     return {"transaction": transaction, "status": "rolled_back", "scope": "owned code files only; no database rollback"}
 
 
-def apply_code(source, state, target):
+def apply_code(source, state, target, reviewed=()):
     with lock(state):
-        information = plan(source, state, target)
+        information = plan(source, state, target, reviewed)
         if not re.fullmatch(r"[0-9a-f]{40}", target):
             raise UpdateError("apply-code requires a pinned full SHA")
         if not information["can_apply_code"]:
@@ -482,6 +485,9 @@ def main(argv=None):
     parser.add_argument("--remote", default=DEFAULT_REMOTE)
     parser.add_argument("--ref", default="main")
     parser.add_argument("--transaction")
+    parser.add_argument("--reviewed", action="append", default=[], metavar="PATH",
+                        help="core or dependency file listed in migration_review_required that an operator has reviewed "
+                             "(repeatable); it is still not copied by apply-code")
     args = parser.parse_args(argv)
     source, state = args.source.resolve(), args.state_dir.resolve()
     if source == state or source in state.parents or state in source.parents:
@@ -489,14 +495,14 @@ def main(argv=None):
     if args.command in {"plan", "stage", "apply-code"} and not args.target:
         parser.error("--target is required (fetch prints a pinned target)")
     if args.command == "plan":
-        result = plan(source, state, args.target)
+        result = plan(source, state, args.target, args.reviewed)
     elif args.command == "fetch":
         result = fetch(source, state, args.remote, args.ref)
     elif args.command == "stage":
         with lock(state):
             result = {"staged": str(stage(source, state, args.target)), "target": args.target}
     elif args.command == "apply-code":
-        result = apply_code(source, state, args.target)
+        result = apply_code(source, state, args.target, args.reviewed)
     elif args.command in {"rollback", "recover"}:
         if not args.transaction or not re.fullmatch(r"[0-9a-f]{32}", args.transaction):
             parser.error("--transaction must be the transaction ID returned by apply-code")

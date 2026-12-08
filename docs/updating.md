@@ -99,6 +99,10 @@ containing `secret`, and `.git`, `.venv`, `__pycache__`. They are listed as pres
 `lib-platform.sh`, `migrations/`, `docker/migrations/`, `pyproject.toml`, `poetry.lock`, `uv.lock`, `requirements*.txt`,
 `python-locks/` or a `Dockerfile`.
 
+After reviewing such a file, name it with `--reviewed <path>` (repeatable) on `plan` and `apply-code`: the rest of
+the code update proceeds, the plan lists it under `migration_reviewed`, and the reviewed file itself is still not copied.
+Install it with the procedure of its layer.
+
 > [!IMPORTANT]
 > `apply-code` replaces files but never moves Git `HEAD`, never edits configuration and never touches databases,
 > installed units or `/var/www`. Deploy the changed components afterwards with `omni-deploy`.

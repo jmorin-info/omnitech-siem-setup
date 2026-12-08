@@ -229,3 +229,19 @@ def test_invalid_python_candidate_cannot_be_applied(installation):
         updater.apply_code(source, state, newer)
     assert not (state / "backups").exists()
     assert (source / "mobile/omni-mobile-api.py").read_text() == "version = 1\n"
+
+
+def test_reviewed_migration_unblocks_code_update_without_copying_the_core_file(installation):
+    source, state, base, target = installation
+    git(source, "checkout", "--", "oms-xdr/config.yaml")
+    git(source, "checkout", target)
+    put(source, "04-graylog.sh", "reviewed-installation-change\n")
+    migration = commit(source, "core change reviewed by an operator")
+    git(source, "checkout", base)
+    blocked = updater.plan(source, state, migration)
+    assert blocked["migration_review_required"] == ["04-graylog.sh"] and not blocked["can_apply_code"]
+    other = updater.plan(source, state, migration, reviewed=["lib-platform.sh"])
+    assert not other["can_apply_code"] and other["migration_reviewed"] == []
+    allowed = updater.plan(source, state, migration, reviewed=["04-graylog.sh"])
+    assert allowed["can_apply_code"] and allowed["migration_reviewed"] == ["04-graylog.sh"]
+    assert "04-graylog.sh" not in allowed["code_files"]
