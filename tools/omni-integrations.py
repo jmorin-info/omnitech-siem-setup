@@ -80,6 +80,9 @@ def main(argv=None):
             command.add_argument("--site-config", default=SITE_CONFIG, type=Path)
         if name in ("dashboards", "restore-dashboards"):
             command.add_argument("--backup-dir", type=Path, required=name == "restore-dashboards")
+        if name == "dashboards":
+            command.add_argument("--keep-copy", action="store_true",
+                                 help="Always keep a visible copy of a replaced view (automatic when widgets would disappear)")
         if name == "check":
             command.add_argument("--days", type=int, default=1)
     # Socle SOC : dashboards génériques filtrés par les sources que le site active.
@@ -94,6 +97,8 @@ def main(argv=None):
         if name == "soc-dashboards":
             command.add_argument("--apply", action="store_true", help="Explicitly publish (backup required)")
             command.add_argument("--backup-dir", type=Path)
+            command.add_argument("--keep-copy", action="store_true",
+                                 help="Always keep a visible copy of a replaced view (automatic when widgets would disappear)")
         if name == "soc-sources":
             command.add_argument("--days", type=int, default=7)
     # Contrat de module (docs/modules.md) : activation par site et cycle de vie.
@@ -121,7 +126,8 @@ def main(argv=None):
         else:
             profile = load_site_profile(args.site_config)
             if args.command == "soc-dashboards":
-                result = deploy_socle(client, profile, apply=args.apply, backup_dir=args.backup_dir)
+                result = deploy_socle(client, profile, apply=args.apply, backup_dir=args.backup_dir,
+                                      keep_copy=args.keep_copy)
             else:
                 result = check_socle_site(client, profile)
                 print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -168,7 +174,7 @@ def main(argv=None):
             result = install_existing_input(client, module, load_site_config(args.site_config, module["id"]), apply=apply)
         elif args.command == "dashboards":
             result = deploy_dashboards(client, module, load_site_config(args.site_config, module["id"]),
-                                       apply=apply, backup_dir=args.backup_dir)
+                                       apply=apply, backup_dir=args.backup_dir, keep_copy=args.keep_copy)
         elif args.command == "restore-dashboards":
             result = restore_dashboards(client, args.backup_dir, apply=apply)
         elif args.command == "check":

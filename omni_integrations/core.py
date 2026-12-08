@@ -433,8 +433,54 @@ def query_fields(query_string):
 
 SERIES = re.compile(r"(count|sum|avg|max|min|card)\(([A-Za-z_][A-Za-z0-9_]*)?\)")
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
-# Fixed meaning colours: refused/dropped in red, allowed in green.
-ACTION_COLOURS = {"deny": "#d32f2f", "drop": "#d32f2f", "block": "#d32f2f", "allow": "#2e7d32"}
+PALETTE_FILE = CATALOG / "palette.json"
+HIGHLIGHT_CONDITIONS = {"equal", "not_equal", "less", "less_equal", "greater", "greater_equal"}
+
+
+def load_palette(path=PALETTE_FILE):
+    """Colours shared by every generated view (socle and modules), aligned on the /soc/ console palette."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if data.get("schema_version") != 1:
+        raise ValueError("Unsupported palette schema")
+    colours = data.get("colors", {})
+    if not colours or any(not re.fullmatch(r"#[0-9a-f]{6}", str(c)) for c in colours.values()):
+        raise ValueError("Palette colours must be lowercase #rrggbb values")
+    for field, values in data.get("values", {}).items():
+        if not IDENTIFIER.fullmatch(field) or set(values.values()) - set(colours):
+            raise ValueError("Palette values reference an unknown field or level: " + field)
+    for rule in data.get("thresholds", []):
+        if rule.get("level") not in colours or rule.get("condition") not in HIGHLIGHT_CONDITIONS \
+                or not isinstance(rule.get("value"), (int, float)) or not IDENTIFIER.fullmatch(str(rule.get("field"))):
+            raise ValueError("Invalid palette threshold: " + json.dumps(rule))
+    return data
+
+
+# A copy without palette file (partial deployment) still publishes, with the firewall action colours only.
+PALETTE = load_palette() if PALETTE_FILE.exists() else {
+    "schema_version": 1, "colors": {"high": "#f5a623", "ok": "#34d399"}, "thresholds": [],
+    "values": {"event_action": {"deny": "high", "drop": "high", "block": "high", "allow": "ok"}}}
+# Kept for callers that colour firewall actions: values of event_action from the shared palette.
+ACTION_COLOURS = {name: PALETTE["colors"][level] for name, level in PALETTE["values"]["event_action"].items()
+                  if name in ("deny", "drop", "block", "allow")}
+
+
+def palette_highlighting(fields, palette=PALETTE):
+    """Graylog highlighting rules (message lists and data tables) for the palette fields a tab displays."""
+    used, rules = set(fields), []
+    for field in sorted(used & set(palette["values"])):
+        rules += [{"field": field, "value": value, "condition": "equal",
+                   "color": {"type": "static", "color": palette["colors"][level]}}
+                  for value, level in palette["values"][field].items()]
+    rules += [{"field": rule["field"], "value": str(rule["value"]), "condition": rule["condition"],
+               "color": {"type": "static", "color": palette["colors"][rule["level"]]}}
+              for rule in palette.get("thresholds", []) if rule["field"] in used]
+    return rules
+
+
+def palette_chart_colours(field, palette=PALETTE):
+    """Fixed series colours of a chart split by a palette field (severity, outcome, firewall action...)."""
+    return [{"field_name": value, "chart_color": palette["colors"][level]}
+            for value, level in palette["values"].get(field, {}).items()]
 
 
 def site_value(item):
@@ -555,9 +601,8 @@ def catalog_dashboard(module, spec, stream_id, params=None):
                          if (SERIES.fullmatch(s).group(2) or "").startswith("bytes_")}
                 if sizes:
                     config["units"] = {field: {"abbrev": "b", "unit_type": "size"} for field in sorted(sizes)}
-                if item.get("split") == "event_action":
-                    config["formatting_settings"] = {"chart_colors": [
-                        {"field_name": name, "chart_color": colour} for name, colour in ACTION_COLOURS.items()]}
+                if palette_chart_colours(item.get("split") or ""):
+                    config["formatting_settings"] = {"chart_colors": palette_chart_colours(item["split"])}
                 widgets.append({"id": wid, "type": "aggregation", **common, **described, "stream_categories": [],
                                 "config": config})
                 searches.append({"id": sid, "type": "pivot", "name": "chart", **common,
@@ -566,8 +611,9 @@ def catalog_dashboard(module, spec, stream_id, params=None):
             col, row, width, height = item["pos"]
             positions[wid] = {"col": col, "row": row, "width": width, "height": height}
             mapping[wid], titles[wid] = [sid], item["title"]
-        highlighting = [{"field": "event_action", "value": name, "condition": "equal",
-                         "color": {"type": "static", "color": colour}} for name, colour in ACTION_COLOURS.items()]
+        # Firewall modules: event_action always coloured, plus every palette field the tab shows.
+        shown = {"event_action"}.union(*(widget_fields(item) for item in page["widgets"]))
+        highlighting = palette_highlighting(shown)
         queries.append({"id": query_id, "timerange": {"type": "relative", "range": page.get("range", 86400)},
                         "filter": None, "filters": [], "query": {"type": "elasticsearch", "query_string": ""},
                         "search_types": searches})

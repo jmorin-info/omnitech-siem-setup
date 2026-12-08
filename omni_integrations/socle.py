@@ -11,9 +11,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
-import time
 
-from .core import CATALOG, GRAYLOG_FIELDS, WIDGET_TYPES, _pivot, load_module, produced_fields, query_fields, stable_id
+from .core import (CATALOG, GRAYLOG_FIELDS, WIDGET_TYPES, _pivot, load_module, palette_chart_colours, palette_highlighting,
+                   produced_fields, query_fields, stable_id)
+from .client import _keep_visible_copy, _new_object_id, execute_tab, view_titles
 
 SOURCES_FILE = CATALOG / "sources.json"
 SOCLE_FILE = CATALOG / "socle" / "dashboards.json"
@@ -24,6 +25,24 @@ SCOPES = {"sources", "all", "events"}
 VISUALIZATIONS = {"numeric", "table", "bar", "line", "area", "pie", "heatmap", "scatter", "map"}
 OBJECT_ID = re.compile(r"[a-f0-9]{24}")
 IDENT = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# Fenêtre annoncée dans un titre : « (24 h) », « (7 j, détail) », « (dernier message, 24 h) » ; « >26 h » est un seuil.
+TITLE_RANGE = re.compile(r"(?<![<>\d])(\d+) (h|j)\b")
+UNITS = {"h": 3600, "j": 86400}
+DEFAULT_RANGE = 86400
+TRENDS = {"lower", "higher", "neutral"}   # sens favorable de la tendance (trend_preference Graylog)
+SLOW_TAB_SECONDS = 20      # au-delà, soc-check signale l'onglet comme lent (OpenSearch abandonne à 60 s)
+
+
+def title_ranges(title):
+    """Time windows (seconds) announced between parentheses in a widget title."""
+    found = []
+    for group in re.findall(r"\(([^()]*)\)", title):
+        found += [int(number) * UNITS[unit] for number, unit in TITLE_RANGE.findall(group)]
+    return found
+
+
+def effective_range(page, widget):
+    return widget.get("range") or page.get("range") or DEFAULT_RANGE
 
 
 def load_capabilities(path=SOURCES_FILE):
@@ -54,7 +73,8 @@ def load_socle(path=SOCLE_FILE):
     keys = [spec["key"] for spec in data["dashboards"]]
     if len(keys) != len(set(keys)) or any(not re.fullmatch(r"[a-z][a-z0-9-]*", key) for key in keys):
         raise ValueError("Socle dashboards need unique lowercase keys")
-    # Une page {"include": clé, "title": titre} reprend la page de même titre d'un autre dashboard du catalogue.
+    # Une page {"include": clé, "title": titre} reprend la page de même titre d'un autre dashboard du catalogue ;
+    # "as" la renomme dans le dashboard qui l'inclut (même contenu, intitulé propre à son parcours).
     specs = {spec["key"]: spec for spec in data["dashboards"]}
     for spec in data["dashboards"]:
         pages = []
@@ -64,7 +84,7 @@ def load_socle(path=SOCLE_FILE):
                 found = [p for p in (source or {}).get("pages", []) if p["title"] == page["title"] and "include" not in p]
                 if len(found) != 1:
                     raise ValueError("Included socle page not found: " + str(page.get("include")) + " / " + str(page.get("title")))
-                page = found[0]
+                page = dict(found[0], title=page.get("as", found[0]["title"]))
             pages.append(page)
         titles = [p["title"] for p in pages]
         if len(titles) != len(set(titles)):
@@ -108,6 +128,8 @@ def _requires(page, widget):
 def check_socle(capabilities, socle):
     """Offline contract: known capabilities, known types, fields produced by the required sources."""
     known = set(capabilities["sources"]) | set(capabilities["features"])
+    # Champs rares (détections, threat intel) : une agrégation sans requête sélective parcourt tous les messages.
+    sparse_fields = {"alert_tag"}.union(*(set(spec.get("fields", [])) for spec in capabilities["features"].values()))
     problems = []
     for spec in socle["dashboards"]:
         for page in spec["pages"]:
@@ -154,6 +176,22 @@ def check_socle(capabilities, socle):
                 for field in sorted(used - allowed):
                     if not (prefixes and field.startswith(prefixes)):
                         problems.append(where + ("field never produced by its required sources: " + field,))
+                if widget.get("sort_by") and widget["sort_by"] not in [name for name, _, _ in widget_series(widget)]:
+                    problems.append(where + ("sort_by must name one of the widget series",))
+                if widget.get("trend") and (widget["trend"] not in TRENDS or widget["type"] != "count"
+                                            or widget.get("viz", "numeric") != "numeric"):
+                    problems.append(where + ("trend is for single numbers: lower, higher or neutral",))
+                if widget.get("sort_dir", "desc") not in ("asc", "desc"):
+                    problems.append(where + ("sort_dir must be asc or desc",))
+                for announced in title_ranges(widget["title"]):
+                    if announced != effective_range(page, widget):
+                        problems.append(where + ("title announces %d s but the widget covers %d s"
+                                                 % (announced, effective_range(page, widget)),))
+                sparse = sorted({widget.get("field"), widget.get("split")} & sparse_fields)
+                # Le flux des alertes Graylog (scope events) ne contient que des événements : pas de champ rare.
+                if widget["type"] in ("terms", "timeline") and sparse and not widget.get("query") and scope != "events":
+                    problems.append(where + ("aggregation on a sparse field without a selective query (add _exists_:"
+                                             + sparse[0] + ")",))
     return problems
 
 
@@ -289,11 +327,15 @@ def build_socle_dashboard(capabilities, socle, spec, enabled, stream_ids):
             query = {"type": "elasticsearch", "query_string": text}
             timerange = {"type": "relative", "range": item["range"]} if item.get("range") else None
             common = {"query": query, "streams": streams, "filter": None, "filters": [], "timerange": timerange}
+            described = {"description": item["description"]} if item.get("description") else {}
             if item["type"] == "messages":
-                widgets.append({"id": wid, "type": "messages", **common,
-                                "config": {"fields": item.get("fields", ["timestamp", "source", "message"]),
-                                           "show_message_row": "message" not in item.get("fields", []), "decorators": [], "sort": []}})
-                searches.append({"id": sid, "type": "messages", "name": "messages", **common, "limit": 50, "offset": 0,
+                fields = list(dict.fromkeys(item.get("fields", ["timestamp", "source", "message"])))
+                widgets.append({"id": wid, "type": "messages", **common, **described,
+                                "config": {"fields": fields,
+                                           "show_message_row": item.get("show_message_row", "message" not in fields),
+                                           "decorators": [], "sort": []}})
+                searches.append({"id": sid, "type": "messages", "name": "messages", **common,
+                                 "limit": item.get("limit", 50), "offset": 0,
                                  "sort": [{"field": "timestamp", "order": "DESC"}], "decorators": []})
             else:
                 rows, row_groups, cols, col_groups = [], [], [], []
@@ -316,27 +358,45 @@ def build_socle_dashboard(capabilities, socle, spec, enabled, stream_ids):
                     cols, col_groups = [time_pivot[0]], [time_pivot[1]]
                 series = widget_series(item)
                 st_series = [{"type": kind, "id": name, **({"field": field} if field else {})} for name, kind, field in series]
-                sort = ([{"type": "series", "field": series[0][0], "direction": "Descending"}] if item["type"] == "terms" else [])
-                widgets.append({"id": wid, "type": "aggregation", **common, "stream_categories": [],
-                                **({"description": item["description"]} if item.get("description") else {}),
-                                "config": {"visualization": visualization, "row_pivots": rows, "column_pivots": cols,
-                                           "series": [{"config": {}, "function": name} for name, _, _ in series],
-                                           "sort": [{"type": "series", "field": series[0][0], "direction": "Descending"}] if sort else [],
-                                           "rollup": True, "event_annotation": False}})
-                searches.append({"id": sid, "type": "pivot", "name": "chart", **common, "series": st_series,
-                                 "row_groups": row_groups, "column_groups": col_groups, "sort": sort, "rollup": True})
+                # Tri d'un tableau : première série décroissante par défaut ; sort_by/sort_dir pour « plus ancien d'abord ».
+                direction = "Ascending" if item.get("sort_dir") == "asc" else "Descending"
+                sort = ([{"type": "series", "field": item.get("sort_by", series[0][0]), "direction": direction}]
+                        if item["type"] == "terms" else [])
+                config = {"visualization": visualization, "row_pivots": rows, "column_pivots": cols,
+                          "series": [{"config": {}, "function": name} for name, _, _ in series],
+                          "sort": [dict(s) for s in sort], "rollup": True, "event_annotation": False}
+                if palette_chart_colours(item.get("split") or ""):
+                    config["formatting_settings"] = {"chart_colors": palette_chart_colours(item["split"])}
+                chart = {"id": sid, "type": "pivot", "name": "chart", **common, "series": st_series,
+                         "row_groups": row_groups, "column_groups": col_groups, "sort": sort, "rollup": True}
+                searches.append(chart)
+                mapping[wid] = [sid]
+                if item.get("trend"):
+                    # Tendance native Graylog : même agrégation sur la période précédente (intervalle « offset »),
+                    # nommée « trend », comme la crée l'interface pour un nombre avec tendance.
+                    config["visualization_config"] = {"trend": True, "trend_preference": item["trend"].upper()}
+                    trend_id = stable_id(slug, f"catalog:{key}:{page_number}:{number}:trend")
+                    searches.append(dict(chart, id=trend_id, name="trend",
+                                         timerange={"type": "offset", "source": "search_type", "id": sid}))
+                    mapping[wid] = [sid, trend_id]
+                widgets.append({"id": wid, "type": "aggregation", **common, "stream_categories": [], **described,
+                                "config": config})
             positions[wid] = {"col": col, "row": row, "width": width, "height": height}
-            mapping[wid], titles[wid] = [sid], item["title"]
+            mapping.setdefault(wid, [sid])
+            titles[wid] = item["title"]
             kept.append((page["title"], item, query_id, sid))
         if not widgets:
             continue
         queries.append({"id": query_id, "timerange": {"type": "relative", "range": page.get("range", 86400)},
                         "filter": None, "filters": [], "query": {"type": "elasticsearch", "query_string": ""},
                         "search_types": searches})
+        # Couleurs de la console : sévérités, refus, échecs… surlignés dans les listes et tableaux de l'onglet.
+        shown = set().union(*(widget_used_fields(item) for item, _ in placed))
         states[query_id] = {"selected_fields": None, "static_message_list_id": None,
                             "titles": {"tab": {"title": page["title"]}, "widget": titles},
                             "widgets": widgets, "widget_mapping": mapping, "positions": positions,
-                            "formatting": {"highlighting": []}, "display_mode_settings": {"positions": {}}}
+                            "formatting": {"highlighting": palette_highlighting(shown)},
+                            "display_mode_settings": {"positions": {}}}
     view = {"type": "DASHBOARD", "title": spec["title"], "summary": spec.get("summary", ""),
             "description": spec.get("description", "") + " Sources du site : " + ", ".join(sorted(enabled)) +
             ". Généré par le catalogue socle révision " + str(socle["revision"]) + " ; ne pas modifier à la main.",
@@ -381,16 +441,17 @@ def plan_socle(client, profile):
         built = build_socle_dashboard(capabilities, socle, spec, profile["enabled"], stream_ids)
         dropped = [(page["title"], w["title"]) for page in spec["pages"] for w in page["widgets"]
                    if (page["title"], w["title"]) not in {(p, i["title"]) for p, i, _, _ in built["widgets"]}]
+        vanishing = sorted(view_titles(views[target]) - view_titles(built["view"]), key=str) if target else []
         items.append({"key": spec["key"], "title": spec["title"], "action": "update" if target else "create",
                       "view_id": target, "current_title": views[target].get("title") if target else None,
                       "pages": [s["titles"]["tab"]["title"] for s in built["view"]["state"].values()],
-                      "widgets": len(built["widgets"]), "omitted": len(dropped)})
+                      "widgets": len(built["widgets"]), "omitted": len(dropped),
+                      "vanishing": [" / ".join(map(str, v)) for v in vanishing]})
     return {"catalog": "socle", "revision": socle["revision"], "legacy_site": profile["legacy"],
             "sources": profile["sources"], "features": profile["features"], "dashboards": items}
 
 
-def deploy_socle(client, profile, *, apply=False, backup_dir=None):
-    from .client import _new_object_id   # local import: avoid a cycle with client -> core
+def deploy_socle(client, profile, *, apply=False, backup_dir=None, keep_copy=False):
     plan = plan_socle(client, profile)
     if not apply:
         return plan
@@ -406,17 +467,23 @@ def deploy_socle(client, profile, *, apply=False, backup_dir=None):
         (backup / "state.json").write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     capabilities, socle = load_capabilities(), load_socle()
     stream_ids = _streams_by_title(client)
-    originals = {}
+    originals, searches = {}, {}
     for item in plan["dashboards"]:
         if item["view_id"]:
             original = client.call("GET", "/views/" + item["view_id"])
             search = client.call("GET", "/views/search/" + original["search_id"])
-            originals[item["view_id"]] = original
+            originals[item["view_id"]], searches[item["view_id"]] = original, search
             (backup / ("view-" + item["view_id"] + ".json")).write_text(
                 json.dumps({"view": original, "search": search}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     save()
+    response = client.call("GET", "/views?per_page=1000")
+    titles = {view.get("title") for view in response.get("views", response.get("elements", []))}
     specs = {spec["key"]: spec for spec in socle["dashboards"]}
     for item in plan["dashboards"]:
+        if item["view_id"]:
+            # Never reduce or replace a view without a visible copy of the old one.
+            _keep_visible_copy(client, state, item, originals[item["view_id"]], searches[item["view_id"]], keep_copy, titles)
+            save()
         built = build_socle_dashboard(capabilities, socle, specs[item["key"]], profile["enabled"], stream_ids)
         search_id = _new_object_id()
         client.call("POST", "/views/search", dict(built["search"], id=search_id))
@@ -455,14 +522,18 @@ def check_socle_site(client, profile, *, wait_seconds=120):
                            "detail": f"{len(expected - published)} widget(s) attendus absents, {len(published - expected)} widget(s) en trop "
                                      "(dashboard modifié à la main ou sources du site changées : relancer soc-dashboards)"})
             failures += 1
-        job = client.call("POST", "/views/search/" + view["search_id"] + "/execute", {})
-        for _ in range(wait_seconds):
-            if (job.get("execution") or {}).get("done"):
-                break
-            time.sleep(1)
-            job = client.call("GET", "/views/search/status/" + job["id"])
-        errors = {error.get("search_type_id") for error in job.get("errors", [])}
+        # One tab at a time, as the web interface runs them: tab timings show where the cost is.
+        jobs, tabs = {}, []
+        for page, _, query_id, _ in built["widgets"]:
+            if query_id not in jobs:
+                jobs[query_id], seconds = execute_tab(client, view["search_id"], query_id, wait_seconds)
+                tabs.append({"page": page, "seconds": round(seconds, 1)})
+        slow = [tab for tab in tabs if tab["seconds"] > SLOW_TAB_SECONDS]
+        report.append({"dashboard": item["title"], "status": "timing", "tabs": tabs,
+                       "total_seconds": round(sum(tab["seconds"] for tab in tabs), 1), "slow_tabs": slow})
         for page, widget, query_id, search_type in built["widgets"]:
+            job = jobs[query_id]
+            errors = {error.get("search_type_id") for error in job.get("errors", [])}
             result = (job.get("results", {}).get(query_id) or {}).get("search_types", {}).get(search_type)
             total = None if result is None else result.get("total_results", result.get("total"))
             if result is not None and widget["type"] == "terms" and isinstance(result.get("rows"), list):

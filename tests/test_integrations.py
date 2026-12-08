@@ -448,7 +448,7 @@ def test_existing_input_variant_creates_no_input_and_keeps_storage():
 
 
 def test_site_parameters_bytes_units_and_action_colours():
-    from omni_integrations.core import catalog_search_types, site_value, widget_fields
+    from omni_integrations.core import ACTION_COLOURS, catalog_search_types, site_value, widget_fields
     module = load_module("watchguard")
     spec = module["dashboards"][1]
     without = catalog_dashboard(module, spec, "9" * 24)
@@ -465,7 +465,9 @@ def test_site_parameters_bytes_units_and_action_colours():
     sized = [w for w in widgets if w["config"].get("units")]
     assert sized and all(set(w["config"]["units"]) <= {"bytes_in", "bytes_out"} for w in sized)
     coloured = [w for w in widgets if w["config"].get("formatting_settings")]
-    assert coloured and all({"field_name": "deny", "chart_color": "#d32f2f"} in w["config"]["formatting_settings"]["chart_colors"]
+    # Couleurs de la palette commune (console /soc/) : refus en ambre, autorisé en vert.
+    assert ACTION_COLOURS["deny"] == "#f5a623" and ACTION_COLOURS["allow"] == "#34d399"
+    assert coloured and all({"field_name": "deny", "chart_color": ACTION_COLOURS["deny"]} in w["config"]["formatting_settings"]["chart_colors"]
                             for w in coloured)
     assert all(s["formatting"]["highlighting"] for s in activity["view"]["state"].values())
     volume = next(w for p in module["dashboards"][0]["pages"] for w in p["widgets"] if w["title"] == "Utilisateurs par volume")
@@ -567,6 +569,26 @@ def test_dashboards_plan_is_read_only_then_replace_in_place_and_restore_by_id(tm
     assert ("DELETE", "/views/" + "7" * 24) in writes and ("PUT", "/views/" + "f" * 24) in writes
 
 
+def test_replacing_a_view_that_loses_widgets_keeps_a_visible_copy_removed_by_restore(tmp_path):
+    from omni_integrations.client import copy_title
+    module = load_module("watchguard")
+    client = FakeSiteGraylog()
+    client.views["f" * 24]["state"] = {"q": {"titles": {"tab": {"title": "Old tab"}, "widget": {"w": "Old widget"}}}}
+    site = _site(tmp_path, {"activity": "f" * 24})
+    plan = deploy_dashboards(client, module, site)
+    assert plan["dashboards"][0]["vanishing"] == ["Old tab / Old widget"]
+    state = deploy_dashboards(client, module, site, apply=True, backup_dir=tmp_path / "b")
+    copies = [b for m, p, b in client.calls if m == "POST" and p == "/views" and b["entity"]["title"] == copy_title("Legacy")]
+    assert len(copies) == 1 and "id" not in copies[0]["entity"] and "owner" not in copies[0]["entity"]
+    first = state["items"][0]
+    assert first["action"] == "created" and first["copy_of"] == "f" * 24
+    writes = [(m, p) for m, p, _ in client.calls if m != "GET"]
+    assert writes.index(("POST", "/views")) < writes.index(("PUT", "/views/" + "f" * 24))   # copy before replacement
+    client.calls.clear()
+    restore_dashboards(client, tmp_path / "b", apply=True)
+    assert ("DELETE", "/views/" + "7" * 24) in [(m, p) for m, p, _ in client.calls]
+
+
 def test_post_deployment_check_flags_empty_widgets_and_absent_fields(tmp_path):
     module = load_module("watchguard")
     client = FakeSiteGraylog()
@@ -583,6 +605,10 @@ def test_post_deployment_check_flags_empty_widgets_and_absent_fields(tmp_path):
     client.job = {"id": "j", "execution": {"done": True}, "errors": [], "results": results}
     client.fields = ["timestamp", "source", "message", "omni_parse_status", "event_id"]
     report = check_dashboards(client, module, _site(tmp_path, {"quality": "f" * 24}))
+    executions = [b for m, p, b in client.calls if m == "POST" and p.endswith("/execute")]
+    # One execution per tab, never the whole dashboard at once.
+    assert len(executions) == len(results) and all(len(b["global_override"]["keep_queries"]) == 1 for b in executions)
+    assert next(w for w in report["widgets"] if w["status"] == "timing")["tabs"]
     statuses = {w["widget"]: w for w in report["widgets"] if w.get("page")}
     assert statuses["Messages non reconnus"]["status"] == "empty"
     assert statuses["Non reconnus par processus"]["fields_absent"] == ["event_category"]

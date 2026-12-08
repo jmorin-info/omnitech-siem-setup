@@ -40,10 +40,16 @@ def test_catalog_contract_is_valid():
     (lambda w: w.update(type="script"), "unknown widget type"),
     (lambda w: (w.pop("requires"), w.pop("scope", None)), "must declare requires"),
     (lambda w: w.update(series=["count()", "eval(x)"]), "Unsupported widget series"),
+    (lambda w: w.update(title="Messages reçus (7 j)"), "title announces 604800 s but the widget covers 86400 s"),
+    (lambda w: w.update(sort_by="card(host)"), "sort_by must name one of the widget series"),
+    (lambda w: w.update(sort_dir="up"), "sort_dir must be asc or desc"),
+    (lambda w: w.update(trend="up"), "trend is for single numbers"),
+    (lambda w: w.update(type="terms", field="host", query="_exists_:host", trend="lower"), "trend is for single numbers"),
+    (lambda w: (w.update(type="terms", field="alert_tag"), w.pop("query", None)), "sparse field without a selective query"),
 ])
 def test_contract_refuses_widgets_that_depend_on_absent_data(change, message):
     caps, cat = socle.load_capabilities(), copy.deepcopy(socle.load_socle())
-    page = next(p for p in cat["dashboards"][0]["pages"] if p["title"] == "Direction")
+    page = next(p for p in cat["dashboards"][0]["pages"] if p["title"] == "Direction · Synthèse")
     change(page["widgets"][1])
     problems = socle.check_socle(caps, cat)
     assert any(message in " ".join(p) for p in problems), problems
@@ -66,9 +72,10 @@ def test_only_pages_and_widgets_of_enabled_sources_are_published(tmp_path):
     assert "watchguard" in prof["enabled"]          # activée par son module d'intégration
     built = build(prof)
     tabs = [s["titles"]["tab"]["title"] for s in built["view"]["state"].values()]
-    assert tabs == ["Direction", "Détections et alertes", "Collecte et santé", "Identité AD", "Comptes à privilèges",
-                    "Comptes et conformité", "Postes et serveurs Windows", "Chasse", "Réseau (pare-feu)",
-                    "VPN et exposition", "Investigation"]
+    assert tabs == ["Direction · Synthèse", "SOC · Détections et alertes", "SOC · Identité AD", "SOC · Comptes à privilèges",
+                    "SOC · Postes et serveurs Windows", "SOC · Réseau (pare-feu)", "SOC · VPN et exposition",
+                    "SOC · Investigation", "Chasse · Pistes de chasse", "Exploitation · Collecte et santé",
+                    "Exploitation · Comptes et conformité"]
     titles = {w["title"] for _, w, _, _ in built["widgets"]}
     assert "Blocages du pare-feu (24 h)" in titles and "Blocages du pare-feu FortiGate (24 h)" not in titles
     assert not any(w.get("requires") and set(w["requires"]) <= {"detections", "m365", "fortigate"} for _, w, _, _ in built["widgets"])
@@ -92,7 +99,7 @@ def test_only_pages_and_widgets_of_enabled_sources_are_published(tmp_path):
 
 def test_every_received_input_has_a_collection_view(tmp_path):
     built = build(profile(tmp_path))
-    collecte = [w for page, w, _, _ in built["widgets"] if page == "Collecte et santé"]
+    collecte = [w for page, w, _, _ in built["widgets"] if page == "Exploitation · Collecte et santé"]
     assert any(w.get("field") == "gl2_source_input" and w.get("scope") == "all" for w in collecte)
     assert any(w["type"] == "messages" and w.get("scope") == "all" for w in collecte)
 
@@ -217,7 +224,7 @@ def test_detections_and_threat_intel_pages_follow_the_site_features(tmp_path):
     site["site"]["features"] += ["detections", "threat_intel"]
     built = build(profile(tmp_path, site))
     tabs = [s["titles"]["tab"]["title"] for s in built["view"]["state"].values()]
-    assert "ATT&CK" in tabs and "Menaces (threat intel)" in tabs
+    assert "Chasse · ATT&CK" in tabs and "Chasse · Menaces (threat intel)" in tabs
     titles = {w["title"] for _, w, _, _ in built["widgets"]}
     assert {"Détections du socle (24 h)", "Correspondances threat intel (24 h)", "Décisions du tri (rodage, mail, récapitulatif, 7 j)"} <= titles
     without = build(profile(tmp_path))
@@ -249,7 +256,7 @@ def test_complete_dashboard_keeps_historic_streams_positions_and_included_pages(
     caps, cat = socle.load_capabilities(), socle.load_socle()
     spec = next(s for s in cat["dashboards"] if s["key"] == "soc-complet")
     titles = [p["title"] for p in spec["pages"]]
-    assert {"Collecte et santé", "Menaces (threat intel)"} <= set(titles) and len(titles) == len(set(titles))
+    assert {"Exploitation · Collecte par source", "Chasse · Menaces (threat intel)"} <= set(titles) and len(titles) == len(set(titles))
     every = set(caps["sources"]) | set(caps["features"])
     streams = {t: "%024x" % i for i, t in enumerate(["OMNI - FortiGate", "OMNI - Windows Security", "OMNI - Sysmon", "OMNI - M365",
                                                       "OMNI - Windows autres", "OMNI - Interne SIEM", "OMNI - Aruba"])}
@@ -258,3 +265,69 @@ def test_complete_dashboard_keeps_historic_streams_positions_and_included_pages(
     state = next(s for s in built["view"]["state"].values() if s["titles"]["tab"]["title"] == page["title"])
     allowed = {streams[t] for t in page["stream_titles"] if t in streams}
     assert all(set(w["streams"]) <= allowed and w["streams"] for w in state["widgets"])
+
+
+PATHS = ("Direction · ", "SOC · ", "Chasse · ", "Exploitation · ", "Intégration · ")
+
+
+def test_tabs_follow_the_reading_paths_in_order():
+    for spec in socle.load_socle()["dashboards"]:
+        titles = [p["title"] for p in spec["pages"]]
+        ranks = [next(i for i, prefix in enumerate(PATHS) if title.startswith(prefix)) for title in titles]
+        assert ranks == sorted(ranks) and ranks[0] == 0, titles
+
+
+def test_detail_widgets_are_message_lists_and_titles_tell_the_window():
+    for spec in socle.load_socle()["dashboards"]:
+        for page in spec["pages"]:
+            for widget in page["widgets"]:
+                if "détail" in widget["title"].lower():
+                    assert widget["type"] == "messages", (page["title"], widget["title"])
+                for announced in socle.title_ranges(widget["title"]):
+                    assert announced == socle.effective_range(page, widget), widget["title"]
+
+
+def test_console_palette_colours_tables_and_breakdowns():
+    caps, cat = socle.load_capabilities(), socle.load_socle()
+    spec = next(s for s in cat["dashboards"] if s["key"] == "soc-complet")
+    streams = {t: "%024x" % i for i, t in enumerate(sorted({t for p in spec["pages"] for t in p.get("stream_titles", [])}))}
+    built = socle.build_socle_dashboard(caps, cat, spec, set(caps["sources"]) | set(caps["features"]), streams)
+    rules = [r for s in built["view"]["state"].values() for r in s["formatting"]["highlighting"]]
+    palette = json.loads((ROOT / "integrations" / "palette.json").read_text(encoding="utf-8"))
+    assert {"field": "severity", "value": "critical", "condition": "equal",
+            "color": {"type": "static", "color": palette["colors"]["critical"]}} in rules
+    assert all(re.fullmatch(r"#[0-9a-f]{6}", r["color"]["color"]) for r in rules)
+    tables = [w for s in built["view"]["state"].values() for w in s["widgets"] if w["type"] == "aggregation"]
+    sorted_asc = [w for w in tables if any(item.get("direction") == "Ascending" for item in w["config"].get("sort", []))]
+    assert sorted_asc, "the silent-host table must list the oldest last message first"
+
+
+def test_trend_numbers_use_the_native_previous_period_search_type():
+    caps, cat = socle.load_capabilities(), socle.load_socle()
+    spec = next(s for s in cat["dashboards"] if s["key"] == "soc-complet")
+    streams = {t: "%024x" % i for i, t in enumerate(sorted({t for p in spec["pages"] for t in p.get("stream_titles", [])}))}
+    built = socle.build_socle_dashboard(caps, cat, spec, set(caps["sources"]) | set(caps["features"]), streams)
+    types = {t["id"]: t for q in built["search"]["queries"] for t in q["search_types"]}
+    trended = [(w, s["widget_mapping"][w["id"]]) for s in built["view"]["state"].values() for w in s["widgets"]
+               if (w.get("config") or {}).get("visualization_config", {}).get("trend")]
+    assert trended
+    for widget, mapping in trended:
+        chart, trend = (types[i] for i in mapping)
+        assert chart["name"] == "chart" and trend["name"] == "trend"
+        assert trend["timerange"] == {"type": "offset", "source": "search_type", "id": chart["id"]}
+        assert widget["config"]["visualization_config"]["trend_preference"] in ("LOWER", "HIGHER", "NEUTRAL")
+    # Les autres parcours n'en portent pas : le coût reste limité aux synthèses et au SOC.
+    for page in spec["pages"]:
+        if not page["title"].startswith(("Direction · ", "SOC · ")):
+            assert not any(w.get("trend") for w in page.get("widgets", [])), page["title"]
+
+
+def test_complete_dashboard_tabs_stay_under_the_opensearch_timeout_budget():
+    """Known costly patterns stay out of the catalog: leading wildcards on script text, unscoped 30-day scans."""
+    spec = next(s for s in socle.load_socle()["dashboards"] if s["key"] == "soc-complet")
+    for page in spec["pages"]:
+        for widget in page["widgets"]:
+            query = widget.get("query", "")
+            assert "ScriptBlockText:*" not in query, widget["title"]
+            if socle.effective_range(page, widget) > 14 * 86400 and widget["type"] in ("terms", "timeline"):
+                assert query, widget["title"]
