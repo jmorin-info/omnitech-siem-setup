@@ -1,7 +1,9 @@
-# Manifeste : <chemin en service><TAB><chemin dans le dépôt> (généré par generer-manifeste.sh le 14/11/2026)
+# Manifeste : <chemin en service><TAB><chemin dans le dépôt> (généré par generer-manifeste.sh, trié par cible ; ne pas éditer à la main)
 /etc/apt/apt.conf.d/52omni-siem.conf	deploye/apt/52omni-siem.conf
 /etc/apt/preferences.d/oms-siem-series	deploye/apt/oms-siem-series
 /etc/default/omni-v5-ti-fetch	deploye/etc/default/omni-v5-ti-fetch
+/etc/logrotate.d/omni-soar	deploye/etc/logrotate.d/omni-soar
+/etc/logrotate.d/oms-snap-siem	deploye/etc/logrotate.d/oms-snap-siem
 /etc/logstash/conf.d/seal-omega.conf	deploye/logstash/seal-omega.conf
 /etc/logstash/conf.d/seal.conf	deploye/logstash/seal.conf
 /etc/logstash/jvm.options	deploye/logstash/jvm.options
@@ -9,11 +11,14 @@
 /etc/logstash/sql/alarms.sql	deploye/logstash/sql/alarms.sql
 /etc/logstash/sql/audit.sql	deploye/logstash/sql/audit.sql
 /etc/logstash/sql/events.sql	deploye/logstash/sql/events.sql
+/etc/nginx/conf.d/omni-ratelimit.conf	deploye/nginx/omni-ratelimit.conf
 /etc/nginx/conf.d/omni-real-ip.conf	deploye/nginx/omni-real-ip.conf
 /etc/nginx/snippets/omni-sec-headers-soc.conf	deploye/nginx/omni-sec-headers-soc.conf
 /etc/nginx/snippets/omni-sec-headers.conf	deploye/nginx/omni-sec-headers.conf
 /etc/oms-snap-siem.conf	deploye/etc/oms-snap-siem.conf
+/etc/systemd/system/graylog-server.service.d/10-omni-deps.conf	deploye/systemd/graylog-server.service.d/10-omni-deps.conf
 /etc/systemd/system/logstash.service.d/50-attente-graylog.conf	deploye/systemd/logstash.service.d/50-attente-graylog.conf
+/etc/systemd/system/logstash.service.d/override.conf	deploye/systemd/logstash.service.d/override.conf
 /etc/systemd/system/omni-alert-digest.service	deploye/systemd/omni-alert-digest.service
 /etc/systemd/system/omni-alert-digest.timer	deploye/systemd/omni-alert-digest.timer
 /etc/systemd/system/omni-alert-lot.service	deploye/systemd/omni-alert-lot.service
@@ -207,6 +212,7 @@
 /opt/oms-seal-sla/README.md	deploye/opt/oms-seal-sla/README.md
 /opt/oms-seal-sla/seal_sla_poller.py	deploye/opt/oms-seal-sla/seal_sla_poller.py
 /usr/local/lib/omni-siem/omni_cible.py	deploye/lib/omni-siem/omni_cible.py
+/usr/local/lib/omni-siem/omni_fp_v4.py	deploye/lib/omni-siem/omni_fp_v4.py
 /usr/local/lib/omni-siem/omni_mail_v3.py	deploye/lib/omni-siem/omni_mail_v3.py
 /usr/local/lib/omni-siem/omni_smtp.py	deploye/lib/omni-siem/omni_smtp.py
 /usr/local/lib/omni-siem/omni_v5_tri.py	deploye/lib/omni-siem/omni_v5_tri.py
@@ -264,11 +270,17 @@
 /usr/local/sbin/oms-maj-siem	deploye/sbin/oms-maj-siem
 /usr/local/sbin/oms-snap-siem	deploye/sbin/oms-snap-siem
 /usr/local/sbin/siem-backup.sh	deploye/sbin/siem-backup.sh
+/var/www/siem-soc/app-admin.js	mobile/soc/app-admin.js
 /var/www/siem-soc/app-boot.js	mobile/soc/app-boot.js
 /var/www/siem-soc/app-csp.js	mobile/soc/app-csp.js
 /var/www/siem-soc/app-handlers.js	mobile/soc/app-handlers.js
+/var/www/siem-soc/app-kpi.js	mobile/soc/app-kpi.js
 /var/www/siem-soc/app-loader.js	mobile/soc/app-loader.js
+/var/www/siem-soc/app-modules.js	mobile/soc/app-modules.js
+/var/www/siem-soc/app-professional.js	mobile/soc/app-professional.js
+/var/www/siem-soc/app-site.js	mobile/soc/app-site.js
 /var/www/siem-soc/app-soar.js	mobile/soc/app-soar.js
+/var/www/siem-soc/app-theme.js	mobile/soc/app-theme.js
 /var/www/siem-soc/app-v3.js	mobile/soc/app-v3.js
 /var/www/siem-soc/app.js	mobile/soc/app.js
 /var/www/siem-soc/icons/apple-touch-180.png	mobile/soc/icons/apple-touch-180.png

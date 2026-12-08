@@ -1,22 +1,23 @@
-## Objet
+## Purpose
 
-<!-- Ce que change cette demande et pourquoi. -->
+<!-- What this pull request changes and why. -->
 
-## Effet sur la production
+## Effect on running platforms
 
-- [ ] Aucun (documentation, tests, outillage hors ligne)
-- [ ] Oui : préciser les services, entités Graylog ou fichiers concernés
+- [ ] None (documentation, tests, offline tooling)
+- [ ] Yes: list the services, Graylog entities or files involved
 
-## Déploiement et retour arrière
+## Deployment and rollback
 
-<!-- Commandes exactes à exécuter par l'administrateur, dans l'ordre, et
-     commandes de retour arrière. Rien n'est déployé par la fusion. -->
+<!-- Exact commands the site administrator runs, in order, and the rollback commands.
+     Nothing is deployed by the merge. -->
 
-## Vérifications
+## Checks
 
-- [ ] `bash run-tests.sh` vert (tests hors ligne et liens de la documentation)
-- [ ] Tests ajoutés ou mis à jour pour ce qui change
-- [ ] Scripts modifiés idempotents, en simulation par défaut s'ils écrivent en production
-- [ ] Aucun secret, aucun émoji, aucune mention d'outil d'assistance
-- [ ] Documentation et index (`docs/README.md`) à jour ; entrée ajoutée dans `CHANGELOG.md` (section « Non publié »)
-- [ ] Nouveau script numéroté : ajouté à `docs/reference/SCRIPTS-PROVISIONING.md`
+- [ ] `bash run-tests.sh` passes (offline suites and documentation gate)
+- [ ] Tests added or updated for what changes
+- [ ] Modified scripts are idempotent and dry-run by default when they write to a running platform
+- [ ] No secret, no real name, address or alert sample, no emoji
+- [ ] Documentation and hub (`docs/README.md`) updated; entry added under **Unreleased** in `CHANGELOG.md`
+- [ ] New numbered script: added to the provisioning scripts reference in `docs/installation.md`
+- [ ] New deployed file: `bash generer-manifeste.sh` run and manifest committed

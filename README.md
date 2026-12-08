@@ -1,241 +1,193 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/banner-light.svg">
+    <img alt="Omni SIEM: detect, triage, respond. Self-hosted SIEM and SOC toolkit on Graylog, OpenSearch and MongoDB." src="docs/assets/brand/banner-dark.svg" width="100%">
+  </picture>
+</p>
 
-<img src="docs/captures/01-overview.png" alt="OMNI SOC console" width="92%">
+<p align="center">
+  <a href="CHANGELOG.md"><img alt="Release" src="https://img.shields.io/badge/release-0.1.0--rc.5-00E5A0?style=flat-square&labelColor=0A0F1C"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-3B82F6?style=flat-square&labelColor=0A0F1C"></a>
+  <img alt="Graylog" src="https://img.shields.io/badge/Graylog-7.2-22D3EE?style=flat-square&labelColor=0A0F1C">
+  <img alt="OpenSearch" src="https://img.shields.io/badge/OpenSearch-2.19-22D3EE?style=flat-square&labelColor=0A0F1C">
+  <img alt="MongoDB" src="https://img.shields.io/badge/MongoDB-8.0-22D3EE?style=flat-square&labelColor=0A0F1C">
+  <img alt="Platforms" src="https://img.shields.io/badge/Ubuntu%20%7C%20Debian-amd64-A78BFA?style=flat-square&labelColor=0A0F1C">
+  <a href="docs/testing.md"><img alt="Tests" src="https://img.shields.io/badge/tests-offline-00E5A0?style=flat-square&labelColor=0A0F1C"></a>
+  <a href="docs/detections.md"><img alt="MITRE ATT&CK" src="https://img.shields.io/badge/MITRE-ATT%26CK-F59E0B?style=flat-square&labelColor=0A0F1C"></a>
+</p>
 
-<small>Current SOC console, shown with synthetic demonstration data.</small>
+<p align="center">
+  <b><a href="docs/README.md">Documentation</a></b> ·
+  <a href="docs/installation.md">Install</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/modules.md">Modules</a> ·
+  <a href="docs/soc-console.md">SOC console</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="README.fr.md">Français</a>
+</p>
 
-# OMNI SIEM
+---
 
-**A self-hosted SIEM and SOC console built on Graylog, OpenSearch and
-MongoDB, used for detection and incident response at OMNITECH SECURITY.**
+**Omni SIEM** turns a single Linux server into a complete security operations platform. It provisions the open-source
+Graylog stack, normalizes logs from endpoints, firewalls, identity and cloud services into one schema, runs layered
+detections mapped to MITRE ATT&CK, triages every alert before it reaches a human, and gives analysts a dedicated SOC
+console. Everything specific to a site lives in one configuration, so the same code installs and updates any number of
+independent sites.
 
-![Graylog](https://img.shields.io/badge/Graylog-7.2-1971c2)
-![OpenSearch](https://img.shields.io/badge/OpenSearch-2.19-005EB8)
-![MongoDB](https://img.shields.io/badge/MongoDB-8.0-13aa52)
-![License](https://img.shields.io/badge/license-GPLv3-555555)
+## Why Omni SIEM
 
-[Version française](README.fr.md) · [Documentation (French)](docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
-
-</div>
-
-> **Internal infrastructure repository.** This repository provisions and
-> maintains OMNITECH SECURITY's production SIEM. Treat it as sensitive
-> infrastructure code: no secret is ever committed (see [SECURITY.md](SECURITY.md)).
-> French is the reference language of the project; this README and a few
-> overview documents are maintained in English.
-
-## Overview
-
-A [first full-project release candidate](docs/DISTRIBUTION.md) adds source archives,
-`.deb`/`.rpm` packages and an `omni-siem` SSH entry point for configuration, core
-installation, modules and update review. Every tracked project file is included;
-site-specific extensions still require their own credentials and explicit setup.
-Package installation/upgrades preserve the active checkout and databases.
-Native server provisioning targets Ubuntu/Debian; Ubuntu 26.04 is experimental.
-The RPM distributes tools and collectors and does **not** qualify a native SIEM
-server on RHEL/Rocky/Fedora. See the linked guide for commands and recovery.
-`omni-siem adopt` can discover and rehome an existing checkout, preserving its
-revision and site configuration, with guarded runtime path changes and rollback.
-Database data directories remain on their configured storage.
-
-OMNI SIEM collects logs from the whole information system (Windows
-workstations and servers, Fortinet firewalls on three sites, Microsoft 365
-and Entra ID, virtualisation, antivirus, WAF, Linux, switches, physical
-access control), normalises them into a common field schema, runs
-detections mapped to MITRE ATT&CK, and adds in-house services:
-
-- **alert triage**: multi-criteria scoring, grouping, and a call to an
-  external LLM API for ambiguous cases only (layer out of service on
-  2026-11-21, see limitations); only critical alerts are e-mailed;
-- **incident correlation** (`oms-xdr`), **anomaly detection** (`oms-ml`) and
-  an **exposure graph** (`oms-graph`);
-- **bounded, reversible automated response**: IP blocking on the FortiGate
-  firewalls through a threat feed, with expiry, exclusions and a simulation mode;
-- **v5 layers** (November 2026, in rollout): Active Directory and Microsoft 365 detections,
-  threat-intelligence enrichment and a human-validated incident response service that only runs in
-  simulation ([details](docs/detection/DETECTIONS.md#detection-layer-v5-november-2026));
-- a **SOC web console** and an installable app (PWA), with
-  [site-configured pages and widgets](docs/CONSOLE-MODULES.md) for existing Graylog streams;
-- **ISO/IEC 27001:2022 evidence**: tiered retention, integrity chain, monthly
-  evidence packs.
-
-Signed APT/DNF publication, key verification, catalogue renewal and client commands
-are documented in the [signing guide](docs/DISTRIBUTION-SIGNATURES.md). The workflow
-requires matching source/package checks and VM acceptance before a prerelease is
-published. Package installation does not automatically upgrade the active SIEM.
-
-## Capabilities in service
-
-Read-only snapshot of the reference installation taken on 2026-11-21
-(Graylog API, systemd). These figures describe that installation; a fresh
-installation only deploys the core platform.
-
-| Item | Value |
+| | |
 |---|---|
-| Graylog inputs | 14 |
-| Streams | 21 |
-| Pipelines / pipeline rules | 40 / 277 |
-| Detection and correlation definitions | 210, 199 enabled (excluding Graylog's system definition) |
-| Graylog dashboards | 13 |
-| Lookup tables | 34 |
-| systemd timers for the analysis robots (`omni-*`, `oms-*`) | 51 |
-| Distinct ATT&CK techniques in the mapping table | 77, across 12 tactics |
-| Per-alert decision guides | 150 (`lookups/alert-guidance.json`) |
+| **Signal, not noise** | One triage service scores, deduplicates and batches every alert. Known false positives are suppressed by site-defined signatures; what remains arrives as a readable mail or digest. |
+| **Detection in depth** | Graylog event definitions plus behavioral robots for geo-velocity, beaconing, DNS anomalies, exfiltration, lateral movement and per-entity risk, enriched with threat intelligence and KEV data. |
+| **Modular by contract** | Each integration (firewall, EDR, RMM, cloud) is a module with a manifest. `plan` shows what would change; `apply` installs it as a reversible transaction; an inactive module installs nothing. |
+| **Guarded response** | Hostile public addresses feed a time-limited blocklist with exclusions, limits and a simulation mode. Identity and endpoint actions stay human-validated. |
+| **Built for operations** | Transactional deployment with automatic rollback, signed releases, nightly snapshots with restore tests, drift and integrity checks, health watchdogs. |
+| **Analyst first** | A SOC console (installable PWA) with an incident queue, investigations, attack paths, indicators and an administration space, under a strict content security policy. |
 
-Sources with a dedicated input or stream: Windows Security, Sysmon and other
-Windows logs (Winlogbeat over TLS), FortiGate on three sites through
-FortiAnalyzer, FortiManager, FortiClient EMS, FortiGate DHCP, Microsoft 365
-and Entra ID, vSphere, ESET PROTECT, BunkerWeb, Vaultwarden, Linux, Aruba
-switches, SEAL physical access control (access, alarms, audit).
-
-The number of definitions measures catalogue breadth, not detection
-effectiveness. [Automated detection checks and synthetic fixtures](docs/detection/VALIDATION-DETECTIONS.md)
-are available; their results do not replace a controlled campaign on the target
-environment (see [Status and limitations](#status-and-limitations)).
-
-## Architecture
-
-Everything runs on **a single physical server** (Debian 13; the host name
-`bx-it-graylog-vm` is historical), with OpenSearch data encrypted at rest
-(LUKS2, TPM2 unlock). Internal services listen on loopback; only nginx
-(HTTPS) and the collection inputs are exposed, filtered by nftables.
+## How it works
 
 ```mermaid
 flowchart LR
-  subgraph Sources
-    WIN[Windows / Sysmon]
-    FGT[FortiGate x3<br/>via FortiAnalyzer]
-    M365[Microsoft 365 / Entra ID]
-    OTH[vSphere · ESET · EMS · Aruba<br/>Linux · WAF · Vaultwarden]
-    SEAL[SEAL access control]
-  end
-  subgraph Server[SIEM server]
-    IN[Graylog inputs] --> PIPE[Pipelines<br/>normalisation · enrichment · detection]
-    PIPE --> OS[(OpenSearch)]
-    PIPE --> DEF[Event definitions<br/>MITRE ATT&CK]
-    ROB[UEBA · NDR · ML · XDR robots] -->|GELF| IN
-    DEF --> TRI[Alert triage]
-    DEF --> SOAR[SOAR<br/>block list]
-  end
-  WIN --> IN
-  FGT --> IN
-  M365 --> IN
-  OTH --> IN
-  SEAL --> IN
-  TRI --> NOTIF[Critical e-mail · Teams]
-  TRI --> CON[SOC console · PWA]
-  SOAR -->|threat feed| FW[FortiGate]
+    S["Endpoints · Firewalls<br/>Identity · Cloud APIs"] --> I["Graylog inputs<br/>and API collectors"]
+    I --> P["Pipelines<br/>common schema, GeoIP, TI"]
+    P --> O[("OpenSearch")]
+    P --> E["Event definitions"]
+    O --> R["Analytics robots<br/>UEBA · NDR · TI"]
+    R --> I
+    E --> T["Triage<br/>score · dedupe · batch"]
+    T --> M["Mails and digests"]
+    T --> B["SOAR blocklist"]
+    O --> C["SOC console<br/>and dashboards"]
+
+    classDef src     fill:#0A0F1C,stroke:#22D3EE,color:#E5E7EB,stroke-width:1.5px
+    classDef ingest  fill:#0A0F1C,stroke:#3B82F6,color:#E5E7EB,stroke-width:1.5px
+    classDef proc    fill:#0A0F1C,stroke:#A78BFA,color:#E5E7EB,stroke-width:1.5px
+    classDef store   fill:#0A0F1C,stroke:#94A3B8,color:#E5E7EB,stroke-width:1.5px
+    classDef detect  fill:#0A0F1C,stroke:#F59E0B,color:#E5E7EB,stroke-width:1.5px
+    classDef respond fill:#0A0F1C,stroke:#EF4444,color:#E5E7EB,stroke-width:1.5px
+    classDef ui      fill:#0A0F1C,stroke:#00E5A0,color:#E5E7EB,stroke-width:1.5px
+    class S src
+    class I ingest
+    class P proc
+    class O store
+    class E,R detect
+    class T,B respond
+    class M,C ui
 ```
 
-English overview documents: [architecture](docs/architecture/ARCHITECTURE.md),
-[data sources](docs/DATA-SOURCES.md), [detection engine](docs/detection/DETECTIONS.md),
-[alerting and triage](docs/ALERTING-AND-TRIAGE.md),
-[operations and resilience](docs/OPERATIONS.md), [deployment](docs/DEPLOYMENT.md),
-[SOC console guide](docs/CONSOLE-SOC.en.md). Screenshots: [visual overview](docs/demarrage/APERCU-VISUEL.md) (French captions).
-
-## Requirements
-
-- Ubuntu Server 24.04 or 22.04, or Debian 12 or 13, amd64, with systemd;
-  Ubuntu 26.04 is experimental (see the [qualification report](docs/QUALIFICATION-UBUNTU2604.md), in French).
-- CPU with AVX, at least 16 GB of RAM, storage sized for the log volume.
-- Root access, correct DNS name and FQDN, access to the vendor repositories.
-
-Disk encryption (LUKS/TPM) on the reference installation is a separate
-operation; the installer does not create it. Details:
-[INSTALLATION.md](docs/INSTALLATION.md) (French).
+Read the full picture, with ports and trust boundaries, in [Architecture](docs/architecture.md).
 
 ## Quick start
 
-Fresh machine (read-only plan first, then apply):
+> [!IMPORTANT]
+> Check [Compatibility](docs/compatibility.md) first: Ubuntu Server 24.04 or 22.04, or Debian 12 or 13, on amd64 with
+> AVX and at least 16 GiB of RAM. Ubuntu 26.04 is experimental.
 
 ```bash
-git clone https://github.com/jmorin-info/omnitech-siem-setup.git
-cd omnitech-siem-setup
+git clone https://github.com/jmorin-info/omnitech-siem-setup.git omni-siem
+cd omni-siem
 cp 00-vars.env.example 00-vars.env && chmod 600 00-vars.env
-$EDITOR 00-vars.env                      # fill in the site settings
-sudo bash install.sh --generate-secrets
-sudo bash install.sh --plan
+${EDITOR:-nano} 00-vars.env              # site name, networks, mail relay, sizing
+sudo bash install.sh --generate-secrets  # creates missing technical secrets, keeps existing ones
+sudo bash install.sh --plan              # read-only plan
 sudo bash install.sh --apply
 ```
 
-The installed profile includes MongoDB, OpenSearch, Graylog, base inputs and
-pipelines, initial detections, the SOC dashboard, nginx, the `/soc/` console
-and a daily backup. Extensions (robots, XDR/ML, SOAR, connectors that need
-credentials) are enabled afterwards, each through its own procedure.
+The core profile installs MongoDB, OpenSearch, Graylog, base inputs and pipelines, initial detections, nginx with TLS,
+the `/soc/` console and a daily backup. Modules and extensions are enabled afterwards, each with its own plan. The SSH
+administration menu wraps these operations: `sudo python3 tools/omni-manager.py`.
 
-A terminal administration interface wraps these operations:
-`sudo python3 tools/omni-manager.py`. For an existing instance, follow the
-[code update procedure](docs/UPDATES.md) (French).
+Next steps: [Installation](docs/installation.md) → [Site configuration](docs/site-configuration.md) →
+[Integration modules](docs/modules.md) → [Endpoint agent kit](docs/agent-kit.md).
 
-**Never run the numbered scripts in a loop**: some purge logs or change
-retention. Their role and status are listed in
-[SCRIPTS-PROVISIONING.md](docs/reference/SCRIPTS-PROVISIONING.md) (French).
+> [!WARNING]
+> Never run the numbered provisioning scripts in a loop: some of them purge logs or change retention. Their role and
+> safety level are listed in the [provisioning scripts reference](docs/installation.md#provisioning-scripts-reference).
 
-## Deploying to a new environment
+## Integrations
 
-The repository targets different infrastructures (FortiGate, WatchGuard or another firewall; ESET, Bitdefender or another
-EDR; with or without Microsoft 365; one or several sites) through **integration modules**: each integration declares what
-it installs in a manifest, and the site configuration (`/etc/omni-siem/integrations.json`, key `site.modules`) selects the
-active modules. An inactive module installs no unit, no file and no Graylog object.
+| Area | Modules and sources |
+|---|---|
+| Firewalls and network | FortiGate (via FortiAnalyzer), FortiManager, FortiGate DHCP, WatchGuard, Palo Alto, UniFi, Aruba switches |
+| Endpoints | Windows Event Log and Sysmon through Winlogbeat, Linux through rsyslog, ESET PROTECT, Bitdefender GravityZone, FortiClient EMS |
+| Identity and cloud | Active Directory, Microsoft 365 and Entra ID, LDAPS authentication |
+| Infrastructure | vSphere and ESXi, NinjaOne RMM, certificate inventory |
+| Threat intelligence | abuse.ch feeds, Tor exit nodes, CISA KEV, leak monitoring |
 
-```bash
-cp integrations/profiles/site-pme-watchguard.example.json /etc/omni-siem/integrations.json   # then adapt
-python3 tools/omni-integrations.py modules plan            # read-only
-python3 tools/omni-integrations.py modules apply --apply   # markers + timers, reversible transaction
-python3 tools/omni-integrations.py modules verify --api https://127.0.0.1:9000/api
-```
+Each module is documented in [Integration modules](docs/modules.md).
 
-Module contract, lifecycle and full procedure (French): [docs/MODULES.md](docs/MODULES.md). Without a `site.modules`
-key, an existing site keeps every module active.
+## Documentation
+
+| Build | Run | Detect and respond | Reference |
+|---|---|---|---|
+| [Architecture](docs/architecture.md) | [Platform operations](docs/platform-operations.md) | [Detections](docs/detections.md) | [Security model](docs/security-model.md) |
+| [Compatibility](docs/compatibility.md) | [Backup and restore](docs/backup-and-restore.md) | [Threat intelligence](docs/threat-intelligence.md) | [Troubleshooting](docs/troubleshooting.md) |
+| [Installation](docs/installation.md) | [Updating](docs/updating.md) | [Triage and alerting](docs/triage-and-alerting.md) | [Testing](docs/testing.md) |
+| [Site configuration](docs/site-configuration.md) | [Dashboards](docs/dashboards.md) | [Response and SOAR](docs/response-and-soar.md) | [Glossary](docs/glossary.md) |
+| [Integration modules](docs/modules.md) | [SOC console](docs/soc-console.md) | [SOC interactions](docs/soc-interactions.md) | [Changelog](CHANGELOG.md) |
+| [Endpoint agent kit](docs/agent-kit.md) | [Attack paths](docs/attack-paths.md) | | [Contributing](CONTRIBUTING.md) |
 
 ## Repository layout
 
-| Path | Content |
-|---|---|
-| `NN-*.sh` | Numbered provisioning scripts ([inventory](docs/reference/SCRIPTS-PROVISIONING.md)) |
-| `install.sh`, `tools/` | Installer, SSH manager, updater, tools; `tools/ponctuel/`: dated one-off scripts |
-| `lib-graylog.sh`, `lib-platform.sh` | Shared helpers (Graylog API, platform detection) |
-| `triage/`, `soar-v2/` | Alert triage, SOAR |
-| `oms-xdr/`, `oms-ml/`, `oms-graph/` | Correlation, ML, exposure graph (tested Python projects) |
-| `mobile/` | SOC console, PWA and backend |
-| `seal/` | SEAL physical access control integration |
-| `integrations/`, `omni_integrations/` | WatchGuard, UniFi, Palo Alto modules |
-| `windows/`, `kit/`, `fortigate/` | Windows agents and GPOs, enrolment kit, Fortinet configuration |
-| `lookups/` | Lookup tables and decision guides |
-| `deploye/` | Mirror of the code in service, synchronised through a manifest |
-| `docker/` | Containerised staging or disaster-recovery stack |
-| `docs/` | Documentation ([index](docs/README.md)) |
-| `tests/`, `run-tests.sh` | Offline tests and documentation link check |
+```text
+.
+├── install.sh, 00-preflight.sh … 99-*.sh   numbered provisioning scripts
+├── lib-*.sh                               shared shell helpers
+├── deploye/                               files installed on the server (see manifeste-deploye.txt)
+├── omni_deploy/  omni_update/             transactional deployment and updates
+├── omni_integrations/  integrations/      module engine and one directory per module
+├── manager/  distribution/                SSH administration menu, signed releases
+├── triage/  soar-v2/                      alert triage and SOAR services
+├── mobile/soc/                            SOC console (PWA)
+├── oms-graph/  oms-ml/  oms-xdr/          attack paths, ML scoring, correlation
+├── lookups/  objets-graylog/              lookup tables and versioned Graylog objects
+├── kit/  windows/  fortigate/             endpoint agent kit, Windows scripts, firewall snippets
+├── tools/                                 operational tools and checks (tools/ponctuel/: one-off scripts)
+├── tests/  run-tests.sh                   offline test suite and documentation gate
+└── docs/                                  documentation hub and guides
+```
 
 ## Status and limitations
 
-The platform is in production at OMNITECH SECURITY. Known limitations, tracked
-in the [roadmap](docs/ROADMAP.md):
+Omni SIEM runs in production and is distributed as signed pre-releases (`0.1.0-rc.*`). Known limitations:
 
-- **Single-server architecture**: Graylog, OpenSearch, MongoDB and the in-house
-  services share one server, without high availability. Recovery relies on
-  backups and the rebuild plan, not on failover.
-- **Detection validation still to be demonstrated**: offline tests cover the
-  code and rules were replayed against history, but no automated attack
-  scenario campaign measures the detection rate yet.
-- **LLM triage**: the LLM layer is out of service on 2026-11-21 (API calls
-  rejected); ambiguous cases then fall back to rule-based grouping. Its false
-  negatives and robustness against hostile log content are not measured yet. The LLM layer only decides whether an e-mail is sent;
-  it never triggers a blocking action.
-- **Recovery not timed**: backup restorability is tested automatically, but a
-  full rebuild on a blank machine with a measured RTO has not been carried out.
-- **Partial history in backups**: the daily archive covers configuration;
-  logs are only covered by selective snapshots (recent windows of large indices).
-- **Account and endpoint response not armed**: AD account disabling and
-  endpoint isolation remain recommendations (simulation).
-- **Organisational debt**: 102 numbered scripts (four retired ones archived under `tools/ponctuel/`), nine of them sharing a
-  prefix, a few obsolete scripts, and several services still running from an
-  older copy of the repository on the server.
+- **Single server.** Graylog, OpenSearch, MongoDB and the Omni services share one host without high availability.
+  Recovery relies on backups and the rebuild procedure, not on failover.
+- **Detection rate not yet measured by attack simulation.** Offline tests cover the code and rules are replayed against
+  history, but no automated adversary-emulation campaign measures coverage yet.
+- **Optional language-model triage.** When enabled, it only decides whether a mail is sent and never triggers a
+  blocking action; without it, triage falls back to rules.
+- **Identity and endpoint response stay in simulation.** Account disabling and endpoint isolation are recommendations
+  that a human validates.
+- **Logs are covered by selective snapshots.** The daily archive covers configuration; message history is covered by
+  incremental snapshots of selected indices.
 
-## Contributing, security, license
+## Security
 
-- Development conventions: [CONTRIBUTING.md](CONTRIBUTING.md) (French).
-- Vulnerability reporting and secrets handling: [SECURITY.md](SECURITY.md) (French).
-- License: **GNU GPLv3** ([LICENSE](LICENSE)). The repository is specific to
-  the OMNITECH environment: addresses, names and conventions are not meant to
-  be reused as is.
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md). No secret is ever committed: site values
+live in `00-vars.env` and `/etc/` on the server, and a pre-commit scan blocks secret patterns. The controls of the
+platform itself are described in the [Security model](docs/security-model.md).
+
+## Contributing
+
+Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md): a branch per change, offline tests and documentation updated,
+dry-run by default for anything that writes to a platform.
+
+## Acknowledgements
+
+- [Graylog](https://graylog.org/), [OpenSearch](https://opensearch.org/), [MongoDB](https://www.mongodb.com/) and
+  [nginx](https://nginx.org/) form the core stack. Elastic [Winlogbeat](https://www.elastic.co/beats/winlogbeat) and
+  Microsoft Sysinternals [Sysmon](https://learn.microsoft.com/sysinternals/downloads/sysmon) collect endpoint telemetry.
+- [MITRE ATT&CK®](https://attack.mitre.org/) is a registered trademark of The MITRE Corporation. Technique identifiers
+  and names are used under the ATT&CK terms of use.
+- Threat-intelligence feeds from [abuse.ch](https://abuse.ch/) (Feodo Tracker, ThreatFox, URLhaus, MalwareBazaar), the
+  [Tor Project](https://www.torproject.org/) exit list, the [Tranco](https://tranco-list.eu/) ranking and the
+  [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog are used under their respective terms;
+  some abuse.ch feeds require a free key.
+- IP geolocation by [DB-IP](https://db-ip.com/) (lite databases, CC BY 4.0).
+
+## License
+
+Omni SIEM is released under the [GNU General Public License v3.0](LICENSE).

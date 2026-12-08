@@ -72,10 +72,10 @@ candidate tests. Automatic publication supports the configured canonical reposit
 the standard web roots and local port 8090, including a retired `/m/` route to `/soc/`.
 A copied backend or custom publication profile can require a manual deployment;
 the plan refuses unsupported profiles instead of reporting a false alignment.
-See [updates](UPDATES.md) and [deployment](CONSOLE-DEPLOIEMENT.md).
+See [updates](updating.md) and [deployment](CONSOLE-DEPLOIEMENT.md).
 
 Site state, secrets and web assets are separate. The normal widget configuration is
 `/var/lib/omni-mobile/modules/config.json`; include custom state paths in backups.
 Optional ML, graph, SOAR and collection services require their own configuration.
 The integration formats and qualification limits are described in the
-[WatchGuard, UniFi and Palo Alto guide](INTEGRATIONS-MODULAIRES.md).
+[WatchGuard, UniFi and Palo Alto guide](modules.md).

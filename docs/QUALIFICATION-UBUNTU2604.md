@@ -2,7 +2,7 @@
 
 Ubuntu 26.04 demande `--experimental-ubuntu-2604`. Cette option conserve les
 versions épinglées et les contrôles réels ; elle ne constitue pas un engagement
-de support des éditeurs. Voir [le parcours opérateur](UBUNTU-DEMARRAGE.md).
+de support des éditeurs. Voir [le parcours opérateur](installation.md).
 
 ## Résultats constatés les 21 et 22 novembre 2026
 
@@ -138,7 +138,7 @@ SEAL, les réponses SOAR, les restaurations complètes et les extensions analyti
 demandent leur configuration et leur propre recette.
 
 Les modifications publiées sur GitHub ne sont pas automatiquement appliquées
-aux services d'une production existante. Suivre [UPDATES.md](UPDATES.md), examiner
+aux services d'une production existante. Suivre [UPDATES.md](updating.md), examiner
 les modifications locales et publier chaque composant concerné explicitement.
 
 ## Recette navigateur de la console

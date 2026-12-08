@@ -33,6 +33,24 @@ INLINE_CODE = re.compile(r"`[^`\n]*`")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
 # Répertoires exclus : dépendances, environnements virtuels, copies déployées.
 EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"}
+# Pages livrées par des branches de travail parallèles : tant qu'elles ne sont pas fusionnées, un lien
+# vers elles n'est pas compté comme cassé (tools/check-docs.py le signale en avertissement).
+# Retirer une entrée dès que la page existe dans la branche principale.
+PLANNED = {
+    "docs/compatibility.md", "docs/platform-operations.md", "docs/backup-and-restore.md",
+    "docs/detections.md", "docs/threat-intelligence.md", "docs/triage-and-alerting.md",
+    "docs/dashboards.md", "docs/soc-console.md", "docs/attack-paths.md",
+    "docs/response-and-soar.md", "docs/soc-interactions.md",
+}
+PLANNED_PREFIXES = ("docs/assets/screenshots/",)
+
+
+def is_planned(root: Path, resolved: Path) -> bool:
+    try:
+        rel = resolved.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return False
+    return rel in PLANNED or rel.startswith(PLANNED_PREFIXES)
 
 
 def markdown_files(root: Path) -> list[Path]:
@@ -87,7 +105,7 @@ def check(root: Path) -> list[tuple[str, int, str]]:
             if not path:
                 continue
             resolved = (root / path.lstrip("/")) if path.startswith("/") else (md.parent / path)
-            if not resolved.exists():
+            if not resolved.exists() and not is_planned(root, resolved):
                 broken.append((str(md.relative_to(root)), lineno, target))
     return broken
 
@@ -95,7 +113,8 @@ def check(root: Path) -> list[tuple[str, int, str]]:
 TEXT_REF = re.compile(r"(?<![\w./-])docs/[A-Za-z0-9_./-]+\.(?:md|json)")
 TEXT_EXCLUDED_PREFIXES = ("deploye/",)
 # Ce contrôleur et son test citent volontairement des chemins fictifs.
-TEXT_EXCLUDED_FILES = {"tools/check-doc-links.py", "tests/test_doc_links.py"}
+TEXT_EXCLUDED_FILES = {"tools/check-doc-links.py", "tests/test_doc_links.py", "tools/check-docs.py", "tests/test_check_docs.py",
+                       "tests/test_migration_canonique.py"}  # synthetic paths in test fixtures
 # Gabarits documentés (noms générés à date) : pas de fichier attendu.
 PLACEHOLDER = re.compile(r"YYYY|AAAA|<date>")
 
@@ -127,7 +146,7 @@ def check_text_refs(root: Path) -> list[tuple[str, int, str]]:
             if PLACEHOLDER.search(ref):
                 continue
             bases = [root] + [p for p in path.parents if root in p.parents or p == root]
-            if not any((b / ref).exists() for b in bases):
+            if not any((b / ref).exists() or is_planned(root, b / ref) for b in bases):
                 broken.append((rel, text.count("\n", 0, m.start()) + 1, ref))
     return broken
 

@@ -1,37 +1,37 @@
 ---
-name: Anomalie
-about: Signaler un dysfonctionnement d'un script, d'un service ou de la console
-title: "[Anomalie] "
-labels: anomalie
+name: Bug report
+about: Report a malfunction of a script, a service or the console
+title: "[Bug] "
+labels: bug
 ---
 
-## Constat
+## What happens
 
-<!-- Ce qui se passe, ce qui était attendu. -->
+<!-- What happens and what was expected. -->
 
-## Composant
+## Component
 
-<!-- Script (ex. 12-graylog-pipelines.sh), service (ex. omni-alert-triage),
-     console /soc/, module d'intégration... -->
+<!-- Script (e.g. 12-graylog-pipelines.sh), service (e.g. omni-alert-triage),
+     console /soc/, integration module... -->
 
-## Reproduction
+## Steps to reproduce
 
 1.
 2.
 
-## Environnement
+## Environment
 
-- Commit du dépôt :
-- Installation : référence / neuve / préproduction
-- Versions (Graylog, OpenSearch, MongoDB) :
+- Repository commit or release:
+- Installation: fresh / adopted / pre-production
+- Versions (Graylog, OpenSearch, MongoDB, operating system):
 
-## Journaux
+## Logs
 
-<!-- Extraits pertinents, pseudonymisés. Aucun secret, aucune donnée personnelle réelle. -->
+<!-- Relevant excerpts, pseudonymized. No secret, no real personal data. -->
 
 ## Impact
 
-- [ ] Perte de collecte ou de détection
-- [ ] Alerte manquée ou en excès
-- [ ] Action de réponse inappropriée
-- [ ] Gêne d'exploitation
+- [ ] Loss of collection or detection
+- [ ] Missed or excessive alerts
+- [ ] Inappropriate response action
+- [ ] Operational inconvenience

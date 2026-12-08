@@ -40,7 +40,7 @@ UniFi, Palo Alto, vulnérabilités ou propres au site : streams, filtres, rôle 
 compteurs, évolutions, répartitions et journaux. Les dashboards Graylog existants
 peuvent être associés par un lien ; leurs graphiques ne sont pas convertis automatiquement.
 Suivre [le guide des pages et widgets](CONSOLE-MODULES.md),
-[les intégrations](INTEGRATIONS-MODULAIRES.md) et
+[les intégrations](modules.md) et
 [le périmètre des indices](CONSOLE-DEPLOIEMENT.md#identité-du-site-et-journaux-affichés).
 
 ## Choisir la période de la carte mondiale
@@ -239,7 +239,7 @@ la dernière mise à jour (confirmation de la révision à restaurer). Pour qu'u
 s'en servir, ajouter son compte Graylog à `SOC_ADMINS` (`/etc/default/omni-mobile`, puis
 redémarrage d'`omni-mobile-api`) ou lui attribuer le rôle administrateur dans l'onglet
 **Accès** (action à fort impact, validée par un second administrateur). Fonctionnement, prérequis, installation et limites :
-[UPDATES.md, section 13](UPDATES.md#13-mise-à-jour-depuis-la-console-soc-en-un-clic).
+[UPDATES.md, section 13](updating.md).
 
 ### Retour arrière
 
@@ -308,6 +308,6 @@ la page historique `/m/` reste disponible lorsque déployée par le site.
 
 Après une mise à jour, accepter **Recharger** lorsque la PWA propose sa nouvelle
 version. Pour publier le code ou diagnostiquer une ancienne copie, suivre
-[la mise à jour et l’alignement des fichiers servis](UPDATES.md).
+[la mise à jour et l’alignement des fichiers servis](updating.md).
 Les administrateurs trouveront la configuration et les contrôles dans
 [CONSOLE-DEPLOIEMENT.md](CONSOLE-DEPLOIEMENT.md).

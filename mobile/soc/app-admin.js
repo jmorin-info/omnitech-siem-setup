@@ -313,7 +313,7 @@
       var st = d.status, run = d.run, out = "";
       if (!d.configured) {
         out += card("Mises à jour", "non configuré",
-          '<p class="muted">Aucun état publié : installer et activer omni-console-update-check.timer et .path (docs/UPDATES.md, section 13).</p>' +
+          '<p class="muted">Aucun état publié : installer et activer omni-console-update-check.timer et .path (docs/updating.md, section 13).</p>' +
           '<div class="adm-actions">' + btn("Rechercher maintenant", "admUpdCheck()", "pri") + "</div>");
         return out + updRun(run, d);
       }

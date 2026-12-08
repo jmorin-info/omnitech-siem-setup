@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # ==============================================================================
-# lib-modules.sh - Activation des modules par la configuration de site (docs/MODULES.md).
+# lib-modules.sh - Activation des modules par la configuration de site (docs/modules.md).
 #   omni_module_enabled <id> : vrai si /etc/omni-siem/modules.d/<id>.enabled existe,
 #   ou si le site n'a pas encore de modules.d (site historique : tout reste actif).
 #   Les marqueurs sont écrits par « omni-integrations modules apply --apply ».

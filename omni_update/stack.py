@@ -4,7 +4,7 @@ Generalizes tools/upgrade-graylog-715.sh. The same code path produces the plan
 (dry run, default) and performs the upgrade (explicit execute=True), so the plan
 lists exactly the commands that would run. Nothing here downgrades a database:
 a package rollback is offered, a MongoDB restore stays an explicit operator
-decision documented in docs/UPDATES.md.
+decision documented in docs/updating.md.
 """
 from __future__ import annotations
 
@@ -533,7 +533,7 @@ def rollback(system, journal_path, *, execute=False, confirm=None):
                "apt-get install -y --allow-downgrades -o Dpkg::Options::=--force-confold " + " ".join(d or "?" for d in debs)]
             + (["apt-mark hold " + " ".join(held)] if held else [])
             + ["systemctl start " + s for s in definition["start"]],
-            "note": "MongoDB n'est jamais restauré automatiquement : voir docs/UPDATES.md (restauration mongorestore)."}
+            "note": "MongoDB n'est jamais restauré automatiquement : voir docs/updating.md (restauration mongorestore)."}
     if not execute:
         plan["status"] = "blocked" if plan["missing_packages"] else "ready"
         return plan

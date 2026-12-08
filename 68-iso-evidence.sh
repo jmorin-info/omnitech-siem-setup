@@ -44,7 +44,7 @@ Chaque section référence le ou les contrôles de l'Annexe A qu'elle atteste.
 ## A.8.15 — Journalisation (collecte centralisée et inviolable)
 - Streams OMNI actifs : **${NSTREAM}**. Cluster OpenSearch : **${CLUSTER}**. Échecs d'indexation : **${IDXFAIL}**.
 - Sources émettant sur 24 h : ${SOURCES}
-- Rétention par paliers documentée (\`docs/securite-conformite/POLITIQUE-RETENTION.md\`) ; intégrité par chaîne HMAC (\`omni-integrity\`, \`docs/securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md\`).
+- Rétention par paliers documentée (\`docs/security-model.md\`) ; intégrité par chaîne HMAC (\`omni-integrity\`, \`docs/security-model.md\`).
 
 ## A.8.16 — Surveillance des activités
 - Définitions d'événements (détections) actives : **${NDEF}**.
@@ -63,8 +63,8 @@ Chaque section référence le ou les contrôles de l'Annexe A qu'elle atteste.
 - Procédures : \`docs/exploitation/PROCEDURE-INCIDENT.md\`, \`docs/exploitation/REPONSE-AUTOMATISEE.md\`.
 
 ## A.8.32 — Gestion du changement / A.5.37 — Procédures d'exploitation
-- Tout le provisioning sous Git (dépôt privé) ; scripts idempotents ; procédures \`docs/securite-conformite/PRO-EXPLOITATION-SIEM.md\`.
-- **Clause 10** : registre d'amélioration continue daté & vérifié — \`docs/securite-conformite/REGISTRE-AMELIORATION-CONTINUE.md\`.
+- Tout le provisioning sous Git (dépôt privé) ; scripts idempotents ; procédures \`docs/security-model.md\`.
+- **Clause 10** : registre d'amélioration continue daté & vérifié — \`docs/security-model.md\`.
 
 ## A.8.13 — Sauvegarde / A.8.8 — Vulnérabilités
 - Sauvegarde config quotidienne chiffrée + export NAS (\`30-backup-config.sh\`), PRA \`docs/exploitation/PRA-RECONSTRUCTION-SIEM.md\`.

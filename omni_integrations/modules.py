@@ -1,4 +1,4 @@
-"""Contrat de module omni-siem (docs/MODULES.md) : chargement, validation, activation par site et cycle de vie.
+"""Contrat de module omni-siem (docs/modules.md) : chargement, validation, activation par site et cycle de vie.
 
 Un module = ``integrations/<id>/manifest.json``. Les manifestes ``schema_version: 1`` (analyseurs historiques)
 sont lus comme des modules ``parser`` qui fournissent la source ``<id>``. Aucune écriture sans ``apply=True`` ;

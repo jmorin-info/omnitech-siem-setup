@@ -83,5 +83,11 @@ ubuntu-vm-report.json
 # Residus de patch
 *.orig
 *.rej
-.venv/
 .venv.prev*/
+
+# Dossiers de preuves ISO produits par omni-iso-evidence (68-iso-evidence.sh) : donnees du site,
+# conservees sur le serveur, jamais publiees.
+docs/archives/preuves-iso/EVIDENCE-AUDIT-*.md
+
+# Liste locale de termes interdits dans la documentation (tools/check-docs.py)
+docs-denylist.txt

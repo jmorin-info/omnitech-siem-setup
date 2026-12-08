@@ -18,7 +18,7 @@ SITE_CONFIG = "/etc/omni-siem/integrations.json"
 
 
 def run_modules(args, parser):
-    """Contrat de module (docs/MODULES.md) : activation par la configuration de site et cycle de vie."""
+    """Contrat de module (docs/modules.md) : activation par la configuration de site et cycle de vie."""
     from omni_integrations import modules as mod
     if args.apply and args.action in ("list", "validate", "plan", "verify"):
         parser.error(args.action + " est en lecture seule")
@@ -96,7 +96,7 @@ def main(argv=None):
             command.add_argument("--backup-dir", type=Path)
         if name == "soc-sources":
             command.add_argument("--days", type=int, default=7)
-    # Contrat de module (docs/MODULES.md) : activation par site et cycle de vie.
+    # Contrat de module (docs/modules.md) : activation par site et cycle de vie.
     modules_cmd = commands.add_parser("modules", help="Modules : list, validate, plan, apply, verify, rollback, uninstall")
     modules_cmd.add_argument("action", choices=("list", "validate", "plan", "apply", "verify", "rollback", "uninstall"))
     modules_cmd.add_argument("target", nargs="?", help="transaction (rollback) ou module (uninstall)")

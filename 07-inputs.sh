@@ -57,7 +57,7 @@ create_input "Winlogbeat (Beats TLS 5044)" "$(cat <<EOF
 EOF
 )"
 
-# Module fortigate (docs/MODULES.md) : entrees creees seulement si le site l'active.
+# Module fortigate (docs/modules.md) : entrees creees seulement si le site l'active.
 if omni_module_enabled fortigate; then
 echo "==> Input Syslog TCP 1514 - FortiAnalyzer"
 create_input "FortiAnalyzer (Syslog TCP 1514)" "$(cat <<EOF

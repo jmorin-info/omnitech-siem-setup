@@ -96,7 +96,7 @@ pytest -q
 - Ollama interne : `http://10.33.120.55:11434` (Mistral 7B).
 - ESET EDR, NinjaOne RMM (~150 endpoints), Centreon 24.10, Veeam 3-2-1-1.
 
-## 8. Tâches prioritaires (cf. `docs/ROADMAP.md` pour le détail)
+## 8. Tâches prioritaires (cf. `README.md` pour le détail)
 
 1. Runbooks AD signés (WinRM/NinjaOne) pour rendre `disable_ad_account` / `force_pwd_reset` exécutables.
 2. Threat intel : lookup tables Graylog (abuse.ch, OTX) + signal `S_C2_IOC`.

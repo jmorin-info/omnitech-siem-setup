@@ -55,7 +55,7 @@ OMS_CONFIG_HOST=/chemin/du/site-xdr.yaml OMS_CONFIG_FILE=/app/site-config.yaml \
 ```
 
 Les modules WatchGuard/UniFi/Palo Alto sont décrits dans
-[INTEGRATIONS-MODULAIRES.md](../docs/INTEGRATIONS-MODULAIRES.md). Leurs nouveaux ports
+[INTEGRATIONS-MODULAIRES.md](../docs/modules.md). Leurs nouveaux ports
 UDP doivent être publiés dans Compose et autorisés au pare-feu ; ils ne sont pas
 ouverts implicitement par l'import du pack. Le bind de l'input doit correspondre
 au conteneur (`0.0.0.0` pour recevoir le trafic publié).
@@ -65,7 +65,7 @@ au conteneur (`0.0.0.0` pour recevoir le trafic publié).
 `deploy.sh up` refuse les conteneurs MongoDB hors série 8.0, Graylog hors série 7.2
 et les anciens volumes Mongo orphelins non identifiés. Ne pas contourner ce garde-fou
 par `compose up` sur d'anciennes données : utiliser une migration préparée.
-La procédure de [mise à jour du code](../docs/UPDATES.md) ne migre pas les bases.
+La procédure de [mise à jour du code](../docs/updating.md) ne migre pas les bases.
 
 Une restauration remplace la configuration Graylog. Utiliser un environnement
 isolé et vérifier les versions de la sauvegarde, les certificats, les chemins,

@@ -66,7 +66,7 @@ ne sont pas convertis automatiquement en widgets SOC.
 ## WatchGuard, UniFi et Palo Alto
 
 Installer d'abord le module et configurer l'envoi des journaux avec
-[le guide des intégrations](INTEGRATIONS-MODULAIRES.md).
+[le guide des intégrations](modules.md).
 Dans l'éditeur SOC, choisir le préréglage, sélectionner son stream et associer les
 dashboards WatchGuard visibles dans le catalogue. Le lien n'active ni le stream ni le
 pipeline Graylog. Les préréglages appliquent un filtre `omni_integration_id` : le conserver pour
@@ -120,7 +120,7 @@ Une mise à jour ou un retour arrière du code conserve ce fichier. Un ancien ba
 sans cette fonction ne l'affichera pas. Un fichier illisible ou de schéma non pris en
 charge produit une erreur explicite ; il n'est pas remplacé par une configuration vide.
 Pour les profils d'installation et leurs limites de mise à jour, suivre
-[le guide des mises à jour](UPDATES.md#13-mise-à-jour-depuis-la-console-soc-en-un-clic).
+[le guide des mises à jour](updating.md).
 
 ## Vérifications
 

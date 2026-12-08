@@ -3,7 +3,7 @@
 
 Par défaut : plan (dry-run) en lecture seule. L'exécution exige --execute et
 --confirm <composant>=<version>. À lancer dans tmux/screen : une coupure SSH ne
-doit pas interrompre apt. Runbook : docs/UPDATES.md, section « Pile ».
+doit pas interrompre apt. Runbook : docs/updating.md, section « Pile ».
 
   plan     --component graylog --to 7.2.2-2
   apply    --component graylog --to 7.2.2-2 --execute --confirm graylog=7.2.2-2
