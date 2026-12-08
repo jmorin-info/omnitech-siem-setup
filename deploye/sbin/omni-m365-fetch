@@ -49,8 +49,13 @@ def token():
     req = urllib.request.Request(f"https://login.microsoftonline.com/{ENV['M365_TENANT_ID']}/oauth2/v2.0/token", data=data)
     return json.load(urllib.request.urlopen(req, timeout=30))["access_token"]
 
+def transitoire(e):
+    # Expiration de delai ou coupure reseau : on retente plutot que d'echouer tout le cycle.
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in (500, 502, 503, 504)
+    return isinstance(e, (TimeoutError, ConnectionError, urllib.error.URLError, OSError))
 def graph_pages(tok, url, max_pages=10):
-    pages = 0
+    pages = 0; essais = 0
     while url and pages < max_pages:
         req = urllib.request.Request(url.replace(" ", "%20"), headers={"Authorization": f"Bearer {tok}"})
         try:
@@ -58,14 +63,24 @@ def graph_pages(tok, url, max_pages=10):
         except urllib.error.HTTPError as e:
             if e.code == 403: log(f"403 (permission manquante) sur {url.split('?')[0]}"); return
             if e.code == 429: time.sleep(int(e.headers.get("Retry-After", "10"))); continue
+            if transitoire(e) and essais < 2: essais += 1; time.sleep(5 * essais); continue
             raise
+        except Exception as e:
+            if transitoire(e) and essais < 2: essais += 1; time.sleep(5 * essais); continue
+            raise
+        essais = 0
         yield from doc.get("value", [])
         url = doc.get("@odata.nextLink"); pages += 1
 
 def gelf_send(fields):
     data = json.dumps(fields).encode()
-    req = urllib.request.Request(ENV["GELF_URL"], data=data, headers={"Content-Type": "application/json"})
-    urllib.request.urlopen(req, timeout=10).read()
+    for essai in range(3):
+        req = urllib.request.Request(ENV["GELF_URL"], data=data, headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=30).read(); return
+        except Exception as e:
+            if essai == 2 or not transitoire(e): raise
+            time.sleep(3 * (essai + 1))
 
 def epoch(iso):
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()

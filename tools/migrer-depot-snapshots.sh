@@ -247,7 +247,7 @@ impact_redemarrage() {
     jq -r '"  INFO    journal Graylog : \(.journal_size/1048576|floor) Mo utilisés sur \(.journal_size_limit/1073741824|floor) Go, \(.uncommitted_journal_entries) message(s) non écrits, \(.append_events_per_second) msg/s en entrée",
       (if .append_events_per_second > 0 then "  INFO    à 1,8 Ko par message (mesure du 22/11/2026), le journal absorbe environ \((.journal_size_limit / (.append_events_per_second * 1800) / 3600 * 10 | floor) / 10) h d indisponibilité d OpenSearch (plafond d âge du journal : \((.journal_config.max_age // 0) / 3600000) h) ; débit instantané, variable ; 7 min représentent environ \((.append_events_per_second * 420 * 1800 / 1048576) | floor) Mo" else empty end)' <<<"$j"
   else
-    info "journal Graylog non lu (00-vars.env du dépôt canonique illisible) : voir docs/exploitation/GUIDE-EXPLOITATION.md"
+    info "journal Graylog non lu (00-vars.env du dépôt canonique illisible) : voir docs/platform-operations.md"
   fi
   local hist
   hist="$(journalctl -u opensearch.service -o short-iso --no-pager 2>/dev/null \
