@@ -32,7 +32,7 @@ graylog:
 engine:
   window_minutes: 15            # fenêtre glissante de corrélation
   loop_seconds: 300             # cadence (si lancé en démon ; sinon via systemd timer)
-  dedup_minutes: 60             # ne pas re-notifier le même incident avant N minutes
+  dedup_minutes: 720             # ne pas re-notifier le même incident avant N minutes
   state_dir: "/var/lib/oms-xdr"
   min_severity_notify: "medium" # low|medium|high|critical
 

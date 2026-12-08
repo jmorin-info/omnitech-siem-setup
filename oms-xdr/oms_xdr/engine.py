@@ -44,6 +44,28 @@ def _save_state(path: str, state: dict[str, float]) -> None:
     (Path(path) / "incident_state.json").write_text(json.dumps(state))
 
 
+_ENTITES_VIDES = {"", "none", "null", "-", "n/a", "(empty value)", "unknown"}
+
+
+def _entites_valides(entities: list) -> list[str]:
+    """Entités exploitables, sans doublon : jamais « None » ni valeur vide (fiche d'incident sans sujet)."""
+    out: list[str] = []
+    for e in entities or []:
+        s = str(e).strip() if e is not None else ""
+        if s.lower() not in _ENTITES_VIDES and s not in out:
+            out.append(s)
+    return out
+
+
+def _entites_nouvelles(state: dict, rule_id: str, entities: list[str], now: float, dedup: float) -> list[str]:
+    """Entités pas encore signalées pour cette règle dans la fenêtre de déduplication.
+
+    La clé historique (règle + ENSEMBLE des entités) recréait un incident à chaque variation de
+    l'ensemble (un hôte de plus ou de moins) : jusqu'à 35 incidents identiques pour une même règle.
+    La déduplication se fait désormais entité par entité (clé « règle|entité »)."""
+    return [e for e in entities if now - state.get(f"{rule_id}|{e}", 0) >= dedup]
+
+
 def _notify_teams(cfg: dict, inc: Incident) -> None:
     tc = cfg.get("teams", {})
     if not tc.get("enabled"):
@@ -92,9 +114,13 @@ def run_cycle(cfg: dict, gl: GraylogClient, corr: Correlator, resp: Responder) -
         # deja notifie, ou sous le seuil, payait quand meme la narration LLM (Ollama
         # qwen2.5:3b, CPU) et declenchait toutes les actions de reponse, a chaque cycle
         # de 5 min. Un incident ecarte ici ne doit RIEN declencher : ni LLM, ni action.
+        inc.entities = _entites_valides(inc.entities)
         key = inc.key()
         if now - state.get(key, 0) < dedup:
             log.info("Incident %s déjà notifié récemment — ignoré.", key)
+            continue
+        if inc.entities and not _entites_nouvelles(state, inc.rule_id, inc.entities, now, dedup):
+            log.info("Incident %s : aucune entité nouvelle depuis %d min — ignoré.", key, dedup // 60)
             continue
         if _SEV_ORDER[inc.severity] < min_sev:
             continue
@@ -114,10 +140,15 @@ def run_cycle(cfg: dict, gl: GraylogClient, corr: Correlator, resp: Responder) -
         gl.send_gelf(inc.to_gelf())
         _notify_teams(cfg, inc)
         state[key] = now
+        for ent in inc.entities:
+            state[f"{inc.rule_id}|{ent}"] = now
         processed += 1
         log.warning("INCIDENT [%s] %s | entités=%s | actions=%s",
                     inc.severity.upper(), inc.title, inc.entities, action_log)
 
+    # état borné : une entrée plus ancienne que la fenêtre (et au moins 7 jours) n'a plus d'effet
+    garde = max(dedup, 7 * 86400)
+    state = {k: v for k, v in state.items() if isinstance(v, (int, float)) and now - v < garde}
     _save_state(cfg["engine"]["state_dir"], state)
     log.info("Cycle terminé : %d incident(s) traité(s) sur %d détecté(s).",
              processed, len(incidents))
