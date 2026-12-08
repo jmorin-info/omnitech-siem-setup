@@ -239,10 +239,10 @@ The catalog follows these rules, most of them enforced by the contract or the te
 | Windows longer than 14 days only on narrow queries. | Breakdowns over 30 days of a high-volume stream approach the timeout. |
 | Keep the tab default at 24 hours unless the question needs more. | The identity tab went from 12 s to 1.5 s by moving from 7 days to 24 hours. |
 
-`soc-check` prints the time of every tab and lists tabs above 20 seconds in `slow_tabs`. On a reference site ingesting about 20 million events
-a day, the complete dashboard went from 288 seconds for all tabs, with two tabs failing on the timeout, to 162 seconds on a cold cache and
-89 seconds warm, with no failing tab and every tab under 21 seconds. The remaining cost is in collection-health tabs that intentionally
-aggregate every stream over 24 hours.
+`soc-check` prints the time of every tab and lists tabs above 20 seconds in `slow_tabs`. On a reference site ingesting 20 to 30 million
+events a day, the complete dashboard went from 288 seconds for all tabs, with two tabs failing on the timeout, to 162 seconds on a cold
+cache and 89 seconds warm, with no failing tab. Adding the trends brought the warm total to about 130 seconds at peak volume, still with no
+failing tab. The slowest tab, collection by source (20 to 32 seconds), intentionally aggregates every stream over 24 hours.
 
 ## Operating it
 
