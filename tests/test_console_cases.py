@@ -131,3 +131,52 @@ def test_logout_revokes_the_session_token(api):
         assert error.value.code == 401
     assert api.verify_session(api.sign_session("bob")) == "bob"     # les autres sessions restent valides
     assert not api.revoke_session("forged-token")
+
+
+def test_analyst_writes_require_a_same_origin_header(api):
+    assert api.origin_ok({}) and not api.origin_ok({}, strict=True)
+    assert api.origin_ok({"Origin": "http://127.0.0.1"}, strict=True)
+    assert api.origin_ok({"Referer": "http://127.0.0.1/soc/"}, strict=True)
+    assert not api.origin_ok({"Origin": "null"}, strict=True)
+    assert not api.origin_ok({"Origin": "https://attacker.example"}, strict=True)
+    cookie = "oms_session=" + api.sign_session("alice")
+    body = json.dumps({"id": "inc-1", "action": "note", "value": "", "note": "x"}).encode()
+    with serve(api.H) as base:
+        bare = urllib.request.Request(base + "/m/api/case", data=body, method="POST",
+                                      headers={"Cookie": cookie, "Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(bare)
+        assert error.value.code == 403
+        same = urllib.request.Request(base + "/m/api/case", data=body, method="POST",
+                                      headers={"Cookie": cookie, "Content-Type": "application/json",
+                                               "Origin": "http://127.0.0.1"})
+        with urllib.request.urlopen(same) as response:
+            assert response.status == 200     # 403 « origine refusée » lèverait HTTPError
+
+
+def test_stopped_graylog_inputs_are_reported_as_stopped_not_silent(api, monkeypatch):
+    def graylog(method, path, timeout=15):
+        if path == "/system/inputs":
+            return {"inputs": [{"id": "a1", "title": "Syslog UDP"}, {"id": "b2", "title": "Syslog UDP (duplicate)"}]}
+        return {"states": [{"id": "a1", "state": "RUNNING", "message_input": {"id": "a1"}}]}
+    monkeypatch.setattr(api, "_graylog", graylog)
+    states = api._graylog_input_states()
+    assert states["a1"] == {"title": "Syslog UDP", "state": "running"}
+    assert states["b2"]["state"] == "stopped"
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("no token")
+    monkeypatch.setattr(api, "_graylog", boom)
+    assert api._graylog_input_states() == {}
+
+
+def test_failed_periodic_unit_is_a_warning_not_critical(api, monkeypatch):
+    def run(cmd, *args, **kwargs):
+        if cmd[:2] == ["systemctl", "--failed"]:
+            return "omni-m365-fetch.service loaded failed failed M365 fetch\n"
+        if cmd[:2] == ["systemctl", "show"]:
+            return "omni-m365-fetch.timer\n"
+        return ""
+    monkeypatch.setattr(api, "_run", run)
+    item = next(i for i in api.get_siem_ops.__wrapped__()["items"] if i["k"] == "failed")
+    assert item["status"] == "warn" and "(périodique)" in item["detail"]

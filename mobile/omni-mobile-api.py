@@ -451,6 +451,25 @@ def _site_expected_sources():
     return expected
 
 
+def _graylog_input_states():
+    """Titre et état des entrées Graylog ({} si le jeton Graylog n'est pas configuré ou l'API injoignable).
+    Une entrée absente de /system/inputstates n'est démarrée sur aucun nœud : elle est arrêtée."""
+    try:
+        inputs = (_graylog("GET", "/system/inputs", timeout=8) or {}).get("inputs") or []
+        running = {((s.get("message_input") or {}).get("id") or s.get("id")): str(s.get("state") or "").upper()
+                   for s in ((_graylog("GET", "/system/inputstates", timeout=8) or {}).get("states") or [])}
+    except Exception:
+        return {}
+    out = {}
+    for i in inputs:
+        iid = i.get("id")
+        if iid:
+            st = running.get(iid, "")
+            out[iid] = {"title": str(i.get("title") or "")[:80],
+                        "state": "running" if st in ("RUNNING", "STARTING") else ("failed" if st == "FAILED" else "stopped")}
+    return out
+
+
 def get_inputs_collect():
     """Toutes les données reçues, par entrée Graylog : volume, dernier message, émetteurs, champs.
     Couvre aussi les messages non normalisés (sans event_source) et les entrées arrêtées."""
@@ -463,12 +482,17 @@ def get_inputs_collect():
                                   "raw": {"filter": {"bool": {"must_not": [{"exists": {"field": "event_source"}}]}}},
                                   "doc": {"top_hits": {"size": 1, "sort": [{"timestamp": {"order": "desc"}}]}}}}}})
     labels = (site_profile()["profile"] or {}).get("inputs", {})
+    states = _graylog_input_states()
     hidden = {"message", "full_message", "timestamp", "streams", "source"}
     out = []
     for b in res.get("aggregations", {}).get("inp", {}).get("buckets", []):
         hit = ((((b.get("doc") or {}).get("hits") or {}).get("hits")) or [{}])[0].get("_source", {})
         fields = sorted(k for k in hit if k not in hidden and not k.startswith("gl2_"))
-        out.append({"id": b["key"], "label": labels.get(b["key"], ""), "n_7d": b["doc_count"],
+        st = states.get(b["key"], {})
+        out.append({"id": b["key"], "label": labels.get(b["key"], "") or st.get("title", ""),
+                    # running / stopped (arrêtée volontairement : pas une panne de collecte) / deleted / "" (inconnu)
+                    "state": st.get("state", "deleted" if states else ""),
+                    "n_7d": b["doc_count"],
                     "n_24h": (b.get("d1") or {}).get("doc_count", 0),
                     "last": (b.get("last") or {}).get("value_as_string"),
                     "unnormalized_7d": (b.get("raw") or {}).get("doc_count", 0),
@@ -2251,11 +2275,13 @@ def _tail_jsonl(path, n=300):
         pass
     return out
 
-def origin_ok(headers):
-    """Defense en profondeur CSRF (le cookie est deja SameSite=Strict) : Origin/Referer du meme hote."""
+def origin_ok(headers, strict=False):
+    """Defense en profondeur CSRF (le cookie est deja SameSite=Strict) : Origin/Referer du meme hote.
+    strict=True (ecritures des analystes) : un en-tete Origin ou Referer est exige ; les navigateurs
+    l'envoient toujours pour un POST fetch de meme origine (console et PWA)."""
     o = headers.get("Origin") or headers.get("Referer") or ""
     if not o:
-        return True   # client non navigateur (curl local) : la session reste exigee
+        return not strict   # lecture ou client local non navigateur : la session reste exigee
     import urllib.parse as _uparse
     host = _uparse.urlparse(o).netloc.split(":")[0].lower()
     return host in SOC_ORIGINS
@@ -2394,7 +2420,12 @@ def get_siem_ops():
             pass
     # unites en echec
     failed = [l.split()[0] for l in _run(["systemctl", "--failed", "--no-legend", "--plain"]).splitlines() if l.strip()]
-    add("failed", "Services en échec", "crit" if failed else "ok", str(len(failed)), ", ".join(failed[:8]))
+    # Une tâche périodique (déclenchée par un timer/path) en échec est relancée à son prochain passage :
+    # « à surveiller ». Un service permanent en échec reste critique.
+    periodic = [u for u in failed if _run(["systemctl", "show", u, "-p", "TriggeredBy", "--value"]).strip()]
+    lasting = [u for u in failed if u not in periodic]
+    add("failed", "Services en échec", "crit" if lasting else ("warn" if periodic else "ok"), str(len(failed)),
+        ", ".join(lasting[:8] + [u + " (périodique)" for u in periodic[:8]]))
     # certificat de la console
     end = _run(["openssl", "x509", "-enddate", "-noout", "-in", "/etc/nginx/ssl/graylog.crt"]).replace("notAfter=", "")
     try:
@@ -4852,7 +4883,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             r = soc_soar_request(b, u)
             return self._json(r, 200 if r.get("ok") else 403)
@@ -4860,7 +4891,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             if not role_at_least(u, "analyste"):
                 return self._json({"ok": False, "error": "action réservée aux analystes (rôle lecteur)"}, 403)
@@ -4873,7 +4904,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             # OMNITECH-SOC-20261112-V4 : notifications réservées aux administrateurs SOC
             if not soc_is_admin(u):
@@ -4890,7 +4921,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             ep = str(b.get("endpoint") or "")
             subs = load_subs()

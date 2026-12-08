@@ -300,3 +300,10 @@ html:not([data-theme=light]) .pro-action-primary,html:not([data-theme=light]) .f
   .incsort {flex:1 1 100%;}
   .incbulk {font-size:11px;}
 }
+
+/* 08/12/2026 : couleurs fixées pour le thème sombre (tactiques, intégrations, enrôlement, guide d'action), illisibles en thème clair */
+[data-theme="light"] .pbtac,[data-theme="light"] #p-health .pchip[style*="color"],[data-theme="light"] #p-deploy .tag[style*="color"]{color:var(--fg)!important}   /* la bordure garde la couleur de statut */
+[data-theme="light"] .grow.gw .glbl{color:#1f5f86}
+[data-theme="light"] .grow.gc .glbl{color:#7a4f00}
+[data-theme="light"] .grow.gr .glbl{color:#a32020}
+[data-theme="light"] .grow.gf .glbl{color:#1d6b3c}

@@ -350,6 +350,6 @@ document.addEventListener("keydown", function (e) {
 /* ---------- démarrage ---------- */
 function loadMe() { j("/me").then(function (d) { ME = (d && d.user) || ""; render(); }).catch(function () { /* hors session */ }); }
 document.addEventListener("soc:data-state", function once() { document.removeEventListener("soc:data-state", once); loadMe(); });
-if (typeof setLang === "function") { var _sl = setLang; window.setLang = function () { var r = _sl.apply(this, arguments); render(); return r; }; }
+if (typeof setLang === "function") { var _sl = setLang; window.setLang = function () { var r = _sl.apply(this, arguments); render(); try { document.dispatchEvent(new Event("soc:lang")); } catch (e) { } return r; }; }
 render();
 })();

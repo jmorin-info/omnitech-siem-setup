@@ -73,7 +73,7 @@ flowchart LR
   classDef ui      fill:#0A0F1C,stroke:#00E5A0,color:#E5E7EB,stroke-width:1.5px
 ```
 
-- **Front end.** Static HTML, CSS and JavaScript in `mobile/soc/` (no build step), published to `/var/www/siem-soc` and served under `/soc/`. Charts use a vendored `chart.min.js`; graphs use Cytoscape.
+- **Front end.** Static HTML, CSS and JavaScript in `mobile/soc/` (no build step), published to `/var/www/siem-soc` and served under `/soc/`. Charts use a vendored `chart.min.js` and graphs use Cytoscape; both load on first use, so the login screen and first paint never wait for them.
 - **Backend.** `mobile/omni-mobile-api.py`, a threaded Python HTTP server bound to `127.0.0.1:8090` and run by the `omni-mobile-api` systemd unit. nginx proxies `/m/api/` to it with a 5 requests/second per-client limit (burst 50).
 - **Reads.** Aggregations and searches against the `omni-*` indices. Slow reads are cached in memory: a plain time-to-live cache (`MOBILE_CACHE_TTL`, 30 s by default) and, for the heaviest ones (SOC indicators, health, entity browser), a stale-while-revalidate cache that answers at once and recomputes in the background. A warm-up thread computes them after start.
 - **Writes.** Incident decisions and notes (`cases.json`), the entity watchlist, push subscriptions, roles, appearance and the audit log are JSON files written atomically under `/var/lib/omni-mobile/`.
@@ -96,9 +96,10 @@ Navigation is grouped in four sections. On a phone, the bottom bar gives Home, I
 | | **Playbooks** | Response guide per detection: what it is, what to check, remediation, lasting fix. |
 | Visibility | **Modules** | Site-specific pages and widgets built from Graylog streams (administrators compose them). |
 | | **Endpoint (EMS)**, **Network & Infra**, **World map**, **Leaks & Dark Web** | Connector views; each shows *unavailable* rather than zero when its source is not configured or a read fails. |
-| Operations | **Health & Collection** | Cluster state, per-source freshness, silent hosts, integrations and inputs. |
+| Operations | **Health & Collection** | Cluster state, per-source freshness, silent hosts, integrations and Graylog inputs. Inputs stopped on purpose (duplicates, migrations) are labelled *stopped* and never reported as silent. |
 | | **SOAR** | Public IPs currently blocked by the SOAR engine, history and unblock requests. |
-| | **SIEM operations** | Service, disk, version and kernel checks of the SIEM host. |
+| | **Response and interactions** | Graduated response requests and approvals, temporary actions, user confirmations, user reports, crisis drafts and IT feedback, served by the response service under `/m/reponse/`. Shown only when that service answers. See [Response and SOAR](response-and-soar.md). |
+| | **SIEM operations** | Updates, snapshots, backups, disks, failed units and certificate of the SIEM host; drives the header status. A failed periodic job (started by a timer) counts as *watch*, a failed permanent service as *critical*. |
 | | **Deployment**, **Report** | Agent enrollment helpers and a printable summary. |
 | | **Administration** | SOC administrators only. See [Administration space](#administration-space). |
 
@@ -350,7 +351,7 @@ Administrators can also run the whole update from **Administration > Updates**, 
 
 - The backend listens on loopback only; nginx terminates TLS and applies rate limits (`/m/api/` 5 r/s per client, stricter on login).
 - Session cookies are `HttpOnly`, `Secure`, `SameSite=Strict`; logout revokes the token server-side.
-- Writes require an authenticated role and an allowed `Origin`. Administration writes additionally require the `X-SOC-CSRF` token bound to the session, `Content-Type: application/json`, a size limit, an internal client network and a per-account rate limit.
+- Every write requires an authenticated role and a same-origin `Origin` header (or, failing that, `Referer`); a write without either is refused. Browsers always send it for the console's own requests. Administration writes additionally require the `X-SOC-CSRF` token bound to the session, `Content-Type: application/json`, a size limit, an internal client network and a per-account rate limit.
 - When a reverse proxy sits in front of nginx, trust only that proxy for `X-Forwarded-For` (`real_ip_recursive`), and never add the proxy address to `SOC_ADMIN_NETS`: all relayed traffic, Internet included, would look internal.
 - Inputs are validated against allow-lists and bounds; no shell command is built from user input; files are written atomically.
 - The strict Content Security Policy blocks injected script even if a value escapes HTML encoding.

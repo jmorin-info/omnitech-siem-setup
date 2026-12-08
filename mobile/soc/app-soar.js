@@ -1,9 +1,11 @@
 /* OMNITECH-SOC-20261111 : pages SOAR et Exploitation, bande « À traiter », liens Graylog, thème clair */
 (function(){
 const SEVC={ok:"var(--grn)",warn:"var(--amb)",crit:"var(--red)"};
-const SEVL={ok:"Tout va bien",warn:"À surveiller",crit:"Critique"};
+const EN=()=>typeof LANG!=="undefined"&&LANG==="en",T=(fr,en)=>EN()?en:fr;
+const SEVL={get ok(){return T("Tout va bien","All good");},get warn(){return T("À surveiller","Watch");},get crit(){return T("Critique","Critical");}};
+let OPSD=null;
 const fmtAge=s=>{if(s==null)return"?";if(s<120)return s+" s";if(s<7200)return Math.round(s/60)+" min";return Math.round(s/3600)+" h";};
-const fmtUntil=e=>new Date(e*1000).toLocaleString("fr",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+const fmtUntil=e=>new Date(e*1000).toLocaleString(EN()?"en-GB":"fr",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 const d16=v=>String(v||"").slice(0,16).replace("T"," ");
 window.glSearch=function(q,sec){return "/search?q="+encodeURIComponent(q||"*")+"&rangetype=relative&relative="+(sec||604800);};
 window.caseQuery=function(x){const t=String((x&&x.entities)||"").split(/[,;\s]+/).map(v=>v.replace(/^[a-z_]+:/i,"").replace(/"/g,"")).filter(v=>v&&v.length>2).slice(0,4);
@@ -12,32 +14,36 @@ let SOARD={};
 window.loadSoar=function(){j("/soar").then(renderSoar).catch(e=>{if(e==="auth")location.reload();else toastNet();});};
 window.renderSoar=function(d){SOARD=d||{};const a=SOARD.active||[],ex=SOARD.exclusions||{},st=ex.dynamic_stats||{};
   $("#skpis").innerHTML=[
-    [a.length?"amb":"grn","IP bloquées",a.length,"Bordeaux + Ivry"],
-    [(SOARD.feed_age_s!=null&&SOARD.feed_age_s<3900)?"cy":"red","Liste publiée",fmtAge(SOARD.feed_age_s),"âge du fichier lu par les FortiGate (réécrit à :30 chaque heure et à chaque blocage)"],
-    ["vio","Exclusions automatiques",((st.vpn||0)+(st.m365||0)).toLocaleString("fr"),"IP légitimes (VPN, M365) sur "+(ex.dynamic_days||90)+" j"],
-    ["cy","Exclusions fixes",ex.static||0,"sites, partenaires, prestataires"]
+    [a.length?"amb":"grn",T("IP bloquées","Blocked IPs"),a.length,T("Bordeaux + Ivry","all site firewalls")],
+    [(SOARD.feed_age_s!=null&&SOARD.feed_age_s<3900)?"cy":"red",T("Liste publiée","Published list"),fmtAge(SOARD.feed_age_s),T("âge du fichier lu par les FortiGate (réécrit à :30 chaque heure et à chaque blocage)","age of the file read by the firewalls (rewritten at :30 every hour and on each block)")],
+    ["vio",T("Exclusions automatiques","Automatic exclusions"),((st.vpn||0)+(st.m365||0)).toLocaleString("fr"),T("IP légitimes (VPN, M365) sur ","legitimate IPs (VPN, M365) over ")+(ex.dynamic_days||90)+T(" j"," d")],
+    ["cy",T("Exclusions fixes","Static exclusions"),ex.static||0,T("sites, partenaires, prestataires","sites, partners, providers")]
   ].map(([c,l,v,s])=>`<div class="kpi ${c}"><div class="lab">${l}</div><div class="val mono">${esc(String(v))}</div><div class="sub">${s}</div></div>`).join("");
   const adm=!!SOARD.is_admin;
-  $("#sactive").innerHTML=a.length?a.map((x,i)=>`<div class="inc sev-high"><div class="top"><span class="ttl mono">${esc(x.ip)}</span>${x.pays?`<span class="pchip">${esc(x.pays)}</span>`:""}<span class="ts" style="margin-left:auto">jusqu'au ${fmtUntil(x.until)} · reste ${esc(String(x.remaining_h))} h</span>${adm?`<button class="iconbtn" type="button" style="margin-left:10px" data-onclick="event.stopPropagation();socUnblockForm(${i})" aria-expanded="false">Débloquer</button>`:""}</div><div class="meta">${esc(x.detection||x.motif||"détection SOAR")}${x.hits?" · "+esc(String(x.hits))+" occurrences":""}${x.since?" · depuis "+esc(d16(x.since)):""} · <a href="${glSearch('"'+x.ip+'"')}" target="_blank" rel="noopener">voir dans Graylog ↗</a></div><div id="sub${i}"></div></div>`).join(""):'<div class="empty">Aucune IP bloquée actuellement</div>';
+  $("#sactive").innerHTML=a.length?a.map((x,i)=>`<div class="inc sev-high"><div class="top"><span class="ttl mono">${esc(x.ip)}</span>${x.pays?`<span class="pchip">${esc(x.pays)}</span>`:""}<span class="ts" style="margin-left:auto">${T("jusqu'au ","until ")}${fmtUntil(x.until)} · ${T("reste ","")}${esc(String(x.remaining_h))} h${T(""," left")}</span>${adm?`<button class="iconbtn" type="button" style="margin-left:10px" data-onclick="event.stopPropagation();socUnblockForm(${i})" aria-expanded="false">${T("Débloquer","Unblock")}</button>`:""}</div><div class="meta">${esc(x.detection||x.motif||T("détection SOAR","SOAR detection"))}${x.hits?" · "+esc(String(x.hits))+T(" occurrences"," hits"):""}${x.since?T(" · depuis "," · since ")+esc(d16(x.since)):""} · <a href="${glSearch('"'+x.ip+'"')}" target="_blank" rel="noopener">${T("voir dans Graylog","open in Graylog")} ↗</a></div><div id="sub${i}"></div></div>`).join(""):`<div class="empty">${T("Aucune IP bloquée actuellement","No IP currently blocked")}</div>`;
   const rq=SOARD.requests||[];
-  $("#sreq").innerHTML=rq.length?rq.map(r=>`<div class="inc"><div class="top"><span class="ttl mono">${esc(r.ip||"")}</span><span class="pchip">${esc(r.status||"")}</span><span class="ts" style="margin-left:auto">${esc(d16(r.t))} · ${esc(r.user||"")}</span></div>${r.resultat?`<div class="meta">${esc(r.resultat)}</div>`:""}</div>`).join(""):'<div class="empty">Aucune demande depuis la console</div>';
+  $("#sreq").innerHTML=rq.length?rq.map(r=>`<div class="inc"><div class="top"><span class="ttl mono">${esc(r.ip||"")}</span><span class="pchip">${esc(r.status||"")}</span><span class="ts" style="margin-left:auto">${esc(d16(r.t))} · ${esc(r.user||"")}</span></div>${r.resultat?`<div class="meta">${esc(r.resultat)}</div>`:""}</div>`).join(""):`<div class="empty">${T("Aucune demande depuis la console","No request from the console")}</div>`;
   const hi=SOARD.history||[];
-  $("#shist").innerHTML=hi.length?hi.map(e=>`<div class="inc"><div class="top"><span class="chip">${esc(String(e.action||"").replace(/_/g," "))}</span><span class="ttl mono">${esc(e.ip||"")}</span><span class="ts" style="margin-left:auto">${esc(d16(e.t))}</span></div><div class="meta">${esc(e.motif||e.detection||"")}${e.par?" · par "+esc(e.par):""}</div></div>`).join(""):'<div class="empty">—</div>';
+  $("#shist").innerHTML=hi.length?hi.map(e=>`<div class="inc"><div class="top"><span class="chip">${esc(String(e.action||"").replace(/_/g," "))}</span><span class="ttl mono">${esc(e.ip||"")}</span><span class="ts" style="margin-left:auto">${esc(d16(e.t))}</span></div><div class="meta">${esc(e.motif||e.detection||"")}${e.par?T(" · par "," · by ")+esc(e.par):""}</div></div>`).join(""):'<div class="empty">—</div>';
 };
 window.socUnblockForm=function(i){const x=(SOARD.active||[])[i];if(!x)return;const el=$("#sub"+i);if(!el)return;if(el.innerHTML){el.innerHTML="";return;}
-  el.innerHTML=`<div class="socform"><label><input type="checkbox" id="sx${i}"> Ne plus jamais bloquer cette IP</label><input class="motif" id="sm${i}" maxlength="80" placeholder="Motif (obligatoire pour une exclusion), ex. : domicile d'un collaborateur" aria-label="Motif de l'exclusion"><button class="iconbtn" type="button" data-onclick="socUnblock(${i})">Confirmer le déblocage de ${esc(x.ip)}</button></div>`;
+  el.innerHTML=`<div class="socform"><label><input type="checkbox" id="sx${i}"> ${T("Ne plus jamais bloquer cette IP","Never block this IP again")}</label><input class="motif" id="sm${i}" maxlength="80" placeholder="${T("Motif (obligatoire pour une exclusion), ex. : domicile d'un collaborateur","Reason (required for an exclusion), e.g. an employee's home")}" aria-label="${T("Motif de l'exclusion","Exclusion reason")}"><button class="iconbtn" type="button" data-onclick="socUnblock(${i})">${T("Confirmer le déblocage de ","Confirm unblocking ")}${esc(x.ip)}</button></div>`;
   const m=$("#sm"+i);if(m)m.focus();};
 window.socUnblock=function(i){const x=(SOARD.active||[])[i];if(!x)return;const ex=!!($("#sx"+i)&&$("#sx"+i).checked),m=(($("#sm"+i)||{}).value||"").trim();
-  if(ex&&m.length<4){toastWarn("Indiquez un motif pour l'exclusion définitive.");return;}
+  if(ex&&m.length<4){toastWarn(T("Indiquez un motif pour l'exclusion définitive.","Enter a reason for the permanent exclusion."));return;}
   fetch(API+"/soar/unblock",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip:x.ip,exclure:ex,motif:m})})
     .then(r=>{if(r.status===401)throw"auth";return r.json();})
-    .then(r=>{if(r.ok){toastOk(r.message||"Demande enregistrée");loadSoar();setTimeout(loadSoar,15000);}else toastErr(r.error||"Refusé");})
+    .then(r=>{if(r.ok){toastOk(r.message||T("Demande enregistrée","Request recorded"));loadSoar();setTimeout(loadSoar,15000);}else toastErr(r.error||T("Refusé","Refused"));})
     .catch(e=>{if(e==="auth")location.reload();else toastNet();});};
 window.loadOps=function(){j("/siem-ops").then(renderOps).catch(()=>toastNet());};
-window.renderOps=function(d){d=d||{};const it=d.items||[];const c=SEVC[d.status]||"var(--mut)";const nb=it.filter(x=>x.status!=="ok").length;
-  $("#ostatus").innerHTML=`<div class="todo" style="border-left-color:${c}"><b style="color:${c}">${SEVL[d.status]||"?"}</b><span>${nb?nb+" point(s) à regarder":"aucun point à regarder"} sur ${it.length} · noyau ${esc(d.kernel||"")} · calculé à ${esc(String(d.generated||"").slice(11,16))}</span></div>`;
-  $("#oitems").innerHTML=it.map(x=>`<div class="kpi" style="border-left:4px solid ${SEVC[x.status]||"var(--bd)"}"><div class="lab">${esc(x.label)}</div><div class="val mono" style="font-size:18px">${esc(x.value)}</div><div class="sub">${esc(x.detail||"")}</div></div>`).join("");
+/* libellés anglais des points d'exploitation (le serveur les rend en français) */
+const OPSL={maj:"Automatic updates",reboot:"Reboot pending",snap:"Index snapshot (daily)",snaptest:"Restore test (weekly)",backup:"Configuration backup (daily)",failed:"Failed services",cert:"Console certificate"};
+const opsEn=v=>String(v||"").replace(/pas encore exécutée/,"not run yet").replace(/^oui$/,"yes").replace(/^non$/,"no").replace(/^aucune?$/,"none").replace(/Go libres sur/g,"GB free of").replace(/(\d) Go\b/g,"$1 GB").replace(/(\d) Mo\b/g,"$1 MB").replace(/il y a (\d+) h/g,"$1 h ago").replace(/il y a (\d+) j/g,"$1 d ago").replace(/prochaine :/g,"next:").replace(/\(périodique\)/g,"(periodic)").replace(/^(\d+) j$/,"$1 d").replace(/RESULTAT :/,"RESULT:");
+window.renderOps=function(d){d=d||{};OPSD=d;const it=d.items||[];const c=SEVC[d.status]||"var(--mut)";const nb=it.filter(x=>x.status!=="ok").length;
+  $("#ostatus").innerHTML=`<div class="todo" style="border-left-color:${c}"><b style="color:${c}">${SEVL[d.status]||"?"}</b><span>${nb?nb+T(" point(s) à regarder"," item(s) to check"):T("aucun point à regarder","nothing to check")}${T(" sur "," of ")}${it.length} · ${T("noyau","kernel")} ${esc(d.kernel||"")} · ${T("calculé à","computed at")} ${esc(String(d.generated||"").slice(11,16))}</span></div>`;
+  $("#oitems").innerHTML=it.map(x=>`<div class="kpi" style="border-left:4px solid ${SEVC[x.status]||"var(--bd)"}"><div class="lab">${esc(EN()?(OPSL[x.k]||(String(x.k).indexOf("disk")===0?"Disk "+String(x.k).slice(4):x.label)):x.label)}</div><div class="val mono" style="font-size:18px">${esc(EN()?opsEn(x.value):x.value)}</div><div class="sub">${esc(EN()?opsEn(x.detail):(x.detail||""))}</div></div>`).join("");
   $("#overs").innerHTML=(d.versions||[]).map(v=>`<span class="pchip mono">${esc(v)}</span>`).join("")||'<div class="empty">—</div>';};
+document.addEventListener("soc:lang",function(){try{if(SOARD&&SOARD.active)renderSoar(SOARD);if(OPSD)renderOps(OPSD);}catch(e){}});
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
   const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
   Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),j("/health").catch(()=>null),cg]).then(([o,s,h,c])=>{
