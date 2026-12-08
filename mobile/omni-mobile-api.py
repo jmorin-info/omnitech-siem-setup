@@ -281,11 +281,60 @@ def verify_session(tok: str) -> str | None:
         raw = base64.urlsafe_b64decode(tok.encode()).decode()
         user, exp, sig = raw.rsplit("|", 2)
         good = hmac.new(SECRET, f"{user}|{exp}".encode(), hashlib.sha256).hexdigest()
-        if hmac.compare_digest(sig, good) and int(exp) > time.time():
+        if hmac.compare_digest(sig, good) and int(exp) > time.time() and sig not in _REVOKED:
             return user
     except Exception:
         pass
     return None
+
+
+# Déconnexion : le jeton est sans état, il resterait valable jusqu'à son expiration (12 h) ;
+# sa signature est donc mise en liste de révocation (fichier, pour survivre à un redémarrage).
+REVOKED_FILE = _setting("MOBILE_REVOKED_FILE", os.path.join(os.path.dirname(SUBS_FILE) or "/var/lib/omni-mobile",
+                                                            "revoked-sessions.json"))
+_REVOKED: dict = {}
+_REVOKED_LOCK = threading.Lock()
+
+
+def _revoked_prune(now=None):
+    now = now or time.time()
+    for k in [k for k, exp in _REVOKED.items() if exp <= now]:
+        _REVOKED.pop(k, None)
+
+
+def _revoked_load():
+    try:
+        with open(REVOKED_FILE) as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            _REVOKED.update({str(k): float(v) for k, v in data.items() if isinstance(v, (int, float))})
+    except (OSError, ValueError):
+        pass
+    _revoked_prune()
+
+
+def revoke_session(tok: str) -> bool:
+    try:
+        raw = base64.urlsafe_b64decode((tok or "").encode()).decode()
+        user, exp, sig = raw.rsplit("|", 2)
+        good = hmac.new(SECRET, f"{user}|{exp}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, good):
+            return False
+        with _REVOKED_LOCK:
+            _REVOKED[sig] = float(exp)
+            _revoked_prune()
+            os.makedirs(os.path.dirname(REVOKED_FILE) or ".", exist_ok=True)
+            tmp = REVOKED_FILE + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(_REVOKED, fh)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, REVOKED_FILE)
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+_revoked_load()
 
 
 def graylog_login(user: str, pwd: str) -> bool:
@@ -402,6 +451,25 @@ def _site_expected_sources():
     return expected
 
 
+def _graylog_input_states():
+    """Titre et état des entrées Graylog ({} si le jeton Graylog n'est pas configuré ou l'API injoignable).
+    Une entrée absente de /system/inputstates n'est démarrée sur aucun nœud : elle est arrêtée."""
+    try:
+        inputs = (_graylog("GET", "/system/inputs", timeout=8) or {}).get("inputs") or []
+        running = {((s.get("message_input") or {}).get("id") or s.get("id")): str(s.get("state") or "").upper()
+                   for s in ((_graylog("GET", "/system/inputstates", timeout=8) or {}).get("states") or [])}
+    except Exception:
+        return {}
+    out = {}
+    for i in inputs:
+        iid = i.get("id")
+        if iid:
+            st = running.get(iid, "")
+            out[iid] = {"title": str(i.get("title") or "")[:80],
+                        "state": "running" if st in ("RUNNING", "STARTING") else ("failed" if st == "FAILED" else "stopped")}
+    return out
+
+
 def get_inputs_collect():
     """Toutes les données reçues, par entrée Graylog : volume, dernier message, émetteurs, champs.
     Couvre aussi les messages non normalisés (sans event_source) et les entrées arrêtées."""
@@ -414,12 +482,17 @@ def get_inputs_collect():
                                   "raw": {"filter": {"bool": {"must_not": [{"exists": {"field": "event_source"}}]}}},
                                   "doc": {"top_hits": {"size": 1, "sort": [{"timestamp": {"order": "desc"}}]}}}}}})
     labels = (site_profile()["profile"] or {}).get("inputs", {})
+    states = _graylog_input_states()
     hidden = {"message", "full_message", "timestamp", "streams", "source"}
     out = []
     for b in res.get("aggregations", {}).get("inp", {}).get("buckets", []):
         hit = ((((b.get("doc") or {}).get("hits") or {}).get("hits")) or [{}])[0].get("_source", {})
         fields = sorted(k for k in hit if k not in hidden and not k.startswith("gl2_"))
-        out.append({"id": b["key"], "label": labels.get(b["key"], ""), "n_7d": b["doc_count"],
+        st = states.get(b["key"], {})
+        out.append({"id": b["key"], "label": labels.get(b["key"], "") or st.get("title", ""),
+                    # running / stopped (arrêtée volontairement : pas une panne de collecte) / deleted / "" (inconnu)
+                    "state": st.get("state", "deleted" if states else ""),
+                    "n_7d": b["doc_count"],
                     "n_24h": (b.get("d1") or {}).get("doc_count", 0),
                     "last": (b.get("last") or {}).get("value_as_string"),
                     "unnormalized_7d": (b.get("raw") or {}).get("doc_count", 0),
@@ -451,11 +524,11 @@ def get_alerts(limit: int = 50) -> list:
     return out
 
 
-def get_incidents(limit: int = 30) -> list:
+def get_incidents(limit: int = 30, days: int = 7) -> list:
     res = os_search("omni-*", {
         "size": limit, "sort": [{"timestamp": {"order": "desc"}}],
         "query": {"bool": {"must": [{"term": {"event_source": "xdr_incident"}}],
-                           "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
+                           "filter": [{"range": {"timestamp": {"gte": f"now-{int(days)}d"}}}]}},
         "_source": ["timestamp", "short_message", "full_message", "severity",
                     "rule_id", "entities", "mitre", "remediation"],
     })
@@ -472,8 +545,10 @@ def get_incidents(limit: int = 30) -> list:
             # On scinde et pseudonymise CHAQUE entité pour peupler _RD_MAP par nom :
             # sinon _rd() traite le bloc entier et les hôtes/comptes restent en clair
             # dans la narrative (full_message) au passage _walk_redact. (fuite redaction)
-            "entities": ([_rd(e) for e in s["entities"]] if isinstance(s.get("entities"), list)
-                         else [_rd(e) for e in str(s.get("entities") or "").split(",") if e]),
+            # (« None » / « null » : valeur vide sérialisée par oms-xdr, jamais une entité)
+            "entities": [_rd(e) for e in (s["entities"] if isinstance(s.get("entities"), list)
+                                          else str(s.get("entities") or "").split(","))
+                         if e and str(e).strip().lower() not in ("none", "null", "-")],
             "mitre": s.get("mitre"),
             "narrative": s.get("full_message"),
             "remediation": s.get("remediation"),
@@ -648,47 +723,163 @@ def get_cases():
     return incs
 
 
+CASE_ACTIONS = ("status", "assign", "disposition", "note", "take")
+CASE_BULK_MAX = 500
+_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
+
+
+def _case_apply(c, act, val, who, note, now_local, now_tz):
+    """Applique une action à un dossier (dictionnaire de cases.json). Renvoie les actions historisées."""
+    logged = []
+    if act == "status":
+        c["status"] = val if val in ("new", "in_progress", "closed") else "new"
+        logged.append("status")
+    elif act == "assign":
+        c["assignée"] = str(val)[:120]
+        logged.append("assign")
+    elif act == "take":
+        # Prise en charge : assigné à l'analyste et passé « en cours » (sauf dossier déjà clos).
+        c["assignée"] = str(who or "?")[:120]
+        logged.append("assign")
+        if c.get("status") != "closed":
+            c["status"] = "in_progress"
+            logged.append("status")
+    elif act == "disposition":
+        # Qualification analyste -> label du modèle ML de réduction de FP (oms-ml).
+        if val in ("true_positive", "false_positive"):
+            c["disposition"] = val
+            c["disposition_by"] = who or "?"
+            if c.get("status") != "closed":
+                c["status"] = "closed"
+        else:
+            c.pop("disposition", None)
+        logged.append("disposition")
+    text = str(val if act == "note" else (note or "")).strip()
+    if text:
+        c.setdefault("notes", []).append({"by": who or "?", "ts": now_local, "text": text[:1000]})
+    # Indicateurs SOC (MTTR) : historique daté (avec décalage horaire) des changements de statut,
+    # d'assignation et de qualification, et horodatage de la dernière clôture. Ajout seul.
+    for a in logged:
+        value = {"status": c.get("status", ""), "assign": c.get("assignée", ""),
+                 "disposition": c.get("disposition", "")}[a]
+        c.setdefault("history", []).append({"ts": now_tz, "by": who or "?", "action": a, "value": value})
+    if logged:
+        del c["history"][:-50]
+        if c.get("status") == "closed":
+            c.setdefault("closed_ts", now_tz)
+        else:
+            c.pop("closed_ts", None)
+    return logged
+
+
 def update_case(b, who):
-    cid = b.get("id")
-    if not cid:
-        return {"ok": False}
+    """Suivi d'un incident (« id ») ou d'un groupe d'incidents (« ids », 500 au plus) en une seule
+    écriture. Actions : status, assign, take (prise en charge), disposition, note ; « note »
+    facultative jointe à toute action (motif d'une qualification)."""
     import datetime as _dt
+    ids = b.get("ids")
+    if ids is not None:
+        if not isinstance(ids, list) or not ids or len(ids) > CASE_BULK_MAX:
+            return {"ok": False, "error": f"liste d'incidents attendue (1 à {CASE_BULK_MAX})"}
+        ids = list(dict.fromkeys(str(i) for i in ids if isinstance(i, str) and _CASE_ID_RE.match(i)))
+    else:
+        cid = b.get("id")
+        ids = [str(cid)] if cid and isinstance(cid, str) and _CASE_ID_RE.match(cid) else []
+    if not ids:
+        return {"ok": False}
     act = b.get("action"); val = b.get("value", "")
+    if act not in CASE_ACTIONS:
+        return {"ok": False, "error": "action inconnue"}
+    note = b.get("note") if isinstance(b.get("note"), str) else ""
+    now_local = _dt.datetime.now().isoformat(timespec="seconds")
+    now_tz = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
     with _CASES_LOCK:                       # verrou : cycle lecture-modif-ecriture atomique
         st = load_cases()
-        c = st.setdefault(cid, {"status": "new", "assignée": "", "notes": []})
-        if act == "status":
-            c["status"] = val if val in ("new", "in_progress", "closed") else "new"
-        elif act == "assign":
-            c["assignée"] = str(val)[:120]
-        elif act == "disposition":
-            # Qualification analyste -> label du modèle ML de réduction de FP (oms-ml).
-            if val in ("true_positive", "false_positive"):
-                c["disposition"] = val
-                c["disposition_by"] = who or "?"
-                if c.get("status") != "closed":
-                    c["status"] = "closed"
-            else:
-                c.pop("disposition", None)
-        elif act == "note":
-            txt = str(val).strip()
-            if txt:
-                c.setdefault("notes", []).append(
-                    {"by": who or "?", "ts": _dt.datetime.now().isoformat(timespec="seconds"), "text": txt[:1000]})
-        # Indicateurs SOC (MTTR) : historique daté (avec décalage horaire) des changements de statut,
-        # d'assignation et de qualification, et horodatage de la dernière clôture. Ajout seul.
-        if act in ("status", "assign", "disposition"):
-            now = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
-            value = {"status": c.get("status", ""), "assign": c.get("assignée", ""),
-                     "disposition": c.get("disposition", "")}[act]
-            c.setdefault("history", []).append({"ts": now, "by": who or "?", "action": act, "value": value})
-            del c["history"][:-50]
-            if c.get("status") == "closed":
-                c.setdefault("closed_ts", now)
-            else:
-                c.pop("closed_ts", None)
+        c = {}
+        for cid in ids:
+            c = st.setdefault(cid, {"status": "new", "assignée": "", "notes": []})
+            _case_apply(c, act, val, who, note, now_local, now_tz)
         save_cases(st)
-    return {"ok": True, "case": c}
+    return {"ok": True, "case": c, "updated": len(ids)}
+
+
+# --- File d'incidents regroupée : un groupe = même règle de corrélation + mêmes entités.
+#     oms-xdr réémet un incident à chaque fenêtre tant que la situation dure : sans regroupement,
+#     la file se remplit de doublons et les incidents plus anciens disparaissent de la vue.
+CASE_WINDOW_DAYS = max(1, min(int(CONF.get("SOC_CASE_WINDOW_DAYS", "14") or 14), 60))
+CASE_MAX = max(50, min(int(CONF.get("SOC_CASE_MAX", "500") or 500), 2000))
+_SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+
+def sev_rank(value):
+    s = str(value or "").lower()
+    if "crit" in s:
+        return 4
+    if "high" in s or "elev" in s or "élev" in s:
+        return 3
+    if "med" in s or "moy" in s:
+        return 2
+    return 1
+
+
+def _case_key(inc):
+    ents = sorted({str(e).strip().lower() for e in (inc.get("entities") or [])
+                   if str(e).strip() and str(e).strip().lower() not in ("none", "null", "-")})
+    return str(inc.get("rule") or inc.get("title") or "?") + "|" + ",".join(ents)
+
+
+def get_case_groups(days=None):
+    days = CASE_WINDOW_DAYS if days is None else max(1, min(int(days), 60))
+    incs = _case_incidents(CASE_MAX, days)
+    st = load_cases()
+    groups, order = {}, []
+    for inc in incs:                       # tri du plus récent au plus ancien
+        c = st.get(inc.get("id") or "", {})
+        member = {"id": inc.get("id"), "ts": inc.get("ts"), "severity": inc.get("severity"),
+                  "status": c.get("status", "new"), "disposition": c.get("disposition", ""),
+                  "assignee": c.get("assignée", "")}
+        key = _case_key(inc)
+        g = groups.get(key)
+        if g is None:
+            ents = [e for e in (inc.get("entities") or []) if str(e).strip().lower() not in ("none", "null", "-", "")]
+            g = groups[key] = {"key": key, "id": inc.get("id"), "title": inc.get("title"), "rule": inc.get("rule"),
+                               "severity": inc.get("severity"), "entities": ents, "mitre": inc.get("mitre"),
+                               "narrative": inc.get("narrative"), "remediation": inc.get("remediation"),
+                               "last_ts": inc.get("ts"), "first_ts": inc.get("ts"), "members": [], "notes": []}
+            order.append(key)
+        g["members"].append(member)
+        g["first_ts"] = inc.get("ts")
+        if sev_rank(inc.get("severity")) > sev_rank(g["severity"]):
+            g["severity"] = inc.get("severity")
+        g["notes"].extend(c.get("notes", []))
+    out = []
+    for key in order:
+        g = groups[key]
+        m = g["members"]
+        opened = [x for x in m if x["status"] not in ("closed", "resolved")]
+        g["count"], g["open"] = len(m), len(opened)
+        g["status"] = ("closed" if not opened else
+                       "in_progress" if any(x["status"] == "in_progress" for x in opened) else "new")
+        g["assignee"] = next((x["assignee"] for x in opened + m if x["assignee"]), "")
+        disp = {}
+        for x in m:
+            if x["disposition"]:
+                disp[x["disposition"]] = disp.get(x["disposition"], 0) + 1
+        g["dispositions"] = disp
+        g["disposition"] = (next(iter(disp)) if len(disp) == 1 and sum(disp.values()) == len(m)
+                            else "mixed" if disp else "")
+        g["notes"] = sorted(g["notes"], key=lambda n: str(n.get("ts", "")))[-30:]
+        g["open_ids"] = [x["id"] for x in opened]
+        g["members"] = m[:200]
+        out.append(g)
+    # ouverts d'abord, puis sévérité décroissante, puis plus récent d'abord (tri stable)
+    out.sort(key=lambda g: str(g["last_ts"] or ""), reverse=True)
+    out.sort(key=lambda g: (g["open"] == 0, -sev_rank(g["severity"])))
+    opened_groups = [g for g in out if g["open"]]
+    return {"window_days": days, "limit": CASE_MAX, "truncated": len(incs) >= CASE_MAX,
+            "incidents": len(incs), "open_incidents": sum(g["open"] for g in out),
+            "groups": out, "open_groups": len(opened_groups),
+            "hot_groups": sum(1 for g in opened_groups if sev_rank(g["severity"]) >= 3)}
 
 
 # --- Boucle faux positifs : l'analyste marque une alerte FP -> le triage eteint le
@@ -1007,6 +1198,27 @@ def get_entity_network(name, days=14):
             "events": events}
 
 
+_IPV4_PREFIX = re.compile(r"^(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?\.?$")
+
+
+def ip_search_term(q):
+    """Valeur de requête « term » valable sur un champ de type ip : adresse exacte, ou préfixe
+    d'octets IPv4 converti en CIDR (« 10.33 » -> 10.33.0.0/16). Aucune autre saisie : None."""
+    import ipaddress
+    q = (q or "").strip()
+    try:
+        return str(ipaddress.ip_address(q))
+    except ValueError:
+        pass
+    m = _IPV4_PREFIX.match(q)
+    if not m:
+        return None
+    octets = [g for g in m.groups() if g is not None]
+    if any(int(o) > 255 for o in octets):
+        return None
+    return ".".join(octets + ["0"] * (4 - len(octets))) + "/" + str(8 * len(octets))
+
+
 def get_entity_search(q, size=8):
     """Recherche d'entités par sous-chaîne (insensible à la casse) — pour la palette.
 
@@ -1018,13 +1230,20 @@ def get_entity_search(q, size=8):
         return []
     wc_u = {"wildcard": {"user": {"value": f"*{q}*", "case_insensitive": True}}}
     wc_h = {"wildcard": {"source": {"value": f"*{q}*", "case_insensitive": True}}}
-    wc_i = {"wildcard": {"src_ip": {"value": f"*{q}*", "case_insensitive": True}}}
+    should = [wc_u, wc_h]
+    aggs = {"u": {"filter": wc_u, "aggs": {"t": {"terms": {"field": "user", "size": size}}}},
+            "h": {"filter": wc_h, "aggs": {"t": {"terms": {"field": "source", "size": size}}}}}
+    # src_ip est de type « ip » dans la plupart des indices : un joker y fait échouer les shards
+    # (recherche entière en erreur). Adresse exacte ou préfixe d'octets seulement, en CIDR.
+    ip_term = ip_search_term(q)
+    if ip_term:
+        t_i = {"term": {"src_ip": ip_term}}
+        should.append(t_i)
+        aggs["i"] = {"filter": t_i, "aggs": {"t": {"terms": {"field": "src_ip", "size": size}}}}
     res = os_search("omni-*", {"size": 0,
         "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": "now-7d"}}}],
-                           "minimum_should_match": 1, "should": [wc_u, wc_h, wc_i]}},
-        "aggs": {"u": {"filter": wc_u, "aggs": {"t": {"terms": {"field": "user", "size": size}}}},
-                 "h": {"filter": wc_h, "aggs": {"t": {"terms": {"field": "source", "size": size}}}},
-                 "i": {"filter": wc_i, "aggs": {"t": {"terms": {"field": "src_ip", "size": size}}}}}})
+                           "minimum_should_match": 1, "should": should}},
+        "aggs": aggs})
     ag = res.get("aggregations", {})
     out, seen = [], set()
     for b in ag.get("u", {}).get("t", {}).get("buckets", []):
@@ -2056,11 +2275,13 @@ def _tail_jsonl(path, n=300):
         pass
     return out
 
-def origin_ok(headers):
-    """Defense en profondeur CSRF (le cookie est deja SameSite=Strict) : Origin/Referer du meme hote."""
+def origin_ok(headers, strict=False):
+    """Defense en profondeur CSRF (le cookie est deja SameSite=Strict) : Origin/Referer du meme hote.
+    strict=True (ecritures des analystes) : un en-tete Origin ou Referer est exige ; les navigateurs
+    l'envoient toujours pour un POST fetch de meme origine (console et PWA)."""
     o = headers.get("Origin") or headers.get("Referer") or ""
     if not o:
-        return True   # client non navigateur (curl local) : la session reste exigee
+        return not strict   # lecture ou client local non navigateur : la session reste exigee
     import urllib.parse as _uparse
     host = _uparse.urlparse(o).netloc.split(":")[0].lower()
     return host in SOC_ORIGINS
@@ -2199,7 +2420,12 @@ def get_siem_ops():
             pass
     # unites en echec
     failed = [l.split()[0] for l in _run(["systemctl", "--failed", "--no-legend", "--plain"]).splitlines() if l.strip()]
-    add("failed", "Services en échec", "crit" if failed else "ok", str(len(failed)), ", ".join(failed[:8]))
+    # Une tâche périodique (déclenchée par un timer/path) en échec est relancée à son prochain passage :
+    # « à surveiller ». Un service permanent en échec reste critique.
+    periodic = [u for u in failed if _run(["systemctl", "show", u, "-p", "TriggeredBy", "--value"]).strip()]
+    lasting = [u for u in failed if u not in periodic]
+    add("failed", "Services en échec", "crit" if lasting else ("warn" if periodic else "ok"), str(len(failed)),
+        ", ".join(lasting[:8] + [u + " (périodique)" for u in periodic[:8]]))
     # certificat de la console
     end = _run(["openssl", "x509", "-enddate", "-noout", "-in", "/etc/nginx/ssl/graylog.crt"]).replace("notAfter=", "")
     try:
@@ -2286,6 +2512,7 @@ _PROD_PREFIXES = ("/var/lib", "/etc", "/var/www", "/var/log", "/usr", "/opt/oms-
 
 def state_paths():
     return {"MOBILE_SUBS_FILE": SUBS_FILE, "MOBILE_CASES_FILE": CASES_FILE, "MOBILE_WATCH_FILE": WATCH_FILE,
+            "MOBILE_REVOKED_FILE": REVOKED_FILE,
             "SOC_REQ_DIR": SOC_REQ_DIR, "SOC_ADMIN_DIR": SOC_ADMIN_DIR,
             "SOC_APPEARANCE_DIR": SOC_APPEARANCE_DIR, "SOC_MODULES_DIR": SOC_MODULES_DIR}
 
@@ -4221,6 +4448,10 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        # données de sécurité : jamais dans le cache HTTP du navigateur (la copie hors ligne de la
+        # PWA passe par le service worker, purgée à la déconnexion), pas d'interprétation du type
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -4327,6 +4558,13 @@ class H(BaseHTTPRequestHandler):
             return self._json({"incidents": get_incidents()})
         if p == "/m/api/cases":
             return self._json({"cases": get_cases()})
+        if p == "/m/api/case-groups":
+            qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            try:
+                days = int(qs.get("days", [str(CASE_WINDOW_DAYS)])[0])
+            except (ValueError, TypeError):
+                days = CASE_WINDOW_DAYS
+            return self._json(get_case_groups(days))
         if p == "/m/api/watchlist":
             return self._json({"watchlist": get_watchlist()})
         if p == "/m/api/kpis":
@@ -4509,6 +4747,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -4629,7 +4868,8 @@ class H(BaseHTTPRequestHandler):
             login_fail(ip)
             return self._json({"ok": False}, 401)
         if p == "/m/api/logout":
-            return self._json({"ok": True}, cookie="oms_session=; Path=/m; Max-Age=0")
+            revoke_session(self._session_token())
+            return self._json({"ok": True}, cookie="oms_session=; Path=/m; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
         if p == "/m/api/quick":          # action signée depuis un mail (token, pas de session)
             if not quick_verify(str(b.get("a", "")), str(b.get("e", "")), str(b.get("tag", "")),
                                 str(b.get("exp", "")), str(b.get("sig", ""))):
@@ -4643,7 +4883,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             r = soc_soar_request(b, u)
             return self._json(r, 200 if r.get("ok") else 403)
@@ -4651,7 +4891,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             if not role_at_least(u, "analyste"):
                 return self._json({"ok": False, "error": "action réservée aux analystes (rôle lecteur)"}, 403)
@@ -4664,7 +4904,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             # OMNITECH-SOC-20261112-V4 : notifications réservées aux administrateurs SOC
             if not soc_is_admin(u):
@@ -4681,7 +4921,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             ep = str(b.get("endpoint") or "")
             subs = load_subs()
@@ -4854,10 +5094,18 @@ get_geo_threats   = cached()(get_geo_threats)
 get_report        = cached()(get_report)
 get_timeseries    = cached(20)(get_timeseries)
 get_entity        = cached()(get_entity)          # vue entité (unifiée, plus lourde)
-get_investigation = cached()(get_investigation)   # pivot d'investigation (multi-requêtes)
-get_entity_timeline = cached()(get_entity_timeline)   # chronologie unifiée
-get_entities_browse = cached()(get_entities_browse)   # page Entités (top comptes/machines)
-get_soc_kpi = cached(600)(get_soc_kpi)                 # indicateurs SOC (période longue, ~3 s)
+get_investigation = cached(120)(get_investigation)   # pivot d'investigation (multi-requêtes, ~4 s à froid)
+get_entity_timeline = cached(120)(get_entity_timeline)   # chronologie unifiée
+get_entities_browse = cached_swr(120, 3600)(get_entities_browse)   # page Entités (~4 s à froid)
+get_entity_search = cached(60)(get_entity_search)      # palette : une requête par saisie
+# file d'incidents : seule la lecture OpenSearch (jusqu'à 500 incidents) est mémorisée ; l'état des
+# dossiers (cases.json) est relu à chaque appel, une qualification apparaît donc immédiatement.
+def _case_incidents(limit, days):
+    return get_incidents(limit, days)
+_case_incidents = cached(30)(_case_incidents)
+# indicateurs SOC : jusqu'à ~20 s à froid sur 90 j (délai maximal de la page : 20 s) -> valeur
+# connue rendue tout de suite, recalcul en fond ; préchauffée au démarrage (période par défaut)
+get_soc_kpi = cached_swr(900, 86400)(get_soc_kpi)
 
 
 # OMNITECH-SOC-20261111 : pages lentes prechargees en tache de fond (deploy ~17 s, report ~6 s)
@@ -4870,6 +5118,11 @@ except NameError:
 def _soc_warm():
     import time as _t
     _t.sleep(20)
+    for fn in ("get_soc_kpi", "get_entities_browse"):   # une seule fois : ensuite recalcul en fond à la lecture
+        try:
+            globals()[fn]()
+        except Exception:
+            pass
     while True:
         for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
             try:

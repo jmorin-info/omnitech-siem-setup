@@ -3,8 +3,8 @@
    filtres des incidents, pastilles, états de chargement et d'erreur, état réel du SIEM dans l'en-tête. */
 (function(){
 "use strict";
-var V3="v5 · 20/11/2026";
-try{SOC_BUILD="v3 · build 2026-11-12";}catch(e){}
+var V3="v6 · 06/12/2026";
+try{SOC_BUILD="v6 · build 2026-12-06";}catch(e){}
 var q1=function(s){return document.querySelector(s);};
 var EN=function(){try{return LANG==="en";}catch(e){return false;}};
 var T=function(fr,en){return EN()?en:fr;};
@@ -89,8 +89,9 @@ function updCluster(o){var d=document.querySelector("header .pill .dot");if(!d||
 var ROUTING=false,LASTH=location.hash,PENDING_CASE=null,STARTED=false;
 function hashParams(){var o={};(location.hash||"").replace(/^#/,"").split("&").forEach(function(kv){var i=kv.indexOf("=");if(i>0){try{o[decodeURIComponent(kv.slice(0,i))]=decodeURIComponent(kv.slice(i+1));}catch(e){}}});return o;}
 function navTo(p){if(CMDPAGES.indexOf(p)<0)p="overview";if(p===curPage())return;ROUTING=true;try{goNav(p);}finally{ROUTING=false;}}
-function openCaseId(id){var i=-1;try{(CASES||[]).forEach(function(x,k){if(String(x.id)===String(id))i=k;});}catch(e){}
-  if(i>=0){PENDING_CASE=null;openCase(i);}else PENDING_CASE=id;}
+function openCaseId(id){var ok=false;try{ok=!!(window.socOpenCase&&window.socOpenCase(id));}catch(e){}
+  PENDING_CASE=ok?null:id;}
+window.socCasesLoaded=function(){if(PENDING_CASE)openCaseId(PENDING_CASE);};
 function route(full){if(!appOn())return;var o=hashParams();navTo(o.p||(o.e||o["case"]?curPage():"overview"));
   if(full&&o.e){try{openEntity(o.e,String(o.e).split("\\").pop());}catch(e){}}
   if(o["case"])openCaseId(o["case"]);
@@ -100,7 +101,7 @@ window.addEventListener("hashchange",onHash);window.addEventListener("popstate",
 function openUrl(url){var i=String(url||"").indexOf("#"),h=i>=0?String(url).slice(i):"#p=incidents";if(location.hash===h){LASTH="";onHash();}else location.hash=h;}
 var PAGE_WRAP={twin:"#twinWrap",ems:"#emsWrap",network:"#netWrap",deploy:"#depWrap"};
 function afterNav(p){syncNav(p);socCloseSheet();var m=q1("main");if(m)m.scrollTop=0;
-  try{document.title=((titles[LANG]||titles.fr)[p]||"Console")+" · "+(window.SOC_APP_NAME||"OMNI SOC");}catch(e){}
+  try{document.title=(window.socTitlePrefix?socTitlePrefix():"")+((titles[LANG]||titles.fr)[p]||"Console")+" · "+(window.SOC_APP_NAME||"OMNI SOC");}catch(e){}
   var sel=PAGE_WRAP[p];
   if(sel)setTimeout(function(){var w=q1(sel);if(w&&curPage()===p&&w.querySelector('p.muted[data-i18n$="_loading"]'))w.innerHTML='<div class="card">'+errBox(T("Page indisponible","Page unavailable"),"goNav('"+p+"')")+'</div>';},25000);
   if(p==="report")setTimeout(function(){var r=q1("#reportBody");if(r&&curPage()==="report"&&!r.innerHTML.trim())r.innerHTML=errBox(T("Rapport indisponible","Report unavailable"),"goNav('report')");},25000);}
@@ -113,10 +114,8 @@ function syncNav(p){var inBar=false;
   document.querySelectorAll("#bnav [data-bp]").forEach(function(a){var on=a.getAttribute("data-bp")===p;if(on){a.setAttribute("aria-current","page");inBar=true;}else a.removeAttribute("aria-current");});
   var mo=q1("#bMore");if(mo){if(inBar)mo.removeAttribute("aria-current");else mo.setAttribute("aria-current","page");}}
 function bnavI18n(){document.querySelectorAll("#bnav [data-fr]").forEach(function(s){s.textContent=EN()?s.getAttribute("data-en"):s.getAttribute("data-fr");});
-  var c=document.querySelectorAll("#p-incidents .fchip");var L={open:["Ouverts","Open"],hot:["Critiques + élevés","Critical + high"],"new":["Non qualifiés","Untriaged"],all:["Tous","All"]};
-  c.forEach(function(b){var l=L[b.getAttribute("data-f")];if(l)b.textContent=EN()?l[1]:l[0];});
-  var qi=q1("#incQ");if(qi)qi.placeholder=T("Filtrer : titre, entité, technique, assigné…","Filter: title, entity, technique, assignee…");}
-if(typeof setLang==="function"){var _sl=setLang;window.setLang=function(){var r=_sl.apply(this,arguments);bnavI18n();netRender();incFilter();if(q1("#sheet.on"))renderSheet();return r;};}
+}
+if(typeof setLang==="function"){var _sl=setLang;window.setLang=function(){var r=_sl.apply(this,arguments);bnavI18n();var tb=q1("#themeBtn");if(tb){var lt=document.documentElement.getAttribute("data-theme")==="light";tb.textContent=lt?T("☾ Sombre","☾ Dark"):T("☀ Clair","☀ Light");tb.setAttribute("aria-label",T("Basculer thème clair / sombre","Toggle light / dark theme"));}netRender();if(q1("#sheet.on"))renderSheet();return r;};}
 function badges(hot){var b=q1("#bbInc");if(b){if(hot>0){b.textContent=hot>99?"99+":String(hot);b.hidden=false;b.setAttribute("aria-label",hot+T(" incidents critiques ou élevés ouverts"," open critical or high incidents"));}else b.hidden=true;}
   var a=document.querySelector('#nav a[data-p="incidents"]');if(a){var s=a.querySelector(".navbadge");if(hot>0){if(!s){s=document.createElement("span");s.className="navbadge";a.appendChild(s);}s.textContent=hot>99?"99+":String(hot);}else if(s)s.remove();}
   try{if(navigator.setAppBadge){if(hot>0)navigator.setAppBadge(hot);else navigator.clearAppBadge();}}catch(e){}}
@@ -136,6 +135,7 @@ function caseTitle(x){var r=String(x.rule||"");
   var n=String(x.narrative||"").split("\n")[0].replace(/^Attaque probable\s*:\s*/i,"").replace(/\.$/,"");
   if(!EN()&&n&&n.length<=90)return n;
   return r?r.replace(/^CR_/,"").replace(/_/g," ").toLowerCase().replace(/^./,function(c){return c.toUpperCase();}):T("Incident corrélé","Correlated incident");}
+window.socCaseTitle=caseTitle;
 
 /* ---------- en-tête compact (mobile) ---------- */
 var MQ=window.matchMedia?matchMedia("(max-width:820px)"):null;
@@ -143,33 +143,7 @@ if(typeof tickUpd==="function"){var _tu=tickUpd;window.tickUpd=function(){var r=
   try{if(MQ&&MQ.matches&&!RELOADING&&!LAST_REFRESH_FAILED){var el=q1("#updPill .updtxt");if(el)el.textContent=fmtAgoShort(UPD_AT);}}catch(e){}return r;};}
 (function(){var b=document.querySelector('header button[data-onclick="openPal()"]');if(b){b.id="palBtn";b.innerHTML=ic("search")+'<span class="kk">⌘K</span>';}})();
 
-/* ---------- incidents : filtres ---------- */
-var INCF=LS.get("soc_incf")||"open";
-function isOpen(x){return x.status!=="closed"&&x.status!=="resolved";}
-function incMatch(x,f,q){var sev=sevClass(x.severity);
-  if(f==="open"&&!isOpen(x))return false;
-  if(f==="hot"&&!(isOpen(x)&&(sev==="critical"||sev==="high")))return false;
-  if(f==="new"&&x.status!=="new")return false;
-  if(q){var s=[x.title,x.entities,x.mitre,x["assignée"],x.severity].join(" ").toLowerCase();if(s.indexOf(q)<0)return false;}
-  return true;}
-function incFilter(){var feed=q1("#incFeed");if(!feed)return;var list=[];try{list=CASES||[];}catch(e){}
-  var q=((q1("#incQ")||{}).value||"").trim().toLowerCase();var shown=0;
-  var rows=feed.querySelectorAll(":scope > .inc");
-  for(var i=0;i<rows.length;i++){var x=list[i];var ok=!x||incMatch(x,INCF,q);rows[i].style.display=ok?"":"none";if(ok)shown++;}
-  var none=feed.querySelector(".incnone");
-  if(rows.length&&!shown){if(!none){none=document.createElement("div");none.className="empty incnone";feed.appendChild(none);}
-    none.innerHTML=esc(T("Aucun incident pour ce filtre.","No incident for this filter."))+' <button type="button" class="shbtn" style="margin-left:8px" data-onclick="socIncFilter(\'all\',true)">'+esc(T("Tout afficher","Show all"))+'</button>';}
-  else if(none)none.remove();
-  document.querySelectorAll("#p-incidents .fchip").forEach(function(b){b.setAttribute("aria-pressed",b.getAttribute("data-f")===INCF?"true":"false");});
-  var c=q1("#incCount");if(c)c.textContent=rows.length?(shown+" / "+rows.length):"";}
-window.socIncFilter=function(f,clear){INCF=f;LS.set("soc_incf",f);if(clear){var qi=q1("#incQ");if(qi)qi.value="";}incFilter();};
-document.querySelectorAll("#p-incidents .fchip").forEach(function(b){b.addEventListener("click",function(){socIncFilter(b.getAttribute("data-f"));});});
-(function(){var qi=q1("#incQ");if(qi)qi.addEventListener("input",incFilter);})();
-if(typeof renderCases==="function"){var _rc=renderCases;window.renderCases=function(list){
-  try{(list||[]).forEach(function(x){if(x&&(!x.title||x.title==="None"))x.title=caseTitle(x);});}catch(e){}
-  var r=_rc.apply(this,arguments);
-  try{incFilter();var hot=(list||[]).filter(function(x){var s=sevClass(x.severity);return isOpen(x)&&(s==="critical"||s==="high");}).length;badges(hot);}catch(e){}
-  if(PENDING_CASE)openCaseId(PENDING_CASE);return r;};}
+/* ---------- incidents : file regroupée, filtres, pastilles et clavier dans app-cases.js ---------- */
 
 /* ---------- états de chargement / d'erreur (SOAR, Exploitation) ---------- */
 function skel(n,cls){var s="";for(var i=0;i<n;i++)s+='<span class="skel '+cls+'" aria-hidden="true"></span>';return s;}

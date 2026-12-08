@@ -145,7 +145,7 @@ ne créent ni input, ni règle de pare-feu, ni configuration sur l'équipement.
 
 ## Espace Administration
 
-Fonctionnement et matrice des actions : [CONSOLE-SOC.md](CONSOLE-SOC.md#espace-administration).
+Fonctionnement et matrice des actions : [soc-console.md](soc-console.md#administration-space).
 
 ### Paramètres du backend (`/etc/default/omni-mobile`)
 

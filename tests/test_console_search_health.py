@@ -290,7 +290,7 @@ def test_soar_admin_must_be_explicit_even_when_configuration_is_empty(api, tmp_p
     with serve(api.H) as base:
         request = urllib.request.Request(base + "/m/api/soar/unblock", method="POST",
             data=json.dumps({"ip": "8.8.8.8", "motif": "fixture"}).encode(),
-            headers={"Content-Type": "application/json", "Cookie": "oms_session=" + api.sign_session("lab-admin")})
+            headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1", "Cookie": "oms_session=" + api.sign_session("lab-admin")})
         if allowed:
             with urllib.request.urlopen(request) as response:
                 assert response.status == 200 and json.load(response)["ok"] is True
