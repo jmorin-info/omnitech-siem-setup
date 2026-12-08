@@ -1,0 +1,99 @@
+# Continuous integration: static analysis, offline suites on every supported
+# Python/Ubuntu pair, secrets scan and deployment manifest. Nothing here needs a
+# Graylog server: the suites run against fixtures (see docs/compatibility.md).
+name: CI
+on:
+  push:
+    branches: [main, 'feature/**', 'fix/**', 'docs/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-lint.txt
+      # ShellCheck (warning level, justified exclusions in .shellcheckrc and
+      # tools/shellcheck-baseline.txt) and Ruff (blocking errors, ruff.toml: Python 3.10 syntax).
+      - run: bash tools/ci-lint.sh
+
+  offline:
+    name: offline (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, python: '3.10'}   # Ubuntu 22.04 system Python
+          - {os: ubuntu-24.04, python: '3.11'}   # Debian 12 system Python
+          - {os: ubuntu-24.04, python: '3.12'}   # Ubuntu 24.04 system Python
+          - {os: ubuntu-24.04, python: '3.13'}   # Debian 13 system Python
+    env:
+      LANG: C.UTF-8
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends nginx jq
+      - name: Offline suites
+        run: |
+          set -o pipefail
+          bash run-tests.sh 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: Failed tests as annotations
+        if: failure()
+        run: |
+          grep -E '^(FAILED|ERROR) ' "$RUNNER_TEMP/tests.log" | head -50 | sed 's/^/::error title=Offline suites::/' || true
+          grep -E '^(ERREUR|Missing|Python required)' "$RUNNER_TEMP/tests.log" | head -20 | sed 's/^/::error title=Offline checks::/' || true
+          # Detail of the failed tests (short tracebacks), one annotation per test file.
+          for f in $(grep -oE '^(FAILED|ERROR) tests/[^:]+' "$RUNNER_TEMP/tests.log" | awk '{print $2}' | sort -u | head -8); do
+            detail=$(python -m pytest -q -p no:cacheprovider --tb=short "$f" 2>&1 | tail -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Details $f::$detail"
+          done
+      - name: Site diagnosis on a fixture root
+        run: python -m pytest -q tests/test_site_compat.py
+      - name: Portability inventory
+        if: matrix.python == '3.12'
+        run: python tools/audit-portability.py > audit-portability.json
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.12'
+        with:
+          name: portability-inventory
+          path: audit-portability.json
+
+  secrets-and-manifest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Secrets in tracked files
+        run: bash scan-depot.sh --arbre
+      - name: Tooling mentions in the pushed commit messages
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags --depth=50 origin "${{ github.ref }}"
+          for c in $(git rev-list --max-count=50 HEAD); do
+            git log -1 --format=%B "$c" > /tmp/message
+            bash scan-depot.sh --message /tmp/message || { echo "commit $c"; exit 1; }
+          done
+      - name: Deployment manifest
+        run: python tools/check-manifest.py
+      - name: Full deployment plan in a scratch root
+        run: |
+          # SEAL SLA is installed separately on the reference instance.
+          # Only simulate its presence in the scratch root; no service is started.
+          install -Dm755 /dev/null "$RUNNER_TEMP/racine/opt/oms-seal-sla/.venv/bin/python"
+          python tools/omni-deploy.py --root "$RUNNER_TEMP/racine" --home "$PWD" deploy all

@@ -14,7 +14,9 @@
 # (include_aliases=false) pour ne jamais deplacer un deflector Graylog.
 #
 # Modes : (defaut) snapshot + controle + rotation ; --simuler (liste ce qui serait sauvegarde) ;
-#         --test-restauration (restaure le plus petit index du dernier snapshot sous oms-restoretest-*, compare, supprime) ;
+#         --test-restauration (restaure le plus petit index du dernier snapshot sous oms-restoretest-*, compare, supprime ;
+#           une fois par mois - premier passage du mois, jour <= 7 - le plus GROS index qui tient dans la marge disque,
+#           voir TEST_MENSUEL* ; « --test-restauration --gros » force ce mode, « ... --choix » affiche l'index retenu sans restaurer) ;
 #         --etat (resume des snapshots).
 # =============================================================================
 set -u
@@ -27,13 +29,25 @@ ETAT="${OMS_SNAP_ETAT:-/var/lib/oms-snap-siem}"; mkdir -p "$ETAT"
 MODE="${1:-normal}"
 # valeurs par defaut, surchargees par $CONF
 DEPOT=graylog_fs
-DEPOT_CHEMIN=/home/siem-backup/opensearch-snapshots
+DEPOT_CHEMIN=""      # vide : emplacement declare dans OpenSearch, sinon BACKUP_DIR du site
 GARDER=3
-LIBRE_MIN_PCT=15     # en dessous : snapshot non lance
-LIBRE_ARRET_PCT=5    # en dessous pendant le snapshot : snapshot annule
+LIBRE_MIN_PCT=25     # en dessous : snapshot non lance (valeur de production)
+LIBRE_ARRET_PCT=15   # en dessous pendant le snapshot : snapshot annule (valeur de production)
+# Test de restauration mensuel sur un gros index : 0 = toujours le plus petit index.
+TEST_MENSUEL=1
+TEST_MENSUEL_MAX_GO=100          # plafond de taille de l'index restaure
+TEST_MENSUEL_DISQUE_MAX_PCT=80   # occupation maximale du volume OpenSearch APRES restauration (sous omni-disk-guard)
 SELECTION="omni-winsec:21 omni-fortigate:7 omni-vsphere:14 omni-m365:0 omni-interne:0 omni-eset:0 omni-seal-access:0 omni-seal-alarm:0 omni-seal-audit:0 omni-fortiems:0 omni-fortimanager:0 omni-fortidhcp:0 omni-linux:0 omni-vaultwarden:0 omni-cert:0 omni-aruba:0 omni-bunkerweb:0 gl-events:0 gl-system-events:0"
 [ -f "$CONF" ] && . "$CONF"
 REPO="$DEPOT"
+if [ -z "$DEPOT_CHEMIN" ]; then
+  DEPOT_CHEMIN="$(curl -s --max-time 10 "$OS/_snapshot/$REPO" 2>/dev/null | jq -r --arg r "$REPO" '.[$r].settings.location // empty' 2>/dev/null)"
+fi
+if [ -z "$DEPOT_CHEMIN" ]; then
+  _bd="$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?BACKUP_DIR=["'"'"']?([^"'"'"' #]*).*/\2/p' \
+        "${OMNI_SITE_VARS:-${OMNI_SIEM_HOME:-/opt/omni-siem/repository}/00-vars.env}" 2>/dev/null | tail -1)"
+  DEPOT_CHEMIN="${_bd:-/home/siem-backup}/opensearch-snapshots"
+fi
 # destinataire des alertes : le meme que la mise a jour hebdomadaire (meme fichier de site)
 # Messagerie du site : 00-vars.env (SMTP_RELAY, SMTP_PORT, SMTP_FROM, SMTP_STARTTLS,
 # OMS_MAJ_MAIL_TO ou a defaut ALERT_EMAIL). Aucun relais ni destinataire implicite.
@@ -47,7 +61,10 @@ site_var(){ # site_var CLE -> valeur dans le fichier de site (sans expansion)
   done
 }
 MAIL_A="$(site_var OMS_MAJ_MAIL_TO)"; [ -n "$MAIL_A" ] || MAIL_A="$(site_var ALERT_EMAIL)"
+HOTE_GELF="$(site_var SIEM_HOSTNAME)"; case "$HOTE_GELF" in ''|*'$'*) HOTE_GELF="$(hostname -s)" ;; esac
 MAIL_DE="$(site_var SMTP_FROM)"
+# Libelle des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME, de 00-vars.env).
+ETIQ="$(site_var SITE_LABEL)"; [ -n "$ETIQ" ] || ETIQ="$(site_var SITE_NAME)"; SIEM_TITRE="SIEM${ETIQ:+ $ETIQ}"
 SMTP=""; SMTP_HOTE="$(site_var SMTP_RELAY)"; SMTP_PORT_SITE="$(site_var SMTP_PORT)"
 [ -n "$SMTP_HOTE" ] && SMTP="smtp://${SMTP_HOTE}:${SMTP_PORT_SITE:-25}"
 case "$(site_var SMTP_STARTTLS)" in
@@ -64,7 +81,7 @@ log(){ echo "$(date '+%F %T') $*" | tee -a "$JOURNAL"; logger -t oms-snap-siem -
 gelf(){ # gelf <ok|echec> <message>
   local m; m=$(printf '%s' "$2" | tr -d '"\\' | cut -c1-400)
   curl -s -m 10 -X POST "http://127.0.0.1:12201/gelf" -H 'Content-Type: application/json' -d "{
-    \"version\":\"1.1\",\"host\":\"bx-it-graylog-vm\",
+    \"version\":\"1.1\",\"host\":\"${HOTE_GELF}\",
     \"short_message\":\"sauvegarde quotidienne SIEM ${1}: ${m}\",
     \"_event_source\":\"siem_backup\",\"_event_action\":\"backup_daily_${1}\",
     \"_alert_tag\":\"backup_daily_${1}\",\"_backup_outil\":\"oms-snap-siem\"}" >/dev/null || true
@@ -74,8 +91,8 @@ alerte(){ # $1 objet, $2 texte
   log "ALERTE : $1 - $2"
   [ -n "$SMTP" ] && [ -n "$MAIL_A" ] && [ -n "$MAIL_DE" ] || { log "messagerie du site non configuree : pas de mail"; return 0; }
   local f; f=$(mktemp)
-  printf 'From: SIEM OMNITECH <%s>\nTo: %s\nSubject: [SIEM OMNITECH] Snapshots OpenSearch : %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n\nJournal : %s (serveur %s)\n' \
-    "$MAIL_DE" "$MAIL_A" "$1" "$2" "$JOURNAL" "$(hostname)" > "$f"
+  printf 'From: %s <%s>\nTo: %s\nSubject: [%s] Snapshots OpenSearch : %s\nContent-Type: text/plain; charset=UTF-8\n\n%s\n\nJournal : %s (serveur %s)\n' \
+    "$SIEM_TITRE" "$MAIL_DE" "$MAIL_A" "$SIEM_TITRE" "$1" "$2" "$JOURNAL" "$(hostname)" > "$f"
   curl -s "${CURL_TLS[@]}" --max-time 30 --url "$SMTP" --mail-from "$MAIL_DE" --mail-rcpt "$MAIL_A" --upload-file "$f" >/dev/null || log "envoi du mail impossible"
   rm -f "$f"
 }
@@ -99,13 +116,32 @@ fi
 if [ "$MODE" = "--test-restauration" ]; then
   DERNIER=$(curl -s "$OS/_snapshot/$REPO/_all" | jq -r '[.snapshots[] | select(.snapshot|startswith("oms-sel-")) | select(.state=="SUCCESS")] | sort_by(.start_time_in_millis) | last | .snapshot // empty')
   [ -n "$DERNIER" ] || { log "Test de restauration : aucun snapshot oms-sel- reussi"; exit 1; }
-  # plus petit index NON actif (pas un deflector) present dans le snapshot ET contenant au moins 1000 documents
-  # (un index vide ne prouverait rien)
+  # index NON actif (pas un deflector) present dans le snapshot ET contenant au moins 1000 documents
+  # (un index vide ne prouverait rien) : le plus petit, ou une fois par mois le plus gros qui tient dans la marge disque
+  GROS=0; CHOIX=0
+  for a in "${@:2}"; do case "$a" in --gros) GROS=1 ;; --choix) CHOIX=1 ;; esac; done
+  [ "$TEST_MENSUEL" = 1 ] && [ "$(date +%-d)" -le 7 ] && GROS=1
   ACTIFS=$(curl -s "$OS/_cat/aliases?h=index" | sort -u)
   DANS_SNAP=$(curl -s "$OS/_snapshot/$REPO/$DERNIER" | jq -r '.snapshots[0].indices[]' | sort -u)
-  IDX=$(curl -s "$OS/_cat/indices?h=index,docs.count,store.size&bytes=b" | awk '$2>=1000 {print $3, $1}' | sort -n | while read -r t i; do
-          echo "$DANS_SNAP" | grep -qxF "$i" || continue; echo "$ACTIFS" | grep -qxF "$i" && continue; echo "$i"; break; done)
+  CANDIDATS=$(curl -s "$OS/_cat/indices?h=index,docs.count,store.size&bytes=b" | awk '$2>=1000 {print $3, $1}')
+  ORDRE=""
+  if [ "$GROS" = 1 ]; then
+    # Marge disque : volume des donnees OpenSearch (pas le depot) apres ajout de la copie restauree.
+    read -r D_UTIL D_TOTAL < <(curl -s "$OS/_cat/allocation?h=disk.used,disk.total&bytes=b" | awk '$2>0 {u+=$1; t+=$2} END {printf "%.0f %.0f\n", u, t}')
+    ORDRE=$(echo "$CANDIDATS" | sort -rn | awk -v u="${D_UTIL:-0}" -v t="${D_TOTAL:-0}" -v m="$TEST_MENSUEL_MAX_GO" -v p="$TEST_MENSUEL_DISQUE_MAX_PCT" \
+              't > 0 && $1 <= m * 1073741824 && (u + $1) * 100 / t < p')
+    [ -n "$ORDRE" ] || { log "Test mensuel : aucun gros index ne tient dans la marge disque (max ${TEST_MENSUEL_DISQUE_MAX_PCT} %), test sur le plus petit"; GROS=0; }
+  fi
+  [ "$GROS" = 1 ] || ORDRE=$(echo "$CANDIDATS" | sort -n)
+  SEL=$(echo "$ORDRE" | while read -r t i; do
+          [ -n "$i" ] || continue
+          echo "$DANS_SNAP" | grep -qxF "$i" || continue; echo "$ACTIFS" | grep -qxF "$i" && continue; echo "$i $t"; break; done)
+  IDX=${SEL%% *}; TAILLE_IDX=${SEL##* }
   [ -n "$IDX" ] || { log "Test de restauration : aucun index candidat"; exit 1; }
+  TYPE_TEST=$([ "$GROS" = 1 ] && echo "mensuel (gros index)" || echo "courant (petit index)")
+  if [ "$CHOIX" = 1 ]; then
+    echo "test $TYPE_TEST : $IDX, $(( TAILLE_IDX / 1048576 )) Mo, snapshot $DERNIER"; exit 0
+  fi
   CIBLE="oms-restoretest-$IDX"
   curl -s -X DELETE "$OS/$CIBLE" >/dev/null 2>&1
   R=$(curl -s -X POST "$OS/_snapshot/$REPO/$DERNIER/_restore?wait_for_completion=true" -H 'Content-Type: application/json' -d "{
@@ -117,10 +153,10 @@ if [ "$MODE" = "--test-restauration" ]; then
   ALIAS=$(curl -s "$OS/$CIBLE/_alias" | jq -r ".\"$CIBLE\".aliases | keys | length" 2>/dev/null)
   curl -s -X DELETE "$OS/$CIBLE" >/dev/null
   if [ "$N_SRC" = "$N_RES" ] && [ "${ALIAS:-0}" = 0 ]; then
-    log "Test de restauration OK : $IDX depuis $DERNIER -> $CIBLE ($N_RES documents = source, sans alias), index de test supprime"
-    date +%s > "$ETAT/dernier-test-ok"; exit 0
+    log "Test de restauration $TYPE_TEST OK : $IDX ($(( TAILLE_IDX / 1048576 )) Mo) depuis $DERNIER -> $CIBLE ($N_RES documents = source, sans alias), index de test supprime"
+    date +%s > "$ETAT/dernier-test-ok"; [ "$GROS" = 1 ] && date +%s > "$ETAT/dernier-test-gros-ok"; exit 0
   else
-    alerte "test de restauration EN ECHEC" "$IDX depuis $DERNIER : source=$N_SRC restaure=$N_RES alias=$ALIAS ; reponse=${R:0:300}"; exit 1
+    alerte "test de restauration EN ECHEC" "$TYPE_TEST $IDX depuis $DERNIER : source=$N_SRC restaure=$N_RES alias=$ALIAS ; reponse=${R:0:300}"; exit 1
   fi
 fi
 

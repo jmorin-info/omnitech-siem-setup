@@ -28,6 +28,9 @@
 #   Options : --simuler (aucun GELF, état non enregistré), --force-horaire.
 # =============================================================================
 import json, os, re, ssl, sys, time, base64, urllib.request, datetime, glob
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402  paramètres du site (00-vars.env, server.conf, fstab)
 
 CONF = {}
 for p in ("/etc/default/omni-siem-coherence",):
@@ -84,7 +87,7 @@ def alert(key, tag, msg, level=4, window=3600, **fields):
     last = ST["sent"].get(key, 0)
     if NOW - last < window:
         print(f"  (déjà signalé) {key}"); return
-    f = {"version": "1.1", "host": "bx-it-graylog-vm", "short_message": msg, "level": level,
+    f = {"version": "1.1", "host": omni_site.siem_hostname(), "short_message": msg, "level": level,
          "_event_source": "siem_health", "_health_type": "coherence", "_alert_tag": tag,
          "_coherence_key": key}
     for k, v in fields.items(): f["_" + k] = v
@@ -150,13 +153,12 @@ RX_NOTIF = re.compile(r"Failed permanently to execute notification, giving up - 
 NOTIF_FAILS = c("NOTIF_FAILS", 2)
 def gl_title(did):
     try:
-        env = {}
-        for l in open("/opt/omni-siem/repository/00-vars.env"):
-            if l.startswith("GRAYLOG_ADMIN_PASS="): env["p"] = l.split("=", 1)[1].strip().strip('"').strip("'")
-        auth = "Basic " + base64.b64encode(("admin:" + env["p"]).encode()).decode()
-        r = urllib.request.Request("https://127.0.0.1:9000/api/events/definitions/" + did,
+        site = omni_site.load_site()
+        auth = "Basic " + base64.b64encode(("admin:" + site["GRAYLOG_ADMIN_PASS"]).encode()).decode()
+        api = omni_site.graylog_local_api(site=site)  # boucle locale, schéma de server.conf
+        r = urllib.request.Request(api.url + "/events/definitions/" + did,
                                    headers={"Authorization": auth, "Accept": "application/json", "X-Requested-By": "coherence"})
-        return json.load(urllib.request.urlopen(r, context=ssl._create_unverified_context(), timeout=15)).get("title", did)
+        return json.load(urllib.request.urlopen(r, context=omni_site.ssl_context(api.url, verify=False), timeout=15)).get("title", did)
     except Exception:
         return did
 def check_definitions():

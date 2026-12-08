@@ -214,6 +214,7 @@
 /usr/local/lib/omni-siem/omni_cible.py	deploye/lib/omni-siem/omni_cible.py
 /usr/local/lib/omni-siem/omni_fp_v4.py	deploye/lib/omni-siem/omni_fp_v4.py
 /usr/local/lib/omni-siem/omni_mail_v3.py	deploye/lib/omni-siem/omni_mail_v3.py
+/usr/local/lib/omni-siem/omni_site.py	deploye/lib/omni-siem/omni_site.py
 /usr/local/lib/omni-siem/omni_smtp.py	deploye/lib/omni-siem/omni_smtp.py
 /usr/local/lib/omni-siem/omni_v5_tri.py	deploye/lib/omni-siem/omni_v5_tri.py
 /usr/local/sbin/omni-ad-disable	deploye/sbin/omni-ad-disable

@@ -13,6 +13,13 @@ import html, json, re, sys, time, urllib.parse
 import os
 sys.path.insert(0, os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"))
 import omni_smtp  # noqa: E402  messagerie du site (00-vars.env), aucun relais implicite
+# Libellé des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME, de 00-vars.env).
+try:
+    _SITE = omni_smtp.read_env(os.environ.get("OMNI_SITE_VARS") or "/opt/omni-siem/repository/00-vars.env")
+except Exception:  # noqa: BLE001 - libellés génériques si le fichier de site est illisible
+    _SITE = {}
+SIEM_TITRE = ("SIEM " + (_SITE.get("SITE_LABEL") or _SITE.get("SITE_NAME") or "")).strip()
+HOTE_MAJ = (_SITE.get("SIEM_HOSTNAME") or os.uname().nodename.split(".")[0]).upper()
 from email.message import EmailMessage
 from email.utils import formatdate, formataddr, make_msgid
 
@@ -220,7 +227,7 @@ actions = (f'<tr><td style="padding:28px 24px 0"><table role="presentation" widt
            f'<tr><td style="padding:3px 12px 3px 0;white-space:nowrap">Débloquer (effet sous 2 min)</td><td style="padding:3px 0">{code("sudo omni-soar-debloquer <ip>")}</td></tr>'
            f'<tr><td style="padding:3px 12px 3px 0;white-space:nowrap">Débloquer et ne plus bloquer</td><td style="padding:3px 0">{code("sudo omni-soar-debloquer <ip> --exclure " + chr(34) + "motif" + chr(34))}</td></tr>'
            f'<tr><td style="padding:3px 12px 3px 0;white-space:nowrap">Lister les blocages</td><td style="padding:3px 0">{code("sudo omni-soar-debloquer --liste")}</td></tr>'
-           f'</table><div style="font-size:11.5px;color:{MUT};margin-top:8px">À lancer sur BX-IT-GRAYLOG-VM, ou depuis la page SOAR de la console SOC.</div>'
+           f'</table><div style="font-size:11.5px;color:{MUT};margin-top:8px">À lancer sur {HOTE_MAJ}, ou depuis la page SOAR de la console SOC.</div>'
            f'</td></tr></table></td></tr>'
            f'<tr><td style="padding:18px 24px 0"><table role="presentation" cellpadding="0" cellspacing="0"><tr>'
            f'{bouton(SOC, "Ouvrir la console SOC", True)}{bouton(gl("event_source:siem_soar", 86400), "Décisions SOAR dans Graylog", False)}'
@@ -236,7 +243,7 @@ page = (f'<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name=
         f'border:1px solid #e4e7ec;border-top:3px solid {ACC};border-radius:12px">'
         # en-tete
         f'<tr><td style="padding:26px 32px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
-        f'<td style="font-size:11px;font-weight:600;letter-spacing:1.6px;color:{LAB};text-transform:uppercase">SIEM OMNITECH · SOAR</td>'
+        f'<td style="font-size:11px;font-weight:600;letter-spacing:1.6px;color:{LAB};text-transform:uppercase">{SIEM_TITRE} · SOAR</td>'
         f'<td align="right">{puce}</td></tr></table>'
         f'<div style="font-size:22px;font-weight:700;color:{INK};margin-top:14px">Récapitulatif quotidien</div>'
         f'<div style="font-size:13px;color:{MUT};margin-top:4px">{esc(date_longue)} · activité des 24 dernières heures (depuis {hm(depuis)})</div>'
@@ -249,7 +256,7 @@ page = (f'<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name=
         + "".join(corps) + actions +
         # pied
         f'<tr><td style="padding:26px 32px 24px"><div style="border-top:1px solid {LINE};padding-top:14px;font-size:11.5px;color:{MUT};line-height:1.5">'
-        f'Mail automatique du SIEM OMNITECH (BX-IT-GRAYLOG-VM), envoyé chaque jour à 08:05 s\'il y a de l\'activité ou des blocages en cours. '
+        f'Mail automatique du {SIEM_TITRE} ({HOTE_MAJ}), envoyé chaque jour à 08:05 s\'il y a de l\'activité ou des blocages en cours. '
         f'Les blocages expirent d\'eux-mêmes. Les adresses IP ouvrent leur historique de 7 jours dans Graylog. Merci de ne pas répondre à ce message.'
         f'</div></td></tr>'
         f'</table></td></tr></table></body></html>')
@@ -257,7 +264,7 @@ page = (f'<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name=
 # ---------------------------------------------------------------- version texte
 def ligne_txt(*cols):
     return "  " + "  ".join(cols)
-T = [f"SIEM OMNITECH - SOAR - Récapitulatif quotidien", f"{date_longue}, activité des 24 dernières heures", "",
+T = [f"{SIEM_TITRE} - SOAR - Récapitulatif quotidien", f"{date_longue}, activité des 24 dernières heures", "",
      f"Mode : {'SIMULATION (aucun blocage appliqué)' if simulation else 'actif, FortiGate Bordeaux et Ivry'}",
      f"Nouveaux blocages : {len(bloq)}   |   IP bloquées en ce moment : {len(act)}   |   Détections non bloquées : {len(excl)}   |   Déblocages : {len(deb)}", ""]
 T.append(f"NOUVEAUX BLOCAGES ({len(bloq)})")
@@ -278,12 +285,12 @@ T += ["", f"BLOCAGES EN COURS ({len(act)})"]
 for ip, fin in sorted(act.items(), key=lambda kv: kv[1]):
     T.append(ligne_txt(f"{ip:16}", f"jusqu'au {hm(fin)} ({dans(fin)})", detec(meta.get(ip, {}).get("detection", ""))[0]))
 if not act: T.append("  aucun")
-T += ["", "Débloquer une IP (effet sous 2 min), sur BX-IT-GRAYLOG-VM : sudo omni-soar-debloquer <ip>",
+T += ["", f"Débloquer une IP (effet sous 2 min), sur {HOTE_MAJ} : sudo omni-soar-debloquer <ip>",
       "Débloquer et ne plus bloquer : sudo omni-soar-debloquer <ip> --exclure \"motif\"",
       "Lister : sudo omni-soar-debloquer --liste", f"Console SOC : {SOC}", "Graylog : event_source:siem_soar"]
 txt = "\n".join(T)
 
-pfx = t.get("SMTP_SUBJECT_PREFIX", "[SIEM OMNITECH]")
+pfx = t.get("SMTP_SUBJECT_PREFIX", f"[{SIEM_TITRE}]")
 sujet = (f"{pfx} [INFO] SOAR : {plur(len(bloq), 'nouveau blocage', 'nouveaux blocages')} · {plur(len(act), 'IP bloquée', 'IP bloquées')}"
          f" · {plur(len(excl), 'exclusion', 'exclusions')}{' · SIMULATION' if simulation else ''} ({time.strftime('%d/%m', lt)})")
 
@@ -296,7 +303,7 @@ cfg = omni_smtp.settings(t)   # relais du robot puis 00-vars.env
 frm = cfg["from"]
 msg = EmailMessage()
 msg["Subject"] = ("[APERÇU] " if APERCU else "") + sujet
-msg["From"] = formataddr(("SIEM OMNITECH", frm)); msg["To"] = ", ".join(dest)
+msg["From"] = formataddr((SIEM_TITRE, frm)); msg["To"] = ", ".join(dest)
 msg["Date"] = formatdate(localtime=True); msg["Message-ID"] = make_msgid(domain=frm.split("@")[-1])
 msg.set_content(txt); msg.add_alternative(page, subtype="html")
 omni_smtp.send(cfg, msg, to=dest, sender=frm)

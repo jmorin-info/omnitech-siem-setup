@@ -10,9 +10,12 @@
 # Lance par timer (toutes les 30 min). Sans config.
 # =============================================================================
 import json, os, subprocess, sys, urllib.request
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402  paramètres du site (00-vars.env, server.conf, fstab)
 
 GELF_URL = "http://127.0.0.1:12201/gelf"
-SIEM = "bx-it-graylog-vm"
+SIEM = omni_site.siem_hostname()  # champ host des GELF : SIEM_HOSTNAME
 
 # unit : age max tolere (s) = ~3x la cadence du timer (rate un cycle = OK, deux = alerte)
 JOBS = {
@@ -117,11 +120,14 @@ def main():
     # Infra : volume /data (chiffre LUKS) bien ouvert + monte ? Nouvelle surface
     # depuis le chiffrement au repos -> si le TPM echoue au boot ou si /data est
     # demonte, la collecte s'arrete. Signale via le meme canal que les robots.
+    # Volume du site (DATA_MOUNT) : contrôlé seulement s'il est déclaré dans /etc/fstab ;
+    # un site sans volume dédié ni chiffrement n'a rien à signaler.
     infra = []
-    if not os.path.ismount("/data"):
-        infra.append("/data NON monte")
-    if not os.path.exists("/dev/mapper/cryptdata"):
-        infra.append("mapper LUKS 'cryptdata' absent (volume non dechiffre)")
+    vol = omni_site.data_volume()
+    if vol.expected and vol.state != "mounted":
+        infra.append(f"{vol.path} NON monte")
+    if vol.mapper and not os.path.exists("/dev/mapper/" + vol.mapper):
+        infra.append(f"mapper LUKS '{vol.mapper}' absent (volume non dechiffre)")
     if infra:
         msg = "; ".join(infra)
         bad.append(("stockage-chiffre", msg, 0))

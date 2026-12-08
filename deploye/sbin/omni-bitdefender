@@ -1156,6 +1156,11 @@ class Graylog:
                                      f"{env.get('GRAYLOG_ADMIN_PASS', '')}".encode()).decode()
         self.ctx = ssl._create_unverified_context()  # API locale (127.0.0.1), certificat du site
         self.base = graylog_url(env, self.probe)
+        # Hors boucle locale, les identifiants admin ne partent que vers un certificat vérifié.
+        hote = (urllib.parse.urlsplit(self.base).hostname or "").strip("[]")
+        if self.base.startswith("https:") and hote not in ("127.0.0.1", "localhost", "::1"):
+            ca = env.get("GRAYLOG_API_CA") or ""
+            self.ctx = ssl.create_default_context(cafile=ca if os.path.isfile(ca) else None)
 
     def probe(self, base):
         self.base = base

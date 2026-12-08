@@ -157,7 +157,7 @@ def test_opt_in_units_have_no_legacy_fallback():
     assert mod.unit_condition_problems(strict, "demo")
 
 
-def test_new_modules_are_opt_in_on_a_legacy_site(tmp_path):
+def test_new_modules_are_opt_in_on_a_legacy_site_v2(tmp_path):
     for site in (tmp_path / "absent.json", tmp_path / "historique.json"):
         if site.name == "historique.json":
             site.write_text('{"schema_version": 1, "site": {"name": "historique"}}', encoding="utf-8")
@@ -169,40 +169,6 @@ def test_new_modules_are_opt_in_on_a_legacy_site(tmp_path):
         assert "fortigate" in report["enabled"] and "bitdefender" not in report["effective_sources"]
         assert "bitdefender" in report["notes"][0]
     assert not mod.opt_in(mod.load_manifest("fortigate")) and mod.opt_in(mod.load_manifest("bitdefender"))
-
-
-def test_opt_in_units_have_no_legacy_fallback():
-    legacy_style = ("[Unit]\nConditionPathExists=|/etc/omni-siem/modules.d/demo.enabled\n"
-                    "ConditionPathExists=|!/etc/omni-siem/modules.d\n[Service]\nExecStart=/bin/true\n")
-    strict = "[Unit]\nConditionPathExists=/etc/omni-siem/modules.d/demo.enabled\n[Service]\nExecStart=/bin/true\n"
-    assert mod.unit_condition_problems(legacy_style, "demo") == []
-    assert mod.unit_condition_problems(legacy_style, "demo", opt_in=True)
-    assert mod.unit_condition_problems(strict, "demo", opt_in=True) == []
-    assert mod.unit_condition_problems(strict, "demo")
-
-
-def test_new_modules_are_opt_in_on_a_legacy_site(tmp_path):
-    for site in (tmp_path / "absent.json", tmp_path / "historique.json"):
-        if site.name == "historique.json":
-            site.write_text('{"schema_version": 1, "site": {"name": "historique"}}', encoding="utf-8")
-        report = mod.plan(site, root=tmp_path / "root")
-        bd = next(m for m in report["modules"] if m["id"] == "bitdefender")
-        assert bd["action"] == "inactif" and bd["timers_enable"] == [] and bd["files"] == []
-        assert "/usr/local/sbin/omni-bitdefender" in bd["files_skipped"]
-        assert "/etc/systemd/system/omni-bitdefender-push.service" in bd["files_skipped"]
-        assert "fortigate" in report["enabled"] and "bitdefender" not in report["effective_sources"]
-        assert "bitdefender" in report["notes"][0]
-    assert not mod.opt_in(mod.load_manifest("fortigate")) and mod.opt_in(mod.load_manifest("bitdefender"))
-
-
-def test_opt_in_units_have_no_legacy_fallback():
-    legacy_style = ("[Unit]\nConditionPathExists=|/etc/omni-siem/modules.d/demo.enabled\n"
-                    "ConditionPathExists=|!/etc/omni-siem/modules.d\n[Service]\nExecStart=/bin/true\n")
-    strict = "[Unit]\nConditionPathExists=/etc/omni-siem/modules.d/demo.enabled\n[Service]\nExecStart=/bin/true\n"
-    assert mod.unit_condition_problems(legacy_style, "demo") == []
-    assert mod.unit_condition_problems(legacy_style, "demo", opt_in=True)
-    assert mod.unit_condition_problems(strict, "demo", opt_in=True) == []
-    assert mod.unit_condition_problems(strict, "demo")
 
 
 def test_pme_profile_dry_run_installs_only_watchguard(tmp_path):
