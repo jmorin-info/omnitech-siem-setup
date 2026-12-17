@@ -96,6 +96,7 @@ Navigation is grouped in four sections. On a phone, the bottom bar gives Home, I
 | | **ATT&CK graph** | Entities linked to the techniques they triggered; filter by tactic, minimum volume or entity. |
 | | **Attack paths** | Exposure of the crown jewels computed by oms-graph. See [Attack paths](attack-paths.md). |
 | | **Playbooks** | Response guide per detection: what it is, what to check, remediation, lasting fix. |
+| | **DLP** | Observation-only view of the data-leakage layer: readiness, AI services, storage and sharing, named look-ups with a recorded reason, read-only settings. See [OMNI-DLP administration](dlp/OMNI-DLP-ADMINISTRATION.md#soc-console-page). |
 | Visibility | **Modules** | Site-specific pages and widgets built from Graylog streams (administrators compose them). |
 | | **Endpoint (EMS)**, **Network & Infra**, **World map**, **Leaks & Dark Web** | Connector views; each shows *unavailable* rather than zero when its source is not configured or a read fails. |
 | Operations | **Health & Collection** | Cluster state, per-source freshness, silent hosts, integrations and Graylog inputs. Inputs stopped on purpose (duplicates, migrations) are labelled *stopped* and never reported as silent. |

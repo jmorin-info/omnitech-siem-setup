@@ -2689,7 +2689,7 @@ def _audit_hash(entry):
 
 
 def audit_append(actor, event, action, target="", motif="", before=None, after=None, result="",
-                 request_id="", ip="", extra=None):
+                 request_id="", ip="", extra=None, journal=None):
     """Ajoute une entrée au journal d'audit (ajout seul, chaînage SHA-256, verrou fichier)."""
     entry = {"ts": _now_iso(), "actor": str(actor or "?")[:64], "role": role_of(actor) or "",
              "ip": str(ip or "")[:45], "event": event, "action": action, "target": str(target)[:200],
@@ -2699,7 +2699,7 @@ def audit_append(actor, event, action, target="", motif="", before=None, after=N
         entry["extra"] = extra
     os.makedirs(SOC_ADMIN_DIR, exist_ok=True)
     with _ADMIN_LOCK:
-        fd = os.open(ADMIN_AUDIT_FILE, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o640)
+        fd = os.open(journal or ADMIN_AUDIT_FILE, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o640)
         with os.fdopen(fd, "rb+") as fh:
             _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
             try:
@@ -2713,7 +2713,7 @@ def audit_append(actor, event, action, target="", motif="", before=None, after=N
                 os.fsync(fh.fileno())
             finally:
                 _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
-    if SOC_ADMIN_GELF_URL:
+    if SOC_ADMIN_GELF_URL and not journal:   # journal DLP : jamais copié vers l'index général
         threading.Thread(target=_audit_gelf, args=(entry,), daemon=True).start()
     return entry
 
@@ -2732,11 +2732,11 @@ def _audit_gelf(entry):
         pass
 
 
-def audit_read(limit=200):
+def audit_read(limit=200, path=None):
     """Dernières entrées + vérification complète de la chaîne."""
     entries, ok, broken_at, prev = [], True, None, "0" * 64
     try:
-        with open(ADMIN_AUDIT_FILE, encoding="utf-8", errors="replace") as fh:
+        with open(path or ADMIN_AUDIT_FILE, encoding="utf-8", errors="replace") as fh:
             for n, line in enumerate(fh, 1):
                 if not line.strip():
                     continue
@@ -4530,6 +4530,434 @@ class _BodyRefused(Exception):
     def __init__(self, code, error):
         super().__init__(error)
         self.code, self.error = code, error
+# ------------------------------------------------------------------ OMNI-DLP (détection seule, lecture seule)
+# Page « DLP » de la console : aucune écriture sur le SI, aucune action. Seule trace écrite : le journal chaîné des
+# consultations nominatives (dlp-consult.jsonl, jamais copié vers omni-*). Index propre « dlp_* », jamais dans SOC_LOG_INDICES.
+import datetime
+import unicodedata
+DLP_INDEX = _setting("DLP_INDEX", "dlp_*")
+if not re.fullmatch(r"dlp_[a-z0-9_-]{0,60}\*?", DLP_INDEX):
+    sys.exit("FATAL omni-mobile: DLP_INDEX doit être un motif d'index dlp_*")
+DLP_SITE_DIR = _setting("DLP_SITE_DIR", "/etc/omni-siem/dlp")
+DLP_CATALOGUE = _setting("DLP_CATALOGUE", OMNI_REPO_DIR + "/docs/dlp/rules-catalogue.json")
+# Liste explicite des comptes autorisés aux vues nominatives. Vide = fermé par défaut : seuls les administrateurs de la console
+# y accèdent (le rôle par défaut des comptes sans rôle explicite est « analyste » : il ne suffit donc jamais seul).
+DLP_ANALYSTS = {u.strip().lower() for u in CONF.get("DLP_ANALYSTS", "").split(",") if u.strip()}
+DLP_CONSULT_FILE = os.path.join(SOC_ADMIN_DIR, "dlp-consult.jsonl")
+DLP_MAX_ROWS = 200
+DLP_RATE_MAX = 30          # consultations nominatives par utilisateur et par fenêtre de 5 minutes
+_DLP_RATE: dict = {}
+# Liste fermée des champs renvoyés : jamais de message libre, d'URL complète, de contenu ni de texte d'assistant.
+DLP_FIELDS = ["timestamp", "user", "host_name", "src_ip", "file_path", "file_name", "file_hash", "process_name",
+              "url_domain", "dlp_event_id", "dlp_rule_id", "dlp_category", "dlp_severity", "dlp_confidence",
+              "dlp_evidence_level", "dlp_observation", "dlp_source", "dlp_source_type", "dlp_destination",
+              "dlp_destination_type", "dlp_destination_channel", "dlp_ai_provider", "dlp_ai_status",
+              "dlp_file_classification", "dlp_bytes_transferred", "dlp_file_count", "dlp_correlation_id",
+              "dlp_target_account", "dlp_target_type", "dlp_share_id", "dlp_operation", "dlp_identity_key",
+              "dlp_signal", "dlp_service_id", "dlp_attribution", "dlp_classification_basis",
+              "dlp_score_breakdown", "dlp_supersedes"]
+# Même liste que l'énumération dlp_source_type du contrat (test d'égalité) ; la source d'assistant M365 est écrite en deux morceaux
+# pour ne pas contenir un nom de fournisseur dans le dépôt.
+DLP_SOURCE_TYPES = ["endpoint", "file_server", "sharepoint", "onedrive", "nextcloud", "network", "m365_co" + "pilot", "directory"]
+DLP_STORAGE_TYPES = ["file_server", "sharepoint", "onedrive", "nextcloud"]
+DLP_SITE_FILES = ["dlp.json", "destinations.json", "classification.json", "exceptions.json"]
+DLP_TABS = {"read": ["file_access", "download"], "deleted": ["delete"], "shared": ["share"],
+            "links": None, "rights": ["permission_change"], "received": None, "all": None}
+_DLP_CAT: dict = {}
+class DlpError(Exception):
+    def __init__(self, status, code, message):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(message)
+def dlp_role_ok(user):
+    """Vues nominatives : rôle analyste au moins ET appartenance à DLP_ANALYSTS ; liste vide = administrateurs seulement."""
+    if not role_at_least(user, "analyste"):
+        return False
+    if not DLP_ANALYSTS:
+        return soc_is_admin(user)
+    return (user or "").strip().lower() in DLP_ANALYSTS
+def _dlp_days(value, default=30, high=90):
+    try:
+        return max(1, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
+def _dlp_buckets(agg):
+    return agg.get("buckets", []) if isinstance(agg, dict) else []
+def _dlp_read_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+def get_dlp_rules():
+    """Catalogue des règles (fichier du dépôt) : identifiant, titre, catégorie, disponibilité, sources, seuils."""
+    try:
+        mtime = os.path.getmtime(DLP_CATALOGUE)
+    except OSError:
+        return {}
+    if _DLP_CAT.get("key") != (DLP_CATALOGUE, mtime):
+        data = _dlp_read_json(DLP_CATALOGUE) or {}
+        rules = {}
+        for r in data.get("rules", []):
+            if isinstance(r, dict) and re.fullmatch(r"DLP-\d{3}", str(r.get("id", ""))):
+                rules[r["id"]] = {"id": r["id"], "title": str(r.get("title", "")).replace("DLP - ", "", 1),
+                                  "category": r.get("category", ""), "availability": r.get("availability", ""),
+                                  "default_state": r.get("default_state", ""), "severity": (r.get("severity") or {}).get("default", ""),
+                                  "max_evidence": r.get("max_evidence_level", ""), "sources": list(r.get("sources_required") or []),
+                                  "thresholds": [{"name": t.get("name"), "default": t.get("default")} for t in (r.get("thresholds") or [])[:8]]}
+        _DLP_CAT.update(key=(DLP_CATALOGUE, mtime), rules=rules)
+    return _DLP_CAT.get("rules", {})
+def _dlp_site():
+    """Fichiers de site : présence, date, validité JSON. Aucune écriture, aucun secret affiché."""
+    out, data = [], {}
+    for name in DLP_SITE_FILES:
+        path = os.path.join(DLP_SITE_DIR, name)
+        item = {"name": name, "present": os.path.isfile(path), "valid": None, "modified": None}
+        if item["present"]:
+            parsed = _dlp_read_json(path)
+            item["valid"] = parsed is not None
+            try:
+                item["modified"] = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+            except OSError:
+                pass
+            if parsed is not None:
+                data[name] = parsed
+        out.append(item)
+    hashes = os.path.join(DLP_SITE_DIR, "hashes.d")
+    out.append({"name": "hashes.d", "present": os.path.isdir(hashes), "valid": None, "modified": None})
+    return out, data
+def _dlp_state():
+    """absent : aucun index dlp_ ; empty : index sans événement DLP ; ready : données. Jamais un zéro silencieux."""
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": {"term": {"event_source": "dlp"}}})
+    if (res.get("_shards") or {}).get("total", 0) == 0:
+        return "absent"
+    return "ready" if res["hits"]["total"]["value"] > 0 else "empty"
+def _dlp_empty(state):
+    msg = ("Aucune donnée DLP pour l'instant : la collecte n'est pas encore activée." if state == "absent"
+           else "Aucun événement DLP enregistré pour l'instant.")
+    return {"available": True, "state": state, "message": msg}
+def _dlp_superseded(days):
+    res = os_search(DLP_INDEX, {"size": 0, "query": {"bool": {"filter": [
+        {"term": {"event_source": "dlp"}}, {"range": {"timestamp": {"gte": f"now-{days}d"}}}]}},
+        "aggs": {"s": {"terms": {"field": "dlp_supersedes", "size": 2000}}}})
+    agg = res["aggregations"]["s"]
+    if isinstance(agg, dict) and agg.get("sum_other_doc_count"):
+        # au-delà de 2000 versions remplacées, certaines seraient comptées deux fois : on le dit au lieu de le taire
+        print("WARN omni-mobile: DLP superseded versions exceed 2000, some events may be counted twice", file=sys.stderr)
+    return [str(b.get("key")) for b in _dlp_buckets(agg) if b.get("key")]
+def _dlp_query(days, extra=(), supersede=True):
+    """Requête de base : événements DLP de la fenêtre ; une version remplacée par une corrélation tardive n'est jamais comptée deux fois."""
+    q = {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"range": {"timestamp": {"gte": f"now-{days}d"}}}] + list(extra)}}
+    if supersede:
+        old = _dlp_superseded(days)
+        if old:
+            q["bool"]["must_not"] = [{"terms": {"dlp_event_id": old}}]
+    return q
+def _dlp_rule_states(rules, cfg):
+    """État effectif de chaque règle : celui du site (dlp.json) sinon celui du catalogue. Une seule définition pour /status et /admin."""
+    site_rules = cfg.get("rules") if isinstance(cfg.get("rules"), dict) else {}
+    out = {}
+    for rid, r in rules.items():
+        site = site_rules.get(rid)
+        out[rid] = (site.get("state") if isinstance(site, dict) else None) or r["default_state"]
+    return out
+def _dlp_title(rule_id):
+    return (get_dlp_rules().get(rule_id) or {}).get("title", "")
+def _dlp_counts(agg):
+    return [{"k": b.get("key"), "n": b.get("doc_count", 0)} for b in _dlp_buckets(agg)]
+def _dlp_feed_freshness():
+    """Fraîcheur des sources déjà collectées (lecture seule) : minutes depuis le dernier message, ou None si indisponible."""
+    try:
+        res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": "now-3d"}}}]}},
+                                   "aggs": {"s": {"terms": {"field": "event_source", "size": 60},
+                                                  "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+    except SearchBackendError:
+        return None
+    now = time.time() * 1000
+    out = {}
+    for b in _dlp_buckets(res["aggregations"]["s"]):
+        v = (b.get("last") or {}).get("value")
+        if b.get("key") in ("windows_security", "sysmon", "fortigate", "m365") and v:
+            out[b["key"]] = int(max(0, (now - v) / 60000))
+    return out
+def get_dlp_status():
+    """Où en est-on : état de l'index, règles, fichiers de site, sources. Sans aucun nom de compte ou d'hôte."""
+    state = _dlp_state()
+    rules = get_dlp_rules()
+    files, site = _dlp_site()
+    cfg = site.get("dlp.json") or {}
+    sources_cfg = cfg.get("sources") if isinstance(cfg.get("sources"), dict) else {}
+    seen = {}
+    if state == "ready":
+        res = os_search(DLP_INDEX, {"size": 0, "query": {"term": {"event_source": "dlp"}},
+                                    "aggs": {"s": {"terms": {"field": "dlp_source_type", "size": 20},
+                                                   "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+        for b in _dlp_buckets(res["aggregations"]["s"]):
+            seen[b.get("key")] = (b.get("last") or {}).get("value")
+    now = time.time() * 1000
+    sources = []
+    for t in DLP_SOURCE_TYPES:
+        enabled = bool((sources_cfg.get(t) or {}).get("enabled")) if isinstance(sources_cfg.get(t), dict) else False
+        last = seen.get(t)
+        if last:
+            age = int(max(0, (now - last) / 60000))
+            status = "receiving" if age <= 1440 else "silent"
+        else:
+            age, status = None, ("preparing" if enabled else "not_ready")
+        sources.append({"type": t, "enabled": enabled, "status": status, "last_minutes": age})
+    avail = {}
+    for r in rules.values():
+        avail[r["availability"]] = avail.get(r["availability"], 0) + 1
+    states = list(_dlp_rule_states(rules, cfg).values())
+    return {"available": True, "state": state, "rules_total": len(rules), "rules_by_availability": avail,
+            "rules_in_burn_in": states.count("burn_in"), "rules_active": states.count("active"),
+            "rules_disabled": states.count("disabled"),
+            "site_files": files, "sources": sources, "feeds": _dlp_feed_freshness(),
+            "catalogue_loaded": bool(rules)}
+def get_dlp_overview(days=30):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    # événements portant une règle : le contrat autorise la chaîne vide pour un événement brut normalisé, que exists compterait
+    q = _dlp_query(days, [{"bool": {"filter": [{"exists": {"field": "dlp_rule_id"}}], "must_not": [{"term": {"dlp_rule_id": ""}}]}}])
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
+        "day": {"date_histogram": {"field": "timestamp", "calendar_interval": "day", "format": "yyyy-MM-dd"},
+                "aggs": {"sev": {"terms": {"field": "dlp_severity", "size": 4}}}},
+        "rule": {"terms": {"field": "dlp_rule_id", "size": 40}},
+        "ev": {"terms": {"field": "dlp_evidence_level", "size": 4}},
+        "obs": {"terms": {"field": "dlp_observation", "size": 4}},
+        "sev": {"terms": {"field": "dlp_severity", "size": 4}},
+        "chains": {"cardinality": {"field": "dlp_correlation_id"}}}})
+    a = res["aggregations"]
+    per_day = []
+    for b in _dlp_buckets(a["day"]):
+        sev = {x.get("key"): x.get("doc_count", 0) for x in _dlp_buckets(b.get("sev"))}
+        per_day.append({"day": b.get("key_as_string"), "info": sev.get("INFO", 0), "high": sev.get("ELEVE", 0)})
+    rules = [{"id": c["k"], "title": _dlp_title(c["k"]), "n": c["n"]} for c in _dlp_counts(a["rule"]) if c["k"]][:10]
+    return {"available": True, "state": "ready", "days": days, "total": res["hits"]["total"]["value"],
+            "chains": (a.get("chains") or {}).get("value", 0), "per_day": per_day, "by_rule": rules,
+            "by_evidence": _dlp_counts(a["ev"]), "by_observation": _dlp_counts(a["obs"]), "by_severity": _dlp_counts(a["sev"])}
+def get_dlp_ai(days=30):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    ai = {"bool": {"should": [{"terms": {"dlp_category": ["ai_usage", "ai_transfer"]}}, {"term": {"dlp_destination_type": "ai"}}],
+                   "minimum_should_match": 1}}
+    q = _dlp_query(days, [ai])
+    chain_ids = ["DLP-009", "DLP-023", "DLP-024", "DLP-025", "DLP-029", "DLP-030", "DLP-031"]
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
+        "svc": {"terms": {"field": "dlp_service_id", "size": 30}, "aggs": {
+            "accounts": {"cardinality": {"field": "dlp_identity_key"}},
+            "status": {"terms": {"field": "dlp_ai_status", "size": 1}},
+            "sent": {"filter": {"terms": {"dlp_evidence_level": ["n2_transfer", "n3_file_associated"]}},
+                     "aggs": {"bytes": {"sum": {"field": "dlp_bytes_transferred"}}}}}},
+        "status": {"terms": {"field": "dlp_ai_status", "size": 6}},
+        "channel": {"terms": {"field": "dlp_destination_channel", "size": 4}},
+        "unknown": {"filter": {"term": {"dlp_ai_status": "unknown"}},
+                    "aggs": {"dest": {"terms": {"field": "dlp_destination", "size": 30}}}},
+        "chain": {"filter": {"terms": {"dlp_rule_id": chain_ids}}, "aggs": {
+            "rule": {"terms": {"field": "dlp_rule_id", "size": 10}, "aggs": {
+                "chains": {"cardinality": {"field": "dlp_correlation_id"}},
+                "ev": {"terms": {"field": "dlp_evidence_level", "size": 4}}}}}}}})
+    a = res["aggregations"]
+    services = []
+    for b in _dlp_buckets(a["svc"]):
+        st = _dlp_buckets(b.get("status"))
+        services.append({"service": b.get("key"), "contacts": b.get("doc_count", 0),
+                         "accounts": (b.get("accounts") or {}).get("value", 0), "status": st[0]["key"] if st else "",
+                         "bytes": int((((b.get("sent") or {}).get("bytes") or {}).get("value")) or 0),
+                         "measured": ((b.get("sent") or {}).get("doc_count", 0)) > 0})
+    chains = [{"id": b.get("key"), "title": _dlp_title(b.get("key")), "chains": (b.get("chains") or {}).get("value", 0),
+               "evidence": _dlp_counts(b.get("ev"))} for b in _dlp_buckets((a["chain"] or {}).get("rule"))]
+    return {"available": True, "state": "ready", "days": days, "total": res["hits"]["total"]["value"],
+            "services": services, "statuses": _dlp_counts(a["status"]), "channels": _dlp_counts(a["channel"]),
+            "unknown": _dlp_counts((a["unknown"] or {}).get("dest")), "chains": chains}
+def get_dlp_storage(days=30):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    window = max(days, 28)
+    q = _dlp_query(window, [{"terms": {"dlp_source_type": DLP_STORAGE_TYPES}}])
+    # la fenêtre de base couvre 28 jours (comparaison à la normale) : tout ce qui est affiché « sur la période » est borné à `days`
+    inwin = {"range": {"timestamp": {"gte": f"now-{days}d"}}}
+    recent, before = {"range": {"timestamp": {"gte": "now-7d"}}}, {"range": {"timestamp": {"gte": "now-28d", "lt": "now-7d"}}}
+    hist = {"date_histogram": {"field": "timestamp", "calendar_interval": "day", "format": "yyyy-MM-dd"}}
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
+        "plat": {"terms": {"field": "dlp_source_type", "size": 6}, "aggs": {
+            "recent": {"filter": recent}, "before": {"filter": before},
+            "last": {"max": {"field": "timestamp"}}}},
+        "day": {"filter": inwin, "aggs": {"h": dict(hist, aggs={"cat": {"terms": {"field": "dlp_category", "size": 12}}})}},
+        "external": {"filter": {"bool": {"filter": [inwin, {"term": {"dlp_category": "share"}},
+                                                     {"terms": {"dlp_target_type": ["guest", "anyone_link"]}}]}},
+                     "aggs": {"day": hist}},
+        "org_link": {"filter": {"bool": {"filter": [inwin, {"term": {"dlp_target_type": "org_link"}}]}}},
+        "groups": {"filter": {"bool": {"filter": [inwin, {"term": {"dlp_rule_id": "DLP-037"}}]}}, "aggs": {"day": hist}}}})
+    a = res["aggregations"]
+    def series(agg):
+        return [{"day": b.get("key_as_string"), "n": b.get("doc_count", 0)} for b in _dlp_buckets(agg)]
+    plats = []
+    for b in _dlp_buckets(a["plat"]):
+        r, p = (b.get("recent") or {}).get("doc_count", 0), (b.get("before") or {}).get("doc_count", 0)
+        plats.append({"platform": b.get("key"), "recent_7d": r, "daily_normal": round(p / 21.0, 1), "daily_recent": round(r / 7.0, 1),
+                      "last": (b.get("last") or {}).get("value")})
+    per_day = []
+    for b in _dlp_buckets((a["day"] or {}).get("h")):
+        row = {"day": b.get("key_as_string")}
+        row.update({c["key"]: c["doc_count"] for c in _dlp_buckets(b.get("cat"))})
+        per_day.append(row)
+    return {"available": True, "state": "ready", "days": days, "platforms": plats, "per_day": per_day,
+            "external_shares": series((a["external"] or {}).get("day")), "external_total": (a["external"] or {}).get("doc_count", 0),
+            "org_links": (a["org_link"] or {}).get("doc_count", 0), "group_changes": series((a["groups"] or {}).get("day")),
+            "group_total": (a["groups"] or {}).get("doc_count", 0)}
+def get_dlp_admin():
+    """Administration en lecture seule : catalogue, fichiers de site, destinations, classification, exceptions, contrôles."""
+    rules, (files, site) = get_dlp_rules(), _dlp_site()
+    cfg = site.get("dlp.json") or {}
+    sources_cfg = cfg.get("sources") if isinstance(cfg.get("sources"), dict) else {}
+    effective = _dlp_rule_states(rules, cfg)
+    table = []
+    for r in rules.values():
+        state = effective[r["id"]]
+        enabled = [bool((sources_cfg.get(s) or {}).get("enabled")) if isinstance(sources_cfg.get(s), dict) else False for s in r["sources"]]
+        table.append(dict(r, state=state, source_enabled=bool(enabled) and all(enabled)))
+    dest = site.get("destinations.json") or {}
+    services = [s for s in dest.get("services", []) if isinstance(s, dict)]
+    by_status = {}
+    for s in services:
+        by_status[s.get("status", "unknown")] = by_status.get(s.get("status", "unknown"), 0) + 1
+    unknown = [{"id": s.get("id"), "type": s.get("type")} for s in services if s.get("status") == "unknown"][:60]
+    cls = site.get("classification.json") or {}
+    cls_rules = [{"level": r.get("level"), "justification": str(r.get("justification", ""))[:200], "owner": str(r.get("owner", ""))[:60]}
+                 for r in cls.get("rules", []) if isinstance(r, dict)][:80]
+    today = datetime.date.today()
+    exceptions = []
+    for e in (site.get("exceptions.json") or {}).get("exceptions", []):
+        if not isinstance(e, dict):
+            continue
+        try:
+            left = (datetime.date.fromisoformat(str(e.get("expires"))) - today).days
+        except ValueError:
+            left = None
+        exceptions.append({"expires": e.get("expires"), "days_left": left, "reason": str(e.get("reason", ""))[:200], "owner": str(e.get("owner", ""))[:60]})
+    checks = []
+    if not rules:
+        checks.append({"level": "warn", "code": "catalogue_missing"})
+    if any(f["present"] and f["valid"] is False for f in files):
+        checks.append({"level": "warn", "code": "site_file_invalid"})
+    if not any(f["present"] for f in files if f["name"] != "hashes.d"):
+        checks.append({"level": "info", "code": "site_files_absent"})
+    if any(x["days_left"] is not None and x["days_left"] < 0 for x in exceptions):
+        checks.append({"level": "warn", "code": "exception_expired"})
+    if any(r["state"] == "active" and not r["source_enabled"] for r in table):
+        checks.append({"level": "warn", "code": "active_rule_source_disabled"})
+    journal = audit_read(1, DLP_CONSULT_FILE)
+    return {"available": True, "rules": table, "site_files": files, "destinations": {"total": len(services), "by_status": by_status, "unknown": unknown},
+            "classification": {"default_level": cls.get("default_level"), "rules": cls_rules}, "exceptions": exceptions,
+            "checks": checks, "journal": {"chain_ok": journal["chain_ok"], "entries": journal["total"], "broken_at_line": journal["broken_at_line"]}}
+_DLP_SUBJECT_FORBIDDEN = set('*?<>|"')   # impossibles dans un nom de fichier Windows comme dans un compte ; jamais utiles ici
+def _dlp_check_subject(subject):
+    """Sujet recherché : tout nom de fichier, de compte ou d'enchaînement réel (accents, apostrophes, tirets longs, crochets...) ;
+    refus des caractères de contrôle et de ceux qui ne peuvent figurer dans un nom Windows. Le sujet n'entre que dans des requêtes `term`."""
+    if len(subject) < 2:
+        raise DlpError(400, "bad_subject", "Sujet recherché absent ou trop court (2 caractères minimum).")
+    if len(subject) > 260:
+        raise DlpError(400, "bad_subject", "Sujet recherché trop long (260 caractères maximum).")
+    bad = sorted({c for c in subject if c in _DLP_SUBJECT_FORBIDDEN or unicodedata.category(c).startswith("C")})
+    if bad:
+        shown = " ".join(c for c in bad if c.isprintable())
+        raise DlpError(400, "bad_subject", "Caractères non pris en charge dans la recherche : retirez " + shown + "." if shown
+                       else "Caractères de contrôle non pris en charge dans la recherche.")
+def _dlp_rate_ok(user):
+    now = time.time()
+    with _ADMIN_LOCK:
+        hist = [t for t in _DLP_RATE.get(user, []) if now - t < 300]
+        if len(hist) >= DLP_RATE_MAX:
+            _DLP_RATE[user] = hist
+            return False
+        hist.append(now)
+        _DLP_RATE[user] = hist
+    return True
+def _dlp_row(hit):
+    src = hit.get("_source") or {}
+    row = {}
+    for k in DLP_FIELDS:
+        v = src.get(k)
+        if v is None or v == "":
+            continue
+        row[k] = v if isinstance(v, (int, float, bool)) else str(v)[:500]
+    return row
+def get_dlp_investigation(kind, subject, days, tab, limit):
+    """Vue nominative : l'appelant a déjà été contrôlé (rôle, motif, débit) ; la consultation est journalisée par la route."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    low = subject.lower()
+    who_user = {"bool": {"should": [{"terms": {"user": [subject, low]}}, {"terms": {"dlp_identity_key": [subject, low]}}],
+                         "minimum_should_match": 1}}
+    who_target = {"terms": {"dlp_target_account": [subject, low]}}
+    body = {"size": limit, "track_total_hits": True, "_source": DLP_FIELDS, "timeout": "10s"}
+    if kind == "account":
+        def clause(name):
+            if name == "received":
+                return who_target
+            if name == "links":
+                return {"bool": {"filter": [who_user, {"terms": {"dlp_target_type": ["anyone_link", "org_link"]}}]}}
+            if name == "all":
+                return {"bool": {"should": [who_user, who_target], "minimum_should_match": 1}}
+            return {"bool": {"filter": [who_user, {"terms": {"dlp_category": DLP_TABS[name]}}]}}
+        # la requête garde la base commune ; l'onglet n'est qu'un post_filter : les compteurs d'onglets restent calculés sur toute la base
+        body["query"] = _dlp_query(days, [clause("all")])
+        if tab != "all":
+            body["post_filter"] = clause(tab)
+        body["sort"] = [{"timestamp": "desc"}]
+        body["aggs"] = {"tabs": {"filters": {"filters": {n: clause(n) for n in DLP_TABS if n != "all"}}}}
+    elif kind == "file":
+        if re.fullmatch(r"[0-9a-f]{32,128}", low):
+            match = {"term": {"file_hash": low}}
+        else:
+            # les chemins Windows ne tiennent pas compte de la casse ; sans séparateur, on cherche le nom de fichier
+            field = "file_path" if ("\\" in subject or "/" in subject) else "file_name"
+            match = {"term": {field: {"value": subject, "case_insensitive": True}}}
+        body["query"] = _dlp_query(days, [match])
+        body["sort"] = [{"timestamp": "desc"}]
+        body["aggs"] = {"users": {"terms": {"field": "user", "size": 20}}, "recipients": {"terms": {"field": "dlp_target_account", "size": 20}},
+                        "actions": {"terms": {"field": "dlp_category", "size": 12}}}
+    else:
+        body["query"] = _dlp_query(days, [{"term": {"dlp_correlation_id": subject}}], supersede=False)
+        body["sort"] = [{"timestamp": "asc"}]
+        body["aggs"] = {"n": {"value_count": {"field": "dlp_event_id"}}}
+    res = os_search(DLP_INDEX, body)
+    rows = [_dlp_row(h) for h in res["hits"]["hits"]]
+    out = {"available": True, "state": "ready", "kind": kind, "days": days, "total": res["hits"]["total"]["value"],
+           "returned": len(rows), "rows": rows}
+    a = res.get("aggregations") or {}
+    if kind == "account":
+        out["tab"] = tab
+        out["tabs"] = {k: v.get("doc_count", 0) for k, v in ((a.get("tabs") or {}).get("buckets") or {}).items()}
+    elif kind == "file":
+        out.update(users=_dlp_counts(a.get("users")), recipients=_dlp_counts(a.get("recipients")), actions=_dlp_counts(a.get("actions")))
+    else:
+        replaced = {r["dlp_supersedes"] for r in rows if r.get("dlp_supersedes")}
+        for r in rows:
+            r["replaced"] = r.get("dlp_event_id") in replaced
+            raw = r.get("dlp_score_breakdown")
+            if raw:
+                try:
+                    r["score_parts"] = json.loads(raw)
+                except ValueError:
+                    r["score_parts"] = None
+        live = [r for r in rows if not r["replaced"]]
+        out["score"] = live[-1].get("dlp_confidence") if live else None
+    return out
+def dlp_consultations(limit=200):
+    j = audit_read(limit, DLP_CONSULT_FILE)
+    keep = ("ts", "actor", "role", "ip", "action", "target", "motif", "result", "seq", "extra")
+    return {"available": True, "entries": [{k: e.get(k) for k in keep} for e in j["entries"]],
+            "chain_ok": j["chain_ok"], "broken_at_line": j["broken_at_line"], "total": j["total"]}
+def dlp_consult_append(actor, action, target, motif, rows, ip, extra=None):
+    """Journal chaîné des consultations nominatives : même mécanisme que l'audit, fichier distinct, jamais de copie GELF."""
+    return audit_append(actor, "consultation", action, target=target, motif=motif, result=f"{int(rows)} lignes",
+                        ip=ip, extra=extra, journal=DLP_CONSULT_FILE)
 class H(BaseHTTPRequestHandler):
     timeout = 30        # un client qui n'envoie rien (ou trop lentement) ne garde pas son thread indéfiniment
     def log_message(self, *a):  # silencieux
@@ -4790,10 +5218,88 @@ class H(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._json({"error": "kpi_error", "available": False,
                                    "message": f"calcul impossible ({type(exc).__name__})"}, 502)
+        if p.startswith("/m/api/dlp/"):
+            return self._dlp(p)
         if p == "/m/api/stream":
             return self._sse()
         self._json({"error": "not found"}, 404)
 
+    def _dlp(self, p):
+        """Page DLP : lectures seules. Vues agrégées pour tout compte connecté ; vues nominatives réservées (rôle + motif + journal)."""
+        user = self._user()
+        qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+        def q1(name, default=""):
+            return (qs.get(name, [default])[0] or default)
+        def refuse(message, code=403):
+            return self._json({"error": "forbidden", "available": False, "message": message}, code)
+        def trace_denied(kind, why, target="", motif=""):
+            """Tentative refusée : tracée dans le même journal chaîné (A.8.15), au mieux et plafonnée ; la réponse n'en dit rien de plus."""
+            if not role_of(user) or not _dlp_rate_ok("denied:" + str(user)):
+                return
+            clean = lambda v, n: " ".join(str(v or "").split())[:n]
+            try:
+                dlp_consult_append(user, "dlp_denied_" + clean(kind, 20), clean(target, 160), clean(motif, 300), 0, admin_client_ip(self), {"code": why})
+            except OSError:
+                pass
+        def raw_header(name):
+            return urllib.parse.unquote(self.headers.get(name, ""))
+        try:
+            if not role_of(user):
+                return refuse("Accès refusé.")
+            days = _dlp_days(q1("days", "30"))
+            if p == "/m/api/dlp/status":
+                return self._json(dict(get_dlp_status(), can_investigate=dlp_role_ok(user), is_admin=soc_is_admin(user),
+                                         analysts_unset=not DLP_ANALYSTS))
+            if p == "/m/api/dlp/overview":
+                return self._json(get_dlp_overview(days))
+            if p == "/m/api/dlp/ai":
+                return self._json(get_dlp_ai(days))
+            if p == "/m/api/dlp/storage":
+                return self._json(get_dlp_storage(days))
+            if p == "/m/api/dlp/admin":
+                if not dlp_role_ok(user):
+                    trace_denied("admin", "role")
+                    return refuse("Vue réservée aux analystes DLP.")
+                return self._json(get_dlp_admin())
+            if p == "/m/api/dlp/consultations":
+                if not soc_is_admin(user):
+                    trace_denied("journal", "role")
+                    return refuse("Journal des consultations réservé aux administrateurs.")
+                return self._json(dlp_consultations(_dlp_days(q1("limit", "200"), 200, 1000)))
+            if p == "/m/api/dlp/investigate":
+                kind, tab = q1("kind", "account"), q1("tab", "all")
+                # sujet et motif voyagent en en-têtes (jamais dans l'URL, donc jamais dans les journaux du serveur web)
+                subject = raw_header("X-DLP-Subject").strip()
+                if not dlp_role_ok(user):
+                    trace_denied(kind, "role", kind + ":" + subject, raw_header("X-DLP-Motif"))
+                    return refuse("Vous n'avez pas accès aux consultations nominatives. Contactez le responsable.")
+                if kind not in ("account", "file", "incident") or tab not in DLP_TABS:
+                    raise DlpError(400, "bad_request", "Paramètre invalide.")
+                _dlp_check_subject(subject)
+                try:
+                    motif = _clean_text(urllib.parse.unquote(self.headers.get("X-DLP-Motif", "")), 300, 10, "motif")
+                except AdminError as exc:
+                    raise DlpError(400, "motif_required", str(exc)) from None
+                if not _dlp_rate_ok(user):
+                    raise DlpError(429, "rate_limited", "Trop de consultations nominatives en peu de temps.")
+                subject = _RD_REV.get(subject, subject)
+                limit = _dlp_days(q1("limit", "100"), 100, DLP_MAX_ROWS)
+                data = get_dlp_investigation(kind, subject, days, tab, limit)
+                try:
+                    extra = {"tab": tab, "days": days}
+                    if self.headers.get("X-DLP-Reuse") == "1":
+                        extra["motif_reuse"] = True       # onglet d'un résultat déjà ouvert : motif repris, dit comme tel
+                    dlp_consult_append(user, "dlp_consult_" + kind, f"{kind}:{subject}", motif, data.get("returned", 0),
+                                       admin_client_ip(self), extra)
+                except OSError:
+                    return self._json({"error": "journal_unavailable", "available": False,
+                                       "message": "Consultation impossible : le journal ne répond pas."}, 503)
+                return self._json(data)
+        except DlpError as exc:
+            if p.endswith("/investigate"):
+                trace_denied(q1("kind", "account"), exc.code, q1("kind", "account") + ":" + raw_header("X-DLP-Subject"), raw_header("X-DLP-Motif"))
+            return self._json({"error": exc.code, "available": False, "message": exc.message}, exc.status)
+        return self._json({"error": "not found"}, 404)
     def _sse(self):
         if not _sse_acquire():
             return self._json({"error": "too_many_streams"}, 503)
@@ -5208,6 +5714,12 @@ def cached(ttl=None):
                 _flight_end(key, ev)
         return wrap
     return deco
+
+
+# Mémorisation 60 s de l'état de l'index et de la liste des versions remplacées (appelés à chaque vue DLP) ; `cached` est défini plus haut
+# que ce point mais plus bas que le bloc DLP, d'où l'application ici. Un échec de recherche lève et n'est donc jamais mémorisé.
+_dlp_state = cached(60)(_dlp_state)
+_dlp_superseded = cached(60)(_dlp_superseded)
 def cached_swr(fresh, stale):
     """Décorateur : jusqu'à `fresh` s, valeur mémorisée ; jusqu'à `stale` s, valeur mémorisée rendue
     tout de suite et recalcul en tâche de fond (un seul à la fois). Une lecture lente ne fait plus
@@ -5284,6 +5796,11 @@ get_health        = cached_swr(30, 600)(get_health)   # ~7 s sans cache : servie
 get_geo_threats   = cached_swr(45, 120)(get_geo_threats)
 get_report        = cached()(get_report)
 get_timeseries    = cached(20)(get_timeseries)
+get_dlp_status    = cached(30)(get_dlp_status)
+get_dlp_overview  = cached(60)(get_dlp_overview)
+get_dlp_ai        = cached(60)(get_dlp_ai)
+get_dlp_storage   = cached(60)(get_dlp_storage)
+get_dlp_admin     = cached(30)(get_dlp_admin)
 get_entity        = cached()(get_entity)          # vue entité (unifiée, plus lourde)
 get_investigation = cached(120)(get_investigation)   # pivot d'investigation (multi-requêtes, ~4 s à froid)
 get_entity_timeline = cached(120)(get_entity_timeline)   # chronologie unifiée

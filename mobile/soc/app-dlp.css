@@ -1,0 +1,22 @@
+/* Page DLP de la console SOC : variables du thème uniquement (clair, sombre, contrastes personnalisés). */
+#p-dlp .dlp-banner { border-left: 4px solid var(--cy); }
+#p-dlp .dlp-note { margin: 6px 0; line-height: 1.45; }
+#p-dlp .dlp-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+#p-dlp .dlp-period { display: inline-block; margin: 0 0 10px; }
+#p-dlp .dlp-period select { margin-left: 6px; }
+#p-dlp .dlp-card { margin-top: 12px; }
+#p-dlp .dlp-tblwrap { overflow-x: auto; }
+#p-dlp .dlp-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+#p-dlp .dlp-tbl th, #p-dlp .dlp-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--bd); vertical-align: top; }
+#p-dlp .dlp-tbl th { color: var(--fg); font-weight: 600; }
+#p-dlp .dlp-bars { display: grid; gap: 4px; }
+#p-dlp .dlp-barrow { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 70px; gap: 8px; align-items: center; }
+#p-dlp .dlp-track { background: var(--bd); border-radius: 4px; height: 10px; display: block; overflow: hidden; }
+#p-dlp .dlp-fill { background: var(--cy); height: 10px; display: block; border-radius: 4px; }
+#p-dlp .dlp-barnum { text-align: right; }
+#p-dlp .dlp-pill { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--bd); font-size: 12px; }
+#p-dlp .dlp-pill.st-receiving { border-color: var(--grn); }
+#p-dlp .dlp-pill.st-silent { border-color: var(--amb); }
+#p-dlp .dlp-form { display: grid; gap: 8px; max-width: 640px; margin: 10px 0; }
+#p-dlp .dlp-form input, #p-dlp .dlp-form textarea, #p-dlp .dlp-form select { width: 100%; box-sizing: border-box; }
+@media (max-width: 640px) { #p-dlp .dlp-barrow { grid-template-columns: 1fr 1fr 56px; } }
