@@ -4483,7 +4483,7 @@ def _with_message(obj):
             obj["message"] = text
     return obj
 POST_MAX_BODY = 65536                       # corps JSON hors administration (l'administration a ses propres plafonds)
-SSE_MAX = int(CONF.get("MOBILE_SSE_MAX", "20"))   # flux temps réel simultanés ; 0 = sans plafond
+SSE_MAX = int(CONF.get("MOBILE_SSE_MAX", "100"))   # flux temps réel simultanés (tous utilisateurs) ; 0 = sans plafond
 _SSE_LOCK = threading.Lock()
 _SSE_ACTIVE = [0]
 def _sse_acquire():
@@ -4498,6 +4498,34 @@ def _sse_release():
 def _sse_pause(idle):
     """Pause entre deux lectures : 4 s tant que des événements arrivent, jusqu'à 10 s quand tout est calme."""
     return min(10, 4 + 2 * min(max(idle, 0), 3))
+def _sse_wait(conn, secs):
+    """Attend `secs` s entre deux lectures, mais par tranches d'une seconde : si le navigateur a fermé la
+    connexion (onglet fermé, coupure réseau), lève ConnectionResetError tout de suite pour libérer le
+    créneau du flux au lieu d'attendre la prochaine écriture."""
+    import select, socket as _sk
+    end = time.monotonic() + secs
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        try:
+            ready = select.select([conn], [], [], min(1.0, left))[0]
+        except (OSError, ValueError):
+            raise ConnectionResetError("connexion fermée")
+        if ready:
+            try:
+                data = conn.recv(4096, _sk.MSG_PEEK)
+            except (BlockingIOError, InterruptedError):
+                continue
+            if not data:
+                raise ConnectionResetError("client parti")
+            conn.recv(len(data))            # octets inattendus d'un flux en lecture seule : on les jette
+_SWR_AGE: dict = {}                                    # nom de lecture -> âge (s) de la dernière valeur servie
+def _data_age(*names):
+    """Âge en secondes de la plus ancienne des lectures nommées, telle que servie en dernier (0 = recalculée)."""
+    return int(max([_SWR_AGE.get(n, 0) for n in names] or [0]))
+def _with_age(obj, *names):
+    return dict(obj, age_s=_data_age(*names)) if isinstance(obj, dict) else obj
 class _BodyRefused(Exception):
     def __init__(self, code, error):
         super().__init__(error)
@@ -4638,7 +4666,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/m/api/watchlist":
             return self._json({"watchlist": get_watchlist()})
         if p == "/m/api/kpis":
-            return self._json({"kpis": get_kpis()})
+            return self._json({"kpis": get_kpis(), "age_s": _data_age("get_kpis")})
         if p == "/m/api/timeseries":
             return self._json({"series": get_timeseries()})
         if p == "/m/api/by-tactic":
@@ -4651,13 +4679,13 @@ class H(BaseHTTPRequestHandler):
         if p == "/m/api/top-sources":
             return self._json({"data": get_terms("event_source", size=16, tagged=False)})
         if p == "/m/api/attack-matrix":
-            return self._json({"matrix": get_attack_matrix()})
+            return self._json({"matrix": get_attack_matrix(), "age_s": _data_age("get_attack_matrix")})
         if p == "/m/api/leaks":
             return self._json(get_leaks())
         if p == "/m/api/health":
             return self._json(get_health())
         if p == "/m/api/risk":
-            return self._json(get_risk())
+            return self._json(_with_age(get_risk(), "get_risk", "get_kpis"))
         if p == "/m/api/attack-graph":
             return self._json(get_attack_graph())
         if p == "/m/api/fortiems":
@@ -4683,7 +4711,7 @@ class H(BaseHTTPRequestHandler):
             qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
             return self._json(get_entity_network(qs.get("u", [""])[0]))
         if p == "/m/api/geo":
-            return self._json(get_geo_threats())
+            return self._json(_with_age(get_geo_threats(), "get_geo_threats"))
         if p == "/m/api/geo-flows":
             qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
             values = qs.get("hours", ["3"])
@@ -4803,7 +4831,7 @@ class H(BaseHTTPRequestHandler):
                     sent = True
                 self.wfile.write(b": hb\n\n"); self.wfile.flush()
                 idle = 0 if sent else idle + 1
-                _t.sleep(_sse_pause(idle))
+                _sse_wait(self.connection, _sse_pause(idle))
         except SearchBackendError:
             # Headers are already sent: close the event stream after a safe error
             # event instead of writing an invalid second HTTP response.
@@ -5195,8 +5223,10 @@ def cached_swr(fresh, stale):
             if hit is not None:
                 age = time.monotonic() - hit[0]
                 if age < fresh:
+                    _SWR_AGE[fn.__name__] = age
                     return hit[1]
                 if age < stale:
+                    _SWR_AGE[fn.__name__] = age
                     with _CACHE_LOCK:
                         start = not busy["on"]
                         busy["on"] = True
@@ -5229,6 +5259,7 @@ def cached_swr(fresh, stale):
                 return fn(*args, **kwargs)
             try:
                 val = fn(*args, **kwargs)
+                _SWR_AGE[fn.__name__] = 0
                 with _CACHE_LOCK:
                     now = time.monotonic()
                     _CACHE[key] = (now, val, stale)
@@ -5242,14 +5273,15 @@ def cached_swr(fresh, stale):
 # alors les versions enveloppées (get_risk incluse : swr 45 s / 300 s). NON enveloppés : _sse, flux vivants, écritures.
 # Tableau de bord : actualisé toutes les 60 s par la console, donc des valeurs « fraîches » de 60 à 120 s
 # (un cache plus court que la cadence ne servait presque jamais) ; au-delà, valeur connue rendue tout de
-# suite et recalcul en fond, jusqu'à 5 min (au-delà : recalcul synchrone, donc plus de valeur trompeuse).
-get_kpis          = cached_swr(60, 300)(get_kpis)
-get_kpi_trend     = cached_swr(60, 300)(get_kpi_trend)
-get_terms         = cached_swr(60, 300)(get_terms)
-get_attack_matrix = cached_swr(120, 300)(get_attack_matrix)
-get_risk          = cached_swr(45, 300)(get_risk)
+# suite et recalcul en fond, jusqu'à 2-3 min (au-delà : recalcul synchrone, donc plus de valeur trompeuse).
+# Les réponses portent « age_s » (âge de la valeur servie) : la console l'affiche au-delà de 90 s.
+get_kpis          = cached_swr(45, 120)(get_kpis)
+get_kpi_trend     = cached_swr(45, 120)(get_kpi_trend)
+get_terms         = cached_swr(45, 120)(get_terms)
+get_attack_matrix = cached_swr(90, 180)(get_attack_matrix)
+get_risk          = cached_swr(45, 120)(get_risk)
 get_health        = cached_swr(30, 600)(get_health)   # ~7 s sans cache : servie tout de suite, recalculée en fond
-get_geo_threats   = cached_swr(60, 300)(get_geo_threats)
+get_geo_threats   = cached_swr(45, 120)(get_geo_threats)
 get_report        = cached()(get_report)
 get_timeseries    = cached(20)(get_timeseries)
 get_entity        = cached()(get_entity)          # vue entité (unifiée, plus lourde)

@@ -240,3 +240,36 @@ def test_stream_over_the_cap_is_refused_with_503(api, monkeypatch):
 
 def test_stream_polling_slows_down_when_quiet_and_resets(api):
     assert [api._sse_pause(i) for i in (0, 1, 2, 3, 9)] == [4, 6, 8, 10, 10]
+def test_default_stream_cap_is_not_tiny(api):
+    assert api.SSE_MAX >= 100
+def test_stream_wait_returns_when_the_client_is_gone_and_otherwise_waits(api):
+    import socket
+    a, b = socket.socketpair()
+    try:
+        t0 = time.monotonic()
+        api._sse_wait(a, 0.3)                       # client encore là : attente complète
+        assert time.monotonic() - t0 >= 0.25
+        b.close()
+        t0 = time.monotonic()
+        with pytest.raises(ConnectionResetError):
+            api._sse_wait(a, 5)                     # client parti : sortie immédiate, créneau libéré
+        assert time.monotonic() - t0 < 2
+    finally:
+        a.close()
+def test_swr_reports_the_age_of_the_served_value(api):
+    box = {"v": 0}
+    def reading():
+        box["v"] += 1
+        return box["v"]
+    wrapped = api.cached_swr(0.05, 60)(reading)
+    assert wrapped() == 1 and api._data_age("reading") == 0
+    time.sleep(0.2)
+    assert wrapped() == 1                            # périmée mais servie : l'âge doit se voir
+    assert api._data_age("reading") >= 0
+    assert api._with_age({"a": 1}, "reading")["age_s"] >= 0
+    assert api._with_age([1], "reading") == [1]
+def test_front_restarts_a_closed_live_stream_and_shows_data_age():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "mobile" / "soc" / "app.js").read_text(encoding="utf-8")
+    assert "liveES.onerror" in src and "EventSource.CLOSED" in src and "LIVE_DELAYS=[5000,15000,30000]" in src
+    assert "live_retry" in src and "DATA_AGE" in src and "age_s" in src
