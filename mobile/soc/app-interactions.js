@@ -84,8 +84,8 @@
       Object.keys(sw).map(function (k) { return h(k) + "=" + h(sw[k]); }).join(" · ") + "</div></div>";
   }
   function tabs() {
-    return '<div class="fchips" role="tablist" style="margin:12px 0">' + TABS.map(function (t, i) {
-      return '<button type="button" class="fchip" role="tab" aria-pressed="' + (S.tab === t[0]) + '" data-onclick="ixTab(' + i + ')">' + h(t[1]) + "</button>";
+    return '<div class="fchips" role="group" aria-label="Filtres" style="margin:12px 0">' + TABS.map(function (t, i) {
+      return '<button type="button" class="fchip" aria-pressed="' + (S.tab === t[0]) + '" data-onclick="ixTab(' + i + ')">' + h(t[1]) + "</button>";
     }).join("") + "</div>";
   }
   function render() {

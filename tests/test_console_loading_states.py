@@ -57,7 +57,7 @@ def test_stuck_loading_placeholders_are_replaced_by_an_error_state():
     assert limits and int(limits.group(1)) <= 30000 and int(limits.group(2)) <= 45000
     guard = v3[v3.index("function loadGuard"):v3.index("window.socLoadGuard")]
     assert "errBox(" in guard and 'aria-busy","false"' in guard and 'classList.remove("spin")' in guard
-    assert "setInterval(loadGuard" in v3
+    assert "if(!document.hidden)loadGuard()" in v3 and "LOAD_SCAN_MS" in v3
     # chaque texte de chargement de la console est reconnu par le garde-fou
     js_pattern = re.search(r"var LOAD_RE=/(.+)/;", v3).group(1)
     recognised = re.compile(js_pattern)

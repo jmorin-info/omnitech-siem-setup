@@ -610,8 +610,10 @@ def test_admin_assets_are_published_and_cached_by_service_worker():
     sw = (SOC / "sw.js").read_text(encoding="utf-8")
     import re
     scripts = re.findall(r'<script src="(/soc/[^"]+)"', html)
-    assert "/soc/app-admin.js?v=2026112302" in scripts
-    assert scripts.index("/soc/app-admin.js?v=2026112302") > scripts.index("/soc/app-csp.js?v=2026112101")
+    admin = next((src for src in scripts if src.startswith("/soc/app-admin.js?v=")), None)
+    csp = next(src for src in scripts if src.startswith("/soc/app-csp.js?v="))
+    assert admin is not None
+    assert scripts.index(admin) > scripts.index(csp)
     for src in scripts:
         if "?v=" in src:
             assert f'"{src}"' in sw, src

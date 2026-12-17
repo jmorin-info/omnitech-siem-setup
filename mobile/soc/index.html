@@ -309,7 +309,7 @@
   .pbcard{background:#0b1422;border:1px solid #1b2c44;border-radius:9px;padding:9px 11px;margin-bottom:9px}
   .pbhd{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:13px}.pbhd b{color:var(--fg)}
   .pbsev{font-size:9px;font-weight:800;text-transform:uppercase;padding:1px 6px;border-radius:4px;margin-left:auto}
-  .pbsev.critique{background:#3a1418;color:#fb7185}.pbsev.eleve{background:#3a2a12;color:#f5a623}.pbsev.moyen{background:#0e2a3a;color:#22d3ee}.pbsev.faible{background:#1a2030;color:#8aa0bf}
+  .pbsev.critique{background:#3a1418;color:#fb7185}.pbsev.eleve{background:#3a2a12;color:#f5a623}.pbsev.moyen{background:#0e2a3a;color:#7aa8f5}.pbsev.faible{background:#1a2030;color:#8aa0bf}
   .pbcard .gcard{border-left-color:#39507a;margin:0}
   .dgbtn{margin-left:8px;color:var(--cy);cursor:pointer;font-weight:600;font-size:10.5px;white-space:nowrap}
   .dgbtn:hover{text-decoration:underline}
@@ -412,7 +412,7 @@
   .sevtag{font:600 9.5px/1 ui-monospace,monospace;letter-spacing:.5px;padding:3px 5px;border-radius:4px;border:1px solid;text-transform:uppercase;flex:none}
   .sevtag-critical{color:var(--red);border-color:rgba(240,85,106,.4);background:rgba(240,85,106,.1)}
   .sevtag-high{color:var(--amb);border-color:rgba(240,168,56,.4);background:rgba(240,168,56,.1)}
-  .sevtag-medium{color:var(--cy);border-color:rgba(45,212,227,.35);background:rgba(45,212,227,.1)}
+  .sevtag-medium{color:var(--blu);border-color:rgba(75,135,240,.4);background:rgba(75,135,240,.12)}
   .sevtag-low{color:var(--mut);border-color:var(--bd)}
   .search{background:#0c1525;border:1px solid var(--bd);border-radius:9px;color:var(--fg);padding:10px 13px;font-size:13px}
   .search:focus{border-color:var(--cy);box-shadow:0 0 0 3px rgba(34,211,238,.12);outline:none}
@@ -561,7 +561,10 @@
   .inc .meta a,a.gl{color:var(--cy);text-decoration:none}
   .inc .meta a:hover,a.gl:hover{text-decoration:underline}
   .opsgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
-  html[data-theme=light]{--bg:#f4f6fa;--bg2:#eef1f6;--card:#ffffff;--card2:#f7f9fc;--bd:#d9dfe8;--bd2:#c5cedb;--fg:#17202e;--mut:#55627a;--dim:#6b778c;--cy:#0b7a8f;--cy2:#0b6a7c;--red:#c62839;--amb:#9a5c00;--grn:#13805b;--vio:#6741c4;--blu:#2457c5;--ring:rgba(11,122,143,.45)}
+  input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--cy)!important;outline-offset:2px}
+  @media (forced-colors:active){.inc,.lrow,.card{border:1px solid CanvasText}.inc,.lrow{border-left-width:5px}.sevtag{border:1px solid CanvasText}}
+  @media (prefers-reduced-motion:reduce){.toast .tp{display:none}}
+  html[data-theme=light]{--bg:#f4f6fa;--bg2:#eef1f6;--card:#ffffff;--card2:#f7f9fc;--bd:#d9dfe8;--bd2:#c5cedb;--fg:#17202e;--mut:#55627a;--dim:#5b677d;--cy:#0b7a8f;--cy2:#0b6a7c;--red:#c62839;--amb:#9a5c00;--grn:#13805b;--vio:#6741c4;--blu:#2457c5;--ring:rgba(11,122,143,.45)}
   html[data-theme=light] body{background:var(--bg)}
   html[data-theme=light] body::before{display:none}
   html[data-theme=light] input{background:#fff;color:var(--fg)}
@@ -654,7 +657,7 @@
     #bnav .svi{width:22px;height:22px;vertical-align:0}
     #bnav [aria-current=page]{color:var(--cy)}
     #bnav [aria-current=page]::before{content:"";position:absolute;top:0;left:50%;width:28px;margin-left:-14px;height:3px;border-radius:0 0 3px 3px;background:var(--cy)}
-    #bnav .bbadge{position:absolute;top:5px;left:50%;margin-left:5px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:10.5px;font-weight:700;line-height:18px;text-align:center}
+    #bnav .bbadge{position:absolute;top:5px;left:50%;margin-left:5px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#c62839;color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
     #toasts{bottom:calc(76px + env(safe-area-inset-bottom))!important}
     #updbar{bottom:calc(76px + env(safe-area-inset-bottom))}
     .kpis{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:10px!important}
@@ -738,7 +741,7 @@
   html[data-theme=light] #bnav{background:rgba(255,255,255,.96)}
   html[data-theme=light] .kpitrend.kt-bad{color:#a3162a;background:#fde4e7}html[data-theme=light] .kpitrend.kt-good{color:#13805b;background:#e3f6ee}
 </style>
-<link rel="stylesheet" href="/soc/app-professional.css?v=2026120701">
+<link rel="stylesheet" href="/soc/app-professional.css?v=2026121702">
 <link rel="stylesheet" href="/soc/app-modules.css?v=2026112401">
 </head>
 <body>
@@ -781,7 +784,7 @@
     <input id="u" aria-label="Compte Graylog" required placeholder="Compte Graylog" data-i18n-ph="login_account" data-i18n-al="login_account" autocomplete="username" autocapitalize="none">
     <input id="p" type="password" aria-label="Mot de passe" required placeholder="Mot de passe" data-i18n-ph="login_password" autocomplete="current-password">
     <button class="btn" data-i18n="login_signin">Se connecter</button>
-    <div class="err" id="lerr"></div>
+    <div class="err" id="lerr" role="alert"></div>
   </form>
 </div>
 
@@ -795,24 +798,24 @@
       <a class="on" data-p="overview"><span class="ic"><svg class="svi"><use href="#i-grid"></use></svg></span><span data-i18n="nav_overview">Vue d'ensemble</span></a>
       <a data-p="incidents"><span class="ic"><svg class="svi"><use href="#i-alert"></use></svg></span><span data-i18n="nav_incidents">Incidents</span></a>
       <a data-p="detections"><span class="ic"><svg class="svi"><use href="#i-target"></use></svg></span><span data-i18n="nav_detections">Détections</span></a>
-      <a data-p="kpi"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_kpi">Indicateurs</span></a>
-      <a data-p="modules"><span class="ic"><svg class="svi"><use href="#i-grid"></use></svg></span><span>Modules</span></a>
       <a data-p="entities"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_entities">Entités</span></a>
       <a data-p="attack"><span class="ic"><svg class="svi"><use href="#i-matrix"></use></svg></span><span data-i18n="nav_attack">ATT&CK</span></a>
       <a data-p="graph"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_graph">Graphe ATT&amp;CK</span></a>
       <a data-p="twin"><span class="ic"><svg class="svi"><use href="#i-target"></use></svg></span><span data-i18n="nav_twin">Chemins d'attaque</span></a>
-      <a data-p="ems"><span class="ic"><svg class="svi"><use href="#i-cpu"></use></svg></span><span data-i18n="nav_ems">Endpoint (EMS)</span></a>
-      <a data-p="network"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_network">Réseau & Infra</span></a>
-      <a data-p="deploy"><span class="ic"><svg class="svi"><use href="#i-doc"></use></svg></span><span data-i18n="nav_deploy">Déploiement</span></a>
       <a data-p="globe"><span class="ic"><svg class="svi"><use href="#i-globe"></use></svg></span><span data-i18n="nav_globe">Carte mondiale</span></a>
       <a data-p="leaks"><span class="ic"><svg class="svi"><use href="#i-unlock"></use></svg></span><span data-i18n="nav_leaks">Fuites & Dark Web</span></a>
+      <a data-p="kpi"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_kpi">Indicateurs</span></a>
+      <a data-p="report"><span class="ic"><svg class="svi"><use href="#i-doc"></use></svg></span><span data-i18n="nav_report">Rapport</span></a>
+      <a data-p="ems"><span class="ic"><svg class="svi"><use href="#i-cpu"></use></svg></span><span data-i18n="nav_ems">Endpoint (EMS)</span></a>
+      <a data-p="network"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_network">Réseau & Infra</span></a>
       <a data-p="health"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_health">Santé & Collecte</span></a>
+      <a data-p="modules"><span class="ic"><svg class="svi"><use href="#i-grid"></use></svg></span><span data-i18n="nav_modules">Environnement</span></a>
       <a data-p="soar"><span class="ic"><svg class="svi"><use href="#i-unlock"></use></svg></span><span data-i18n="nav_soar">SOAR — blocages</span></a>
       <a data-p="ops"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_ops">Exploitation SIEM</span></a>
-      <a data-p="report"><span class="ic"><svg class="svi"><use href="#i-doc"></use></svg></span><span data-i18n="nav_report">Rapport</span></a>
+      <a data-p="deploy"><span class="ic"><svg class="svi"><use href="#i-doc"></use></svg></span><span data-i18n="nav_deploy">Déploiement</span></a>
       <a data-p="playbooks"><span class="ic"><svg class="svi"><use href="#i-help"></use></svg></span><span data-i18n="nav_playbooks">Playbooks</span></a>
     </nav>
-    <div class="side-foot">Console SOC · installable<br>OpenSearch + oms-xdr</div>
+    <div class="side-foot">Console SOC · installable<br>Détection et corrélation SIEM</div>
   </aside>
 
   <header>
@@ -848,12 +851,12 @@
         <div id="sentinelBody" class="grid kpis"></div>
       </div>
       <div class="grid cols" style="margin-bottom:16px">
-        <div class="card"><h3><svg class="svi"><use href="#i-chart"></use></svg> <span data-i18n="card_det24">Détections (24 h)</span><span class="tag" data-i18n="tag_perhour">par heure</span></h3><div class="chartbox"><canvas id="cTs"></canvas></div></div>
-        <div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> <span data-i18n="card_tactics">Tactiques ATT&CK</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox"><canvas id="cTac"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-chart"></use></svg> <span data-i18n="card_det24">Détections (24 h)</span><span class="tag" data-i18n="tag_perhour">par heure</span></h3><div class="chartbox"><canvas id="cTs" role="img" aria-label="Courbe des détections sur 24 heures"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> <span data-i18n="card_tactics">Tactiques ATT&CK</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox"><canvas id="cTac" role="img" aria-label="Répartition des détections par tactique"></canvas></div></div>
       </div>
       <div class="grid cols">
-        <div class="card"><h3><svg class="svi"><use href="#i-flame"></use></svg> <span data-i18n="card_topdet">Top détections</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cDet"></canvas></div></div>
-        <div class="card"><h3><svg class="svi"><use href="#i-antenna"></use></svg> <span data-i18n="card_sources">Sources</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cSrc"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-flame"></use></svg> <span data-i18n="card_topdet">Top détections</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cDet" role="img" aria-label="Détections les plus fréquentes"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-antenna"></use></svg> <span data-i18n="card_sources">Sources</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cSrc" role="img" aria-label="Répartition des détections par source"></canvas></div></div>
       </div>
       <div class="grid cols" style="margin-top:18px">
         <div class="card"><h3><svg class="svi"><use href="#i-cpu"></use></svg> <span data-i18n="card_mlanom">Anomalies ML</span><span class="tag" data-i18n="tag_mlanom">oms-ml · IsolationForest · cliquer pour la fiche</span></h3><div class="feed" id="mlTop"></div></div>
@@ -895,7 +898,7 @@
           <datalist id="gEntList"></datalist>
           <button class="stb" data-onclick="gClear()" data-i18n="btn_reset">Réinitialiser</button>
         </div>
-        <div id="cy"></div>
+        <div id="cy" role="img" aria-label="Graphe des relations entre entités et techniques ATT&amp;CK"></div>
         <div class="leg"><span class="d e"></span> <span data-i18n="g_leg_e">Entité (utilisateur)</span> &nbsp; <span class="d t"></span> <span data-i18n="g_leg_t">Technique ATT&amp;CK</span> &nbsp; <span class="muted" data-i18n="g_leg_w">— épaisseur = volume</span></div></div>
     </section>
     <section class="page" id="p-twin">
@@ -924,7 +927,7 @@
       </div>
       <div class="globe-wrap">
         <div class="globe-stage">
-          <div id="globeCanvas"></div>
+          <div id="globeCanvas" role="img" aria-label="Carte mondiale des flux d'attaque"></div>
           <div class="globe-legend">
             <span><i style="background:#e5484d"></i> <span data-i18n="globe_threat">menace</span></span>
             <span><i style="background:#4cc2cf"></i> <span data-i18n="globe_traffic">trafic</span></span>
@@ -1004,7 +1007,7 @@
         </div></div>
     </section>
   </main>
-  <nav id="bnav" aria-label="Navigation principale (mobile)">
+  <nav id="bnav" aria-label="Accès rapide (mobile)">
     <a href="#p=overview" data-bp="overview"><svg class="svi" aria-hidden="true"><use href="#i-grid"></use></svg><span data-fr="Accueil" data-en="Home">Accueil</span></a>
     <a href="#p=incidents" data-bp="incidents"><svg class="svi" aria-hidden="true"><use href="#i-alert"></use></svg><span data-fr="Incidents" data-en="Incidents">Incidents</span><b class="bbadge" id="bbInc" hidden></b></a>
     <a href="#p=soar" data-bp="soar"><svg class="svi" aria-hidden="true"><use href="#i-unlock"></use></svg><span data-fr="SOAR" data-en="SOAR">SOAR</span></a>
@@ -1029,12 +1032,12 @@
   </div>
 </div>
 
-<script src="/soc/app.js?v=2026120701"></script>
+<script src="/soc/app.js?v=2026121702"></script>
 <script src="/soc/app-soar.js?v=2026120701"></script>
-<script src="/soc/app-v3.js?v=2026120601"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
+<script src="/soc/app-v3.js?v=2026121701"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
 <script src="/soc/app-professional.js?v=2026112401"></script>
-<script src="/soc/app-admin.js?v=2026112302"></script>
-<script src="/soc/app-interactions.js?v=2026120701"></script>
+<script src="/soc/app-admin.js?v=2026121701"></script>
+<script src="/soc/app-interactions.js?v=2026121701"></script>
 <script src="/soc/app-kpi.js?v=2026120701"></script>
 <script src="/soc/app-modules.js?v=2026112401"></script>
 <script src="/soc/app-site.js?v=2026112801"></script>
