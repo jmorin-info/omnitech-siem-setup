@@ -1,0 +1,55 @@
+## =============================================================================
+## OMNI-DLP endpoint rules for Linux servers and workstations - PREPARED, NOT ENABLED.
+## The file carries the .example suffix on purpose: augenrules only loads *.rules, so copying the
+## whole directory never activates it. Enable with Deployer-auditd-omni-dlp.sh --appliquer.
+## Detection only: every rule below logs; none blocks or kills anything.
+##
+## Prerequisite: 90-omni-v5.rules is deployed (it sets -D, -b, -f and the syslog forward to the SIEM).
+## This file must not repeat those global lines.
+## Volume: removable media and archive tools are quiet (a few events per user and day). The
+## directory read watches in section 4 can be loud: start with one directory and measure.
+## =============================================================================
+
+## 1. Mounts and unmounts started by a logged-in user (auid is the login uid; system units are skipped)
+-a always,exit -F arch=b64 -S mount -F auid>=1000 -F auid!=unset -k omni_dlp_mount
+-a always,exit -F arch=b32 -S mount -F auid>=1000 -F auid!=unset -k omni_dlp_mount
+-a always,exit -F arch=b64 -S umount2 -F auid>=1000 -F auid!=unset -k omni_dlp_umount
+-a always,exit -F arch=b32 -S umount,umount2 -F auid>=1000 -F auid!=unset -k omni_dlp_umount
+
+## 2. Mounts done on behalf of a desktop user by the udisks daemon (auid is unset, so section 1 misses them).
+## The binary location differs between distributions: the deployer drops the line whose binary is absent.
+-a always,exit -F arch=b64 -S mount -F exe=/usr/libexec/udisks2/udisksd -k omni_dlp_mount_auto
+-a always,exit -F arch=b64 -S mount -F exe=/usr/lib/udisks2/udisksd -k omni_dlp_mount_auto
+
+## 3. Removable-media tooling and udev (who changes how devices are handled)
+-w /usr/bin/udisksctl -p x -k omni_dlp_mount_tool
+-w /usr/bin/eject -p x -k omni_dlp_mount_tool
+-w /etc/udev/rules.d/ -p wa -k omni_dlp_udev
+-w /usr/lib/udev/rules.d/ -p wa -k omni_dlp_udev
+-w /etc/fstab -p wa -k omni_dlp_udev
+-w /etc/usbguard/ -p wa -k omni_dlp_udev
+
+## 4. Reads of configurable sensitive directories (commented: set your own paths, one rule per directory).
+## perm=r logs every read by a logged-in user; include only the directories whose bulk reading matters.
+## Replace /srv/example/confidential with a real path, uncomment, then reload.
+# -a always,exit -F arch=b64 -F dir=/srv/example/confidential -F perm=r -F auid>=1000 -F auid!=unset -k omni_dlp_read
+# -a always,exit -F arch=b64 -F dir=/srv/example/finance -F perm=r -F auid>=1000 -F auid!=unset -k omni_dlp_read
+
+## 5. Raw access to block devices of removable disks (commented: device nodes are named per host).
+## Reading /dev/sdb directly bypasses the mounted file system. Add one line per removable node.
+# -w /dev/sdb -p rw -k omni_dlp_blockdev
+
+## 6. Archive and compression tools run by a logged-in user (staging before exfiltration).
+## Each line must point at an installed binary: the kernel refuses an exe= rule whose path does not exist.
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/tar -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/zip -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/7z -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/7za -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/7zr -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/rar -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/gzip -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/bzip2 -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/xz -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/zstd -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+
+## No "-e 2": rules stay changeable so that a rollback never needs a reboot.

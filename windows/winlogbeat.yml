@@ -18,13 +18,30 @@ winlogbeat.event_logs:
     # (une plage compte pour deux) : controle par tests/test_endpoint_kit.py.
     #   1100-1104 journal efface/arrete | 4624-4799 auth, comptes, Kerberos, DS
     #   4868-4900 AD CS (dont 4898-4900 modeles de certificats)
-    #   5136-5145 changements DS + partages | 6272-6274 NPS | 7045
-    event_id: 1100-1104, 4624-4799, 4868-4900, 5136-5145, 6272-6274, 7045
-    ignore_older: 72h
+    #   5136-5145 changements DS + partages | 6272-6274 NPS | 6416 peripherique externe reconnu | 7045
+    # ignore_older 168h (et non 72h) : un portable hors VPN ne joint pas le SIEM ; au retour, Winlogbeat
+    # reprend a son signet mais ignore ce qui a plus de ignore_older. 72h perdait un week-end prolonge.
+    event_id: 1100-1104, 4624-4799, 4868-4900, 5136-5145, 6272-6274, 6416, 7045
+    ignore_older: 168h
 
   # --- Sysmon : tout (le filtrage se fait dans la config Sysmon elle-meme) ---
+  # Le journal local (256 Mo, voir Install-OmniSiem-NinjaOne.ps1) sert de tampon quand le SIEM est injoignable.
   - name: Microsoft-Windows-Sysmon/Operational
-    ignore_older: 72h
+    ignore_older: 168h
+
+  # --- Supports amovibles et peripheriques (data-loss telemetry) -----------------
+  # Partition/Diagnostic 1006 : a chaque disque ou cle connecte (modele, numero de serie, bus, capacite).
+  # Active par defaut sous Windows 10/11.
+  - name: Microsoft-Windows-Partition/Diagnostic
+    event_id: 1006
+    ignore_older: 168h
+  # DriverFrameworks-UserMode : cycle de vie des peripheriques a pilote en mode utilisateur (telephones MTP,
+  # appareils photo, certains lecteurs). DESACTIVE par defaut : l'installeur l'active (wevtutil sl /e:true).
+  # Kernel-PnP/Configuration 400/410 : volontairement non collecte (se declenche pour tout materiel interne a
+  # chaque demarrage ou accueil de station) ; 6416 et 1006 donnent le meme signal avec moins de bruit.
+  - name: Microsoft-Windows-DriverFrameworks-UserMode/Operational
+    event_id: 2003, 2100, 2101, 2105, 2106
+    ignore_older: 168h
 
   # --- PowerShell : script blocks (4104) ---------------------------------------
   - name: Microsoft-Windows-PowerShell/Operational
