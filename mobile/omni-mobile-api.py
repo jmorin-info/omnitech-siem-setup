@@ -577,20 +577,28 @@ DETECTED = {"bool": {"minimum_should_match": 1, "should": [{"exists": {"field": 
                                                           {"exists": {"field": "v5_tag"}}]}}
 
 
+def _count_many(queries):
+    """Comptages indépendants lancés en parallèle ; ordre conservé, première erreur propagée."""
+    if len(queries) < 2:
+        return [_count(q) for q in queries]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(queries)) as ex:
+        futures = [ex.submit(_count, q) for q in queries]
+        return [f.result() for f in futures]
 def _kpis_raw() -> dict:
     last24 = {"range": {"timestamp": {"gte": "now-24h"}}}
-    return {
-        "alertes_24h": _count({"bool": {"must": [DETECTED], "filter": [last24]}}),
-        "correspondances_ti_24h": _count({"bool": {"must": [{"exists": {"field": "ti_source"}}], "filter": [last24]}}),
-        "incidents_critiques_7j": _count({"bool": {"must": [
+    names = ("alertes_24h", "correspondances_ti_24h", "incidents_critiques_7j", "hotes_risque_ueba", "kev_exposees")
+    queries = [
+        {"bool": {"must": [DETECTED], "filter": [last24]}},
+        {"bool": {"must": [{"exists": {"field": "ti_source"}}], "filter": [last24]}},
+        {"bool": {"must": [
             {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}],
-            "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}}),
-        "hotes_risque_ueba": _count({"bool": {"must": [{"term": {"event_source": "ueba_score"}},
-            {"range": {"ueba_score": {"gte": 80}}}], "filter": [last24]}}),
-        "kev_exposees": _count({"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [last24]}}),
-    }
-
-
+            "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
+        {"bool": {"must": [{"term": {"event_source": "ueba_score"}},
+            {"range": {"ueba_score": {"gte": 80}}}], "filter": [last24]}},
+        {"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [last24]}},
+    ]
+    return dict(zip(names, _count_many(queries)))
 def get_timeseries():
     res = os_search("omni-*", {"size": 0,
         "query": {"bool": {"must": [DETECTED],
@@ -712,7 +720,9 @@ def save_cases(c):
 
 
 def get_cases():
-    incs = get_incidents(50)
+    import copy as _copy
+    # lecture OpenSearch partagée (cache 30 s) ; copie car les dossiers sont annotés ci-dessous
+    incs = _copy.deepcopy(_case_incidents(50, 7))
     st = load_cases()
     for i in incs:
         c = st.get(i.get("id") or "", {})
@@ -967,12 +977,21 @@ def get_watchlist():
     """Entités sous surveillance, triées par date d'ajout, avec leur risque fusionné réévalué."""
     w = load_watch()
     out = []
-    for key, e in sorted(w.items(), key=lambda kv: kv[1].get("ts", ""), reverse=True):
-        ent = e.get("entity", key)
+    items = sorted(w.items(), key=lambda kv: kv[1].get("ts", ""), reverse=True)
+    def _risk_of(ent):
         try:
-            r = (get_entity(ent) or {}).get("risk", {}) or {}
+            return (get_entity(ent) or {}).get("risk", {}) or {}
         except Exception:
-            r = {}
+            return {}
+    # les vues entité sont indépendantes (et mises en cache 30 s) : lues en parallèle, ordre conservé
+    if len(items) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(6, len(items))) as ex:
+            risks = list(ex.map(_risk_of, [e.get("entity", k) for k, e in items]))
+    else:
+        risks = [_risk_of(e.get("entity", k)) for k, e in items]
+    for (key, e), r in zip(items, risks):
+        ent = e.get("entity", key)
         out.append({"entity": _rd(ent), "by": _rd(e.get("by", "")), "ts": e.get("ts", ""),
                     "note": _rd(e.get("note", "")),
                     "risk": {"score": r.get("score"), "label": r.get("label")}})
@@ -1641,13 +1660,14 @@ def get_kpi_trend() -> dict:
     prev24 = {"range": {"timestamp": {"gte": "now-48h", "lt": "now-24h"}}}
     prev7d = {"range": {"timestamp": {"gte": "now-14d", "lt": "now-7d"}}}
     cur = get_kpis()
-    prev_alertes = _count({"bool": {"must": [{"exists": {"field": "alert_tag"}}], "filter": [prev24]}})
-    prev_inc = _count({"bool": {"must": [
-        {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}],
-        "filter": [prev7d]}})
-    prev_ueba = _count({"bool": {"must": [{"term": {"event_source": "ueba_score"}},
-        {"range": {"ueba_score": {"gte": 80}}}], "filter": [prev24]}})
-    prev_kev = _count({"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [prev24]}})
+    prev_alertes, prev_inc, prev_ueba, prev_kev = _count_many([
+        {"bool": {"must": [{"exists": {"field": "alert_tag"}}], "filter": [prev24]}},
+        {"bool": {"must": [
+            {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}],
+            "filter": [prev7d]}},
+        {"bool": {"must": [{"term": {"event_source": "ueba_score"}},
+            {"range": {"ueba_score": {"gte": 80}}}], "filter": [prev24]}},
+        {"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [prev24]}}])
     return {
         "alertes_24h": _trend(cur["alertes_24h"], prev_alertes),
         "incidents_critiques_7j": _trend(cur["incidents_critiques_7j"], prev_inc),
@@ -4439,12 +4459,56 @@ def get_soc_kpi(days=30):
         raise SearchBackendError(502) from None
 
 
+# Messages français accentués à côté du code technique « error » (inchangé : le front, le service worker
+# et les tests s'appuient dessus). Ajoutés seulement si la réponse n'en porte pas déjà un.
+_ERR_MESSAGES = {
+    "not found": "Ressource introuvable.",
+    "forbidden": "Accès refusé.",
+    "auth": "Session absente ou expirée : reconnectez-vous.",
+    "rate_limited": "Trop de tentatives : patientez quelques minutes avant de réessayer.",
+    "search_unavailable": "Les données de recherche sont indisponibles. Réessayer après vérification du service.",
+    "requete invalide": "Requête invalide : vérifiez la saisie.",
+    "ip requise": "Une adresse IP est requise.",
+    "internal": "Erreur interne : réessayez, puis signalez-la si elle persiste.",
+    "too_many_streams": "Trop de flux en direct sont ouverts : fermez un onglet de la console puis réessayez.",
+    "requête trop volumineuse": "La requête est trop volumineuse.",
+    "kpi_unavailable": "Les indicateurs SOC sont indisponibles.",
+    "kpi_error": "Les indicateurs SOC n'ont pas pu être calculés.",
+}
+def _with_message(obj):
+    if isinstance(obj, dict) and isinstance(obj.get("error"), str) and not obj.get("message"):
+        text = _ERR_MESSAGES.get(obj["error"])
+        if text:
+            obj = dict(obj)
+            obj["message"] = text
+    return obj
+POST_MAX_BODY = 65536                       # corps JSON hors administration (l'administration a ses propres plafonds)
+SSE_MAX = int(CONF.get("MOBILE_SSE_MAX", "20"))   # flux temps réel simultanés ; 0 = sans plafond
+_SSE_LOCK = threading.Lock()
+_SSE_ACTIVE = [0]
+def _sse_acquire():
+    with _SSE_LOCK:
+        if SSE_MAX > 0 and _SSE_ACTIVE[0] >= SSE_MAX:
+            return False
+        _SSE_ACTIVE[0] += 1
+        return True
+def _sse_release():
+    with _SSE_LOCK:
+        _SSE_ACTIVE[0] = max(0, _SSE_ACTIVE[0] - 1)
+def _sse_pause(idle):
+    """Pause entre deux lectures : 4 s tant que des événements arrivent, jusqu'à 10 s quand tout est calme."""
+    return min(10, 4 + 2 * min(max(idle, 0), 3))
+class _BodyRefused(Exception):
+    def __init__(self, code, error):
+        super().__init__(error)
+        self.code, self.error = code, error
 class H(BaseHTTPRequestHandler):
+    timeout = 30        # un client qui n'envoie rien (ou trop lentement) ne garde pas son thread indéfiniment
     def log_message(self, *a):  # silencieux
         pass
 
     def _json(self, obj, code=200, cookie=None):
-        body = json.dumps(_walk_redact(obj)).encode()
+        body = json.dumps(_walk_redact(_with_message(obj))).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -4474,11 +4538,17 @@ class H(BaseHTTPRequestHandler):
         return verify_session(tok)
 
     def _body(self):
-        n = int(self.headers.get("Content-Length", 0) or 0)
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
+            n = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            raise _BodyRefused(400, "requete invalide") from None
+        if n < 0 or n > POST_MAX_BODY:
+            raise _BodyRefused(413, "requête trop volumineuse")
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return {}
+        return body if isinstance(body, dict) else {}
 
     def do_GET(self):
         try:
@@ -4697,6 +4767,13 @@ class H(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, 404)
 
     def _sse(self):
+        if not _sse_acquire():
+            return self._json({"error": "too_many_streams"}, 503)
+        try:
+            return self._sse_loop()
+        finally:
+            _sse_release()
+    def _sse_loop(self):
         import time as _t
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -4704,8 +4781,10 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         last = None
+        idle = 0
         try:
             while True:
+                sent = False
                 rng = {"gt": last} if last else {"gte": "now-2m"}
                 res = os_search("omni-*", {"size": 20, "sort": [{"timestamp": {"order": "desc"}}],
                     "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}}],
@@ -4721,8 +4800,10 @@ class H(BaseHTTPRequestHandler):
                           "sev": s.get("risk_severity"),
                           "msg": _scrub(s.get("short_message") or s.get("message"))}
                     self.wfile.write(("data: " + json.dumps(ev) + "\n\n").encode()); self.wfile.flush()
+                    sent = True
                 self.wfile.write(b": hb\n\n"); self.wfile.flush()
-                _t.sleep(4)
+                idle = 0 if sent else idle + 1
+                _t.sleep(_sse_pause(idle))
         except SearchBackendError:
             # Headers are already sent: close the event stream after a safe error
             # event instead of writing an invalid second HTTP response.
@@ -4742,7 +4823,7 @@ class H(BaseHTTPRequestHandler):
 
     def _json_raw(self, obj, code=200):
         """Réponse sans pseudonymisation : l'administration agit sur les valeurs réelles."""
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(_with_message(obj), ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -4851,7 +4932,27 @@ class H(BaseHTTPRequestHandler):
             return self._json_raw({"ok": False, "error": f"échec ({type(ex).__name__})"}, 502)
         return self._json_raw(r, 200)
 
+    def _safe_json(self, obj, code):
+        try:
+            self._json(obj, code)
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
     def do_POST(self):
+        """Toute exception inattendue devient une réponse JSON (plus de connexion coupée sans réponse)."""
+        try:
+            return self._post()
+        except _BodyRefused as ex:
+            return self._safe_json({"ok": False, "error": ex.error}, ex.code)
+        except SearchBackendError as exc:
+            return self._safe_json({"ok": False, "error": "search_unavailable", "available": False}, exc.status)
+        except (BrokenPipeError, ConnectionError):
+            return
+        except Exception as exc:
+            if isinstance(exc, OSError) and getattr(exc, "errno", None) is None:   # délai de socket
+                return
+            print(f"do_POST: erreur inattendue ({type(exc).__name__})", file=sys.stderr)
+            return self._safe_json({"ok": False, "error": "internal"}, 500)
+    def _post(self):
         p = self.path.split("?")[0]
         if p.startswith("/m/api/admin/"):
             return self._admin_post(p)
@@ -5016,15 +5117,36 @@ import functools as _functools
 
 _CACHE: dict = {}
 _CACHE_LOCK = threading.Lock()
+_INFLIGHT: dict = {}                                   # clé -> Event : un seul calcul à la fois par clé
 CACHE_TTL = int(CONF.get("MOBILE_CACHE_TTL", "30"))   # secondes ; 0 = désactivé
-
-
+CACHE_MAX = int(CONF.get("MOBILE_CACHE_MAX", "500"))  # entrées ; les plus anciennes partent d'abord
+CACHE_WAIT = 30                                        # attente maximale d'un calcul déjà en cours (s)
+_CACHE_PRUNE = {"at": 0.0}
 def _cache_key(name, args, kwargs):
     return (name, "1" if REDACT else "0", repr(args), repr(tuple(sorted(kwargs.items()))))
-
-
+def _entry_dead(v, now):
+    if len(v) > 2:                       # cached_swr : (date de calcul, valeur, durée maximale)
+        return now - v[0] >= v[2]
+    return v[0] <= now                   # cached : (échéance, valeur)
+def _cache_prune_locked(now):
+    """Purge les entrées échues (au plus une fois par minute) et borne la taille. Verrou _CACHE_LOCK tenu."""
+    if len(_CACHE) <= CACHE_MAX and now - _CACHE_PRUNE["at"] < 60:
+        return
+    _CACHE_PRUNE["at"] = now
+    for k in [k for k, v in _CACHE.items() if _entry_dead(v, now)]:
+        del _CACHE[k]
+    extra = len(_CACHE) - CACHE_MAX
+    if extra > 0:
+        for k in sorted(_CACHE, key=lambda k: _CACHE[k][0])[:extra]:
+            del _CACHE[k]
+def _flight_end(key, ev):
+    with _CACHE_LOCK:
+        if _INFLIGHT.get(key) is ev:
+            del _INFLIGHT[key]
+    ev.set()
 def cached(ttl=None):
-    """Décorateur : mémorise le retour pendant `ttl` s. Signature inchangée."""
+    """Décorateur : mémorise le retour pendant `ttl` s. Signature inchangée. Si la clé est froide et qu'un
+    autre fil la calcule déjà, on attend ce résultat au lieu de relancer la même requête."""
     def deco(fn):
         @_functools.wraps(fn)
         def wrap(*args, **kwargs):
@@ -5032,23 +5154,37 @@ def cached(ttl=None):
             if t <= 0:
                 return fn(*args, **kwargs)
             key = _cache_key(fn.__name__, args, kwargs)
-            now = time.monotonic()
             with _CACHE_LOCK:
                 hit = _CACHE.get(key)
-                if hit is not None and hit[0] > now:
+                if hit is not None and hit[0] > time.monotonic():
                     return hit[1]
-            val = fn(*args, **kwargs)   # calcul hors verrou
-            with _CACHE_LOCK:
-                _CACHE[key] = (time.monotonic() + t, val)
-            return val
+                ev = _INFLIGHT.get(key)
+                leader = ev is None
+                if leader:
+                    ev = _INFLIGHT[key] = threading.Event()
+            if not leader:
+                ev.wait(CACHE_WAIT)
+                with _CACHE_LOCK:
+                    hit = _CACHE.get(key)
+                    if hit is not None and hit[0] > time.monotonic():
+                        return hit[1]
+                return fn(*args, **kwargs)      # le calcul voisin a échoué ou tardé : on calcule nous-même
+            try:
+                val = fn(*args, **kwargs)       # calcul hors verrou
+                with _CACHE_LOCK:
+                    now = time.monotonic()
+                    _CACHE[key] = (now + t, val)
+                    _cache_prune_locked(now)
+                return val
+            finally:
+                _flight_end(key, ev)
         return wrap
     return deco
-
-
 def cached_swr(fresh, stale):
     """Décorateur : jusqu'à `fresh` s, valeur mémorisée ; jusqu'à `stale` s, valeur mémorisée rendue
     tout de suite et recalcul en tâche de fond (un seul à la fois). Une lecture lente ne fait plus
-    attendre la console à chaque actualisation."""
+    attendre la console à chaque actualisation. Au-delà de `stale` l'entrée est purgée ; à froid, un seul
+    fil calcule et les autres attendent son résultat."""
     def deco(fn):
         busy = {"on": False}
         @_functools.wraps(fn)
@@ -5069,7 +5205,9 @@ def cached_swr(fresh, stale):
                             try:
                                 val = fn(*args, **kwargs)
                                 with _CACHE_LOCK:
-                                    _CACHE[key] = (time.monotonic(), val)
+                                    now = time.monotonic()
+                                    _CACHE[key] = (now, val, stale)
+                                    _cache_prune_locked(now)
                             except Exception:
                                 pass
                             finally:
@@ -5077,20 +5215,41 @@ def cached_swr(fresh, stale):
                                     busy["on"] = False
                         threading.Thread(target=refresh, daemon=True).start()
                     return hit[1]
-            val = fn(*args, **kwargs)
             with _CACHE_LOCK:
-                _CACHE[key] = (time.monotonic(), val)
-            return val
+                ev = _INFLIGHT.get(key)
+                leader = ev is None
+                if leader:
+                    ev = _INFLIGHT[key] = threading.Event()
+            if not leader:
+                ev.wait(CACHE_WAIT)
+                with _CACHE_LOCK:
+                    hit = _CACHE.get(key)
+                if hit is not None and time.monotonic() - hit[0] < stale:
+                    return hit[1]
+                return fn(*args, **kwargs)
+            try:
+                val = fn(*args, **kwargs)
+                with _CACHE_LOCK:
+                    now = time.monotonic()
+                    _CACHE[key] = (now, val, stale)
+                    _cache_prune_locked(now)
+                return val
+            finally:
+                _flight_end(key, ev)
         return wrap
     return deco
 # Ré-assignation APRÈS définition : get_report()/get_kpi_trend()/get_risk() appellent
-# alors les versions enveloppées. NON enveloppés : _sse, flux vivants, écritures.
-get_kpis          = cached()(get_kpis)
-get_kpi_trend     = cached()(get_kpi_trend)
-get_terms         = cached()(get_terms)
-get_attack_matrix = cached()(get_attack_matrix)
+# alors les versions enveloppées (get_risk incluse : swr 45 s / 300 s). NON enveloppés : _sse, flux vivants, écritures.
+# Tableau de bord : actualisé toutes les 60 s par la console, donc des valeurs « fraîches » de 60 à 120 s
+# (un cache plus court que la cadence ne servait presque jamais) ; au-delà, valeur connue rendue tout de
+# suite et recalcul en fond, jusqu'à 5 min (au-delà : recalcul synchrone, donc plus de valeur trompeuse).
+get_kpis          = cached_swr(60, 300)(get_kpis)
+get_kpi_trend     = cached_swr(60, 300)(get_kpi_trend)
+get_terms         = cached_swr(60, 300)(get_terms)
+get_attack_matrix = cached_swr(120, 300)(get_attack_matrix)
+get_risk          = cached_swr(45, 300)(get_risk)
 get_health        = cached_swr(30, 600)(get_health)   # ~7 s sans cache : servie tout de suite, recalculée en fond
-get_geo_threats   = cached()(get_geo_threats)
+get_geo_threats   = cached_swr(60, 300)(get_geo_threats)
 get_report        = cached()(get_report)
 get_timeseries    = cached(20)(get_timeseries)
 get_entity        = cached()(get_entity)          # vue entité (unifiée, plus lourde)
@@ -5118,7 +5277,7 @@ except NameError:
 def _soc_warm():
     import time as _t
     _t.sleep(20)
-    for fn in ("get_soc_kpi", "get_entities_browse"):   # une seule fois : ensuite recalcul en fond à la lecture
+    for fn in ("get_soc_kpi", "get_entities_browse", "get_kpis", "get_kpi_trend", "get_risk", "get_attack_matrix", "get_geo_threats"):   # une seule fois : ensuite recalcul en fond à la lecture
         try:
             globals()[fn]()
         except Exception:
