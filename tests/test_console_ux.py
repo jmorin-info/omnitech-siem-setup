@@ -54,7 +54,10 @@ def test_light_theme_small_text_and_badge_meet_aa():
 def test_menu_is_grouped_and_keeps_every_route():
     html = read("index.html")
     nav = re.search(r'<nav id="nav">(.*?)</nav>', html, re.S).group(1)
-    assert len(re.findall(r'class="navsec" role="presentation"', nav)) == 4
+    # a single grouping mechanism: app-professional.js builds the group titles at runtime
+    assert "navsec" not in nav and "navsec" not in html and "navsec" not in read("app-professional.css")
+    assert "navsec" not in read("app.js")
+    assert 'groups.forEach' in read("app-professional.js") and 'pro-nav-label' in read("app-professional.js")
     pages = re.findall(r'<a[^>]*data-p="([a-z0-9-]+)"', nav)
     assert len(pages) == 19 and len(set(pages)) == 19
     assert {"overview", "incidents", "entities", "soar", "ops", "globe", "modules", "kpi"} <= set(pages)

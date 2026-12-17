@@ -309,7 +309,6 @@ html:not([data-theme=light]) .pro-action-primary,html:not([data-theme=light]) .f
 [data-theme="light"] .grow.gf .glbl{color:#1d6b3c}
 
 /* console-ux 17/12/2026 : sections du menu, lisibilité des petites étiquettes, cibles tactiles */
-#nav .navsec{color:#aebfda;font-size:11px;padding:16px 12px 4px;}
 html .pbsev,html .sevtag,html .srcb,html .card h3 .tag,html .lrow .lt,html .wnote{font-size:11px;}
 @media(max-width:820px){html .kpi .lab,html .tag{font-size:12px;}}
 @media(pointer:coarse){html .fchip,html .tdi,html .seg button,html #netbar button,html #updbar button{min-height:44px;}}

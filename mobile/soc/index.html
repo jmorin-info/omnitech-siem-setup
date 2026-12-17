@@ -561,7 +561,6 @@
   .inc .meta a,a.gl{color:var(--cy);text-decoration:none}
   .inc .meta a:hover,a.gl:hover{text-decoration:underline}
   .opsgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
-  nav .navsec{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);padding:14px 12px 4px}
   input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--cy)!important;outline-offset:2px}
   @media (forced-colors:active){.inc,.lrow,.card{border:1px solid CanvasText}.inc,.lrow{border-left-width:5px}.sevtag{border:1px solid CanvasText}}
   @media (prefers-reduced-motion:reduce){.toast .tp{display:none}}
@@ -742,7 +741,7 @@
   html[data-theme=light] #bnav{background:rgba(255,255,255,.96)}
   html[data-theme=light] .kpitrend.kt-bad{color:#a3162a;background:#fde4e7}html[data-theme=light] .kpitrend.kt-good{color:#13805b;background:#e3f6ee}
 </style>
-<link rel="stylesheet" href="/soc/app-professional.css?v=2026121701">
+<link rel="stylesheet" href="/soc/app-professional.css?v=2026121702">
 <link rel="stylesheet" href="/soc/app-modules.css?v=2026112401">
 </head>
 <body>
@@ -796,12 +795,10 @@
   <aside>
     <div class="brand"><div class="logo">⬢</div><div><b>OMNI SOC</b><span>OMNITECH SECURITY</span></div></div>
     <nav id="nav">
-      <div class="navsec" role="presentation" data-i18n="nav_sec_watch">Surveillance</div>
       <a class="on" data-p="overview"><span class="ic"><svg class="svi"><use href="#i-grid"></use></svg></span><span data-i18n="nav_overview">Vue d'ensemble</span></a>
       <a data-p="incidents"><span class="ic"><svg class="svi"><use href="#i-alert"></use></svg></span><span data-i18n="nav_incidents">Incidents</span></a>
       <a data-p="detections"><span class="ic"><svg class="svi"><use href="#i-target"></use></svg></span><span data-i18n="nav_detections">Détections</span></a>
       <a data-p="entities"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_entities">Entités</span></a>
-      <div class="navsec" role="presentation" data-i18n="nav_sec_analyse">Analyse</div>
       <a data-p="attack"><span class="ic"><svg class="svi"><use href="#i-matrix"></use></svg></span><span data-i18n="nav_attack">ATT&CK</span></a>
       <a data-p="graph"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_graph">Graphe ATT&amp;CK</span></a>
       <a data-p="twin"><span class="ic"><svg class="svi"><use href="#i-target"></use></svg></span><span data-i18n="nav_twin">Chemins d'attaque</span></a>
@@ -809,12 +806,10 @@
       <a data-p="leaks"><span class="ic"><svg class="svi"><use href="#i-unlock"></use></svg></span><span data-i18n="nav_leaks">Fuites & Dark Web</span></a>
       <a data-p="kpi"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_kpi">Indicateurs</span></a>
       <a data-p="report"><span class="ic"><svg class="svi"><use href="#i-doc"></use></svg></span><span data-i18n="nav_report">Rapport</span></a>
-      <div class="navsec" role="presentation" data-i18n="nav_sec_estate">Parc et infrastructure</div>
       <a data-p="ems"><span class="ic"><svg class="svi"><use href="#i-cpu"></use></svg></span><span data-i18n="nav_ems">Endpoint (EMS)</span></a>
       <a data-p="network"><span class="ic"><svg class="svi"><use href="#i-network"></use></svg></span><span data-i18n="nav_network">Réseau & Infra</span></a>
       <a data-p="health"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_health">Santé & Collecte</span></a>
       <a data-p="modules"><span class="ic"><svg class="svi"><use href="#i-grid"></use></svg></span><span data-i18n="nav_modules">Environnement</span></a>
-      <div class="navsec" role="presentation" data-i18n="nav_sec_ops">Réponse et exploitation</div>
       <a data-p="soar"><span class="ic"><svg class="svi"><use href="#i-unlock"></use></svg></span><span data-i18n="nav_soar">SOAR — blocages</span></a>
       <a data-p="ops"><span class="ic"><svg class="svi"><use href="#i-pulse"></use></svg></span><span data-i18n="nav_ops">Exploitation SIEM</span></a>
       <a data-p="deploy"><span class="ic"><svg class="svi"><use href="#i-doc"></use></svg></span><span data-i18n="nav_deploy">Déploiement</span></a>
@@ -1037,7 +1032,7 @@
   </div>
 </div>
 
-<script src="/soc/app.js?v=2026121701"></script>
+<script src="/soc/app.js?v=2026121702"></script>
 <script src="/soc/app-soar.js?v=2026120701"></script>
 <script src="/soc/app-v3.js?v=2026121701"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
 <script src="/soc/app-professional.js?v=2026112401"></script>
