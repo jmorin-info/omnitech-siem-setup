@@ -114,7 +114,7 @@ The core, `Install-OmniSiem-NinjaOne.ps1`, runs these steps:
 | 0. Manifest | Downloads `SHA256SUMS` (valid HTTPS required). Installs the Beats [CA](glossary.md#ca) in the machine root store only when `KIT_INSTALL_ROOT_CA=1`, compared by thumbprint |
 | 1. Audit policy | On workstations and member servers only (never on a domain controller, where the GPO is authoritative): `audit-baseline.csv` through `auditpol`, command line in event 4688, PowerShell script block logging (4104), advanced audit policy enforced, Security log grown to `SecurityLogMB` (never shrunk) |
 | 2. Sysmon | Microsoft signature verified; configuration applied only when it changed |
-| 2b. Event logs | Grows the Sysmon log to `SysmonLogMB` (256 MB, never shrunk), enables and sizes `Microsoft-Windows-DriverFrameworks-UserMode/Operational` (disabled by default) and checks `Microsoft-Windows-Partition/Diagnostic`. Runs on every host, including domain controllers |
+| 2b. Event logs | Raises the Sysmon log to `SysmonLogMB` (256 MB, never lowered). Turns on the DriverFrameworks-UserMode log (off by default) and the Partition/Diagnostic log, and sizes both to `DeviceLogMB`. A channel that refuses the change is listed in the report and the others are still processed. Runs on every host, including domain controllers |
 | 3. Winlogbeat | Elastic signature verified; never downgraded; new configuration validated with `winlogbeat test config` before it replaces the old one (kept as `.precedent`); restart only on change. On a Veeam server, the `Veeam Backup` channel is added automatically |
 | 4. Health | Service running and a TCP connection to the SIEM on 5044 established. `winlogbeat test output` runs only as a diagnostic when no connection exists, because each test resets its connection and shows up as a drop on the SIEM |
 | 5. Inventory | Creates the daily `OMNI-Inventory` scheduled task (02:00, SYSTEM) once, and emits a first inventory only when the task or the script is new |
@@ -124,14 +124,14 @@ in the RMM).
 
 ### Collected Windows channels
 
-From `windows/winlogbeat.yml`. Every channel ignores events older than 72 hours, except the inventory (26 hours) and the channels that carry data-loss telemetry (Security, Sysmon and the two device channels), which keep 168 hours so that a laptop off the VPN for a long weekend still delivers its backlog.
+From `windows/winlogbeat.yml`. Most channels ignore events older than 72 hours. The inventory uses 26 hours. Security, Sysmon and the two device channels use 168 hours, so a laptop that was off the VPN for a long weekend still delivers its backlog.
 
 | Channel | Event IDs | Use |
 |---|---|---|
 | `Security` | `1100-1104, 4624-4799, 4868-4900, 5136-5145, 6272-6274, 6416, 7045` | Log clearing, authentication, accounts and groups, Kerberos, directory access, [AD CS](glossary.md#ad-cs) including templates, directory changes and shares, NPS, external device recognised (6416) |
 | `Microsoft-Windows-Sysmon/Operational` | all (filtering is done by the Sysmon configuration) | Process, network, registry, [LSASS](glossary.md#lsass) access, [DNS](glossary.md#dns) |
 | `Microsoft-Windows-Partition/Diagnostic` | `1006` | A disk or USB stick was connected: model, serial number, bus, capacity |
-| `Microsoft-Windows-DriverFrameworks-UserMode/Operational` | `2003, 2100, 2101, 2105, 2106` | Plug and removal of user-mode driver devices (phones, cameras, some readers); disabled by default, enabled by the installer |
+| `Microsoft-Windows-DriverFrameworks-UserMode/Operational` | `2003, 2100, 2101` | Plug and removal of user-mode driver devices (phones, cameras, some readers); disabled by default, enabled by the installer |
 | `Microsoft-Windows-PowerShell/Operational` | `4104` | Script blocks |
 | `Microsoft-Windows-Windows Defender/Operational` | `1006, 1007, 1116-1119, 5001, 5007, 5010, 5012` | Detections, protection disabled or changed |
 | `System` | `104, 1074, 6005, 6006, 6008, 7034, 7036, 7040, 7045` | Log cleared, shutdowns, service changes |
@@ -156,7 +156,7 @@ The kit reuses Sysmon, Winlogbeat and auditd; no extra agent is installed. Four 
 |---|---|---|
 | Archive creation | Sysmon event 11, rule group `dlp_archive` (`.zip .7z .rar .tar .gz .tgz .cab .iso`) | Staging of data before it leaves; the event `RuleName` field carries `dlp_archive` for filtering on the SIEM |
 | Archive noise | Sysmon exclusion rule that combines a noisy folder AND an archive extension | Browser caches, servicing, Office and OneDrive caches, agents and build tool folders are dropped for archives only; executables and scripts keep their coverage |
-| DNS names | Sysmon event 22: the broad `.microsoft.com`, `.office.com` and `.live.com` exclusions were replaced by a list of noisy sub-domains | Consumer and enterprise AI assistants, personal cloud storage and webmail resolve again with the calling process |
+| DNS names | Sysmon event 22: the broad `.microsoft.com`, `.office.com` and `.live.com` exclusions were replaced by a list of noisy sub-domains and exact hosts. Graph, Teams and web mail hosts are no longer excluded | AI assistants, personal cloud storage, webmail and Graph, Teams or web mail traffic resolve again with the calling process. Expect more DNS events; update, telemetry and CDN hosts stay excluded |
 | Devices | Security 6416, Partition/Diagnostic 1006, DriverFrameworks-UserMode | A device was plugged in, with its model and serial number |
 
 Removable-media file access (event 4663) already comes from the `Removable Storage` audit subcategory. On servers it also
@@ -168,8 +168,13 @@ clipboard event (24) stays off. Volumes come from the firewall logs instead.
 
 **Local buffer.** While the SIEM is unreachable, events stay in the Windows log and Winlogbeat resumes at its bookmark.
 Two limits apply: the log must not wrap (Sysmon is grown to 256 MB, the Security log to 2 GB) and the event must still be
-younger than `ignore_older` (168 hours for the channels above). With a split-tunnel VPN, traffic to the SIEM leaves the
-laptop only when the tunnel is up, so these two limits define how long a laptop can stay offline without data loss.
+younger than `ignore_older` (168 hours for the channels above). A laptop on a split-tunnel VPN reaches the SIEM only
+while the tunnel is up. How long it can stay offline without losing events is therefore the shorter of two limits: the
+time before the log wraps, and `ignore_older`.
+**Catch-up burst.** The first run after a deployment, or after a laptop returns, sends everything still inside the 168-hour
+window: up to a week of Security and Sysmon events per host at once, twice the former 72-hour backlog. Publish the kit wave by
+wave through the RMM instead of to the whole fleet at the same time, and watch the input rate on the SIEM between waves.
+A Group Policy that sets a smaller log size makes the installer and the policy fight on every run: set the same size in both.
 
 **Linux.** `tools/omni-v5-collecte/auditd/91-omni-dlp.rules.example` holds prepared auditd rules (mounts, udev, archive
 tools, optional directory reads). It is not loaded by default: `Deployer-auditd-omni-dlp.sh --appliquer` installs it,

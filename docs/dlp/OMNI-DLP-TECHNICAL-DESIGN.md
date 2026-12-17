@@ -7,7 +7,7 @@
 | **Audience** | Security reviewer · Platform admin · Integrator · Privacy officer |
 | **Components** | Planned: `omni-dlp-normalize`, `omni-dlp-classify`, `omni-dlp-identity`, `omni-dlp-correlate`, `omni-dlp-nextcloud`; Graylog stream `OMNI integration - DLP`; index set prefix `dlp_` |
 | **Configuration** | `/etc/omni-siem/dlp/` (see [OMNI-DLP administration](OMNI-DLP-ADMINISTRATION.md)) |
-| **Status** | Design. Nothing in this document is deployed by installing the repository; the module is opt-in and not yet delivered. |
+| **Status** | Design. The module is opt-in and not delivered. Installing the repository deploys nothing, but the endpoint kit changes described in [the agent kit](../agent-kit.md) take effect as soon as the kit is published (step 2 of the delivery plan). |
 
 ## Contents
 
@@ -33,7 +33,7 @@ Data-leakage prevention ([DLP](../glossary.md#dlp)) products usually inspect con
 
 It reuses what the platform already collects (endpoint telemetry, file-server audit, collaboration-platform audit, web-application-firewall logs, firewall sessions), adds a small set of normalization, classification, identity and correlation components, and keeps the result in an isolated index. Analysts read it in the SOC console. Nothing else in the platform consumes it.
 
-The central design choice is the **evidence level**. Every event states how strong the proof is (connection, transfer, file associated, content observed) and how it was obtained (observed, correlated, probable, hypothesis). The confidence score cannot exceed what the evidence allows, so a plausible story built on timing alone never reads as proof.
+The central design choice is the **evidence level**. Every event states how strong the proof is (connection, transfer, file associated, content observed) and how it was obtained (observed, correlated, probable, hypothesis). The score can never be higher than the evidence allows, so two events that merely happen close together are never presented as proof.
 
 ## Goals and non-goals
 
@@ -141,14 +141,14 @@ No new agent is installed on any endpoint. Each source already exists or needs a
 
 | Source | What it provides | What is missing today | Source type |
 |---|---|---|---|
-| Windows endpoints | Process creation (archive tools, sync clients, tunnel clients), DNS queries with the querying process, audit of writes to removable storage, service stops, audit-policy changes. | Archive file creation is not logged; device insertion events are produced but filtered; the browser network connections are not logged and no byte count exists. | `endpoint` |
+| Windows endpoints | Process creation (archive tools, sync clients, tunnel clients), DNS queries with the querying process, audit of writes to removable storage, service stops, audit-policy changes. | Not logged yet: archive creation and device insertion (both prepared in the endpoint kit, not yet deployed). Browser connections are deliberately not logged, and Sysmon never reports a byte count. | `endpoint` |
 | Linux hosts | Forwarded system and audit logs. | Audit rules for mounts and watched folders must be added. Linux is a later increment. | `endpoint` |
 | File servers (SMB) | Share connections (source address, account); file reads where an audit rule exists. | File-level audit is enabled only on decoy files; share-detail success auditing is off; no byte count exists in any SMB audit event. Replicas of a share must be audited too, because users read the replica nearest to them. | `file_server` |
 | SharePoint and OneDrive | Downloads, full synchronizations, sharing and link events from the Management Activity API, already collected. | Site, file name and user-agent fields are not extracted; the company-link operation is dropped; events arrive with a median delay of about 85 minutes and up to about 4 h 40. | `sharepoint`, `onedrive` |
 | Collaboration-platform assistant | Interaction metadata: application, context and referenced resources. Never the prompt. | Same latency as the audit stream. | `m365_co\u0070ilot` |
 | Nextcloud | Request counts and bytes for downloads and public links from the web-application-firewall logs; file, share and public-link events from the application audit app once enabled and forwarded; current shares from the sharing API read with a read-only service account. | The audit app state and the service account are to be verified on the host. | `nextcloud` |
-| Directory | Group-membership additions (security events for global, local and universal groups), already collected from the domain controllers: who was granted access to a share through a group, by whom and when. | The mapping from group to classified share is site data. File-server permission-change events are not usable (they number in the millions per week and are dominated by endpoint noise). | `directory` |
-| Firewall | Session records with the SNI host name and the bytes sent, for traffic that crosses it. Certificate inspection only: no URL, no file name, no content. | Hosts on a split-tunnel VPN away from the site do not cross it. The firewall `user` field is not reliable and is not used. | `network` |
+| Directory | Group-membership additions (security events for global, local and universal groups), already collected from the domain controllers: who was granted access to a share through a group, by whom and when. | The mapping from group to classified share is site data. The share-wide permission audit (millions of events per week, dominated by endpoint noise) is not used. A targeted 4670 on the monitored folders is available once the SACL exists (see [file-server collection](collection-file-servers.md)) but is not wired to a rule in V1. | `directory` |
+| Firewall | Session records with the SNI host name and the bytes sent, for traffic that crosses it. Host name inspection only: no URL, no file name, no content. | Hosts on a split-tunnel VPN away from the site do not cross it. The firewall `user` field is not reliable and is not used. | `network` |
 
 > [!NOTE]
 > The `dlp_source_type` value for the assistant source is written with a Unicode escape in the JSON files of this repository (`m365_co\u0070ilot` decodes to the contract value) because the repository's commit hook rejects the product name as a plain word.
@@ -195,7 +195,7 @@ Firewall and DNS telemetry knows addresses and hosts; the collaboration platform
 | Address | The existing DHCP attribution lookup (lease valid at the event time) | Host |
 | Cloud context | Sign-in events already collected (address, country, device) | Identity: shown in the account view as context, never scored by DLP |
 
-**Reuse, not a second model.** The SOC console already has an entity model that merges detections, cloud sign-ins and failed logons: the identity-key normalization, the linked-accounts lookup and the unified entity timeline in the console backend. DLP calls the same normalization so that "alice", "CORP\alice", "alice@corp.example" and an administrator variant of the same person resolve exactly as they do elsewhere, and extends it with the mail aliases and the host sessions above. DLP only *reads* those platform indices for identity and sign-in context; its own events stay in the `dlp_` index set.
+**Reuse, not a second model.** The SOC console already has an entity model that merges detections, cloud sign-ins and failed logons: the identity-key normalization, the linked-accounts lookup and the unified entity timeline in the console backend. DLP reuses the console's identity code, so "alice", "CORP\alice", "alice@corp.example" and the administrator account of the same person already resolve to one identity. DLP adds only the mail aliases and the host sessions described above. DLP only *reads* those platform indices for identity and sign-in context; its own events stay in the `dlp_` index set.
 
 For an event at time *t* the table returns the host and the users with an open session on it at *t*. One user gives `dlp_attribution = deterministic`. Several concurrent users (terminal servers, shared hosts) give `ambiguous`. No session gives `unknown`. SIDs and object identifiers stay in the identity map; they are never written to events. The map holds no more history than the raw-event retention and is never used for any purpose other than attribution inside the DLP module.
 
@@ -297,10 +297,10 @@ The only way to reach an observed N3 for uploads to web services is an administe
 | SMB audit events carry no byte count. | "Download" means "files read", counted. | Thresholds are file counts; text and views never claim a volume. |
 | Collaboration-platform audit latency (median about 85 minutes, up to about 4 h 40). | A chain looks incomplete for hours. | Late re-correlation over a six-hour horizon; versioned events. |
 | Read auditing on file servers exists only on decoy files today. | Rules DLP-007, 008 and 013 cannot fire until audit rules are added. | `after-collection-change` availability; a pilot with a volume measurement precedes any wider audit. |
-| File-server deletions and permission changes are audited only where a rule exists, and permission-change events are unusable at volume. | "Files deleted by this account" is complete on the collaboration platform and partial on file servers; "rights granted" on file servers is answered through directory group membership only. | Delete audit on a few chosen folders after a volume pilot; group-membership rule DLP-037 with a site mapping from group to share. |
+| File-server deletions and permission changes are audited only where a rule exists; the share-wide permission audit is unusable at volume, and the targeted 4670 on monitored folders is not wired to a rule in V1. | "Files deleted by this account" is complete on the collaboration platform and partial on file servers; "rights granted" on file servers is answered through directory group membership only. | Delete audit on a few chosen folders after a volume pilot; group-membership rule DLP-037 with a site mapping from group to share. |
 | Replicated shares. | Users read the replica nearest to them. | Replica servers are declared in `sources.file_server.hosts`. |
-| Certificate inspection only on the firewall. | Host name and bytes, never a URL or file name. | Evidence ceilings as above. |
-| Archive creation is not logged. | An archive stage is inferred from the process alone. | The archive stage scores lower than a file-creation event would. |
+| Host name inspection only on the firewall. | Host name and bytes, never a URL or file name. | Evidence ceilings as above. |
+| Archive creation is not logged yet (the endpoint kit prepares it, not yet deployed). | An archive stage is inferred from the process alone. | The process-only inference is a weaker signal, noted in the score breakdown. |
 
 ## Confidence model
 
@@ -339,7 +339,7 @@ confidence  = clamp(raw, 0, ceiling)
 | Acting user belongs to an administrator or operator group declared in the site configuration | -10 |
 | A source needed by the rule was silent during the window | -10 |
 
-Rules that have no destination (deletion, sharing, rights) use the same components, with `target_exposure` standing in for `destination_contact` and `destination_policy`, and with the evidence level "object identified" (N3) because the source names the file or the group directly.
+Rules that have no destination (deletion, sharing, rights) use the same components, with `target_exposure` standing in for `destination_contact` and `destination_policy`, and with evidence level N3 (the source names the file or the group directly).
 
 ### Ceilings
 
@@ -425,7 +425,7 @@ The size match is a strong hint but still a coincidence of time and size, so the
 
 ## Rule catalogue
 
-The catalogue is a versioned data file, [rules-catalogue.json](rules-catalogue.json), validated by [rules-catalogue.schema.json](schema/rules-catalogue.schema.json). For each of the 37 rules (DLP-001 to DLP-032 as specified, plus DLP-033 to DLP-037 for deletion, sharing and rights) it declares the id and title, category, required sources, signals, window, parameterized thresholds with a cautious default, the adaptive threshold, exception kinds, the highest evidence level and observation class, severity (INFO and ELEVE only), MITRE ATT&CK techniques, and availability. All rules start in burn-in ([glossary](../glossary.md#burn-in)). Titles start with `DLP - ` and name no vendor; the three AI catalogue slots (DLP-023 to DLP-025) take a provider identifier from the destination catalogue.
+The catalogue is a versioned data file, [rules-catalogue.json](rules-catalogue.json), validated by [rules-catalogue.schema.json](schema/rules-catalogue.schema.json). The catalogue holds 37 rules: DLP-001 to DLP-032 as specified, and DLP-033 to DLP-037 for deletion, sharing and rights. Each rule declares: id, title and category; required sources and signals; window; thresholds with cautious defaults and an optional adaptive threshold; allowed exception kinds; the highest evidence level and observation class; severity (INFO or ELEVE); MITRE ATT&CK techniques; availability. All rules start in burn-in ([glossary](../glossary.md#burn-in)). Titles start with `DLP - ` and name no vendor; the three AI catalogue slots (DLP-023 to DLP-025) take a provider identifier from the destination catalogue.
 
 Availability values: `now` (data is already collected), `after-collection-change` (a logging, audit or collector change is needed first), `needs-extension` (reliable only with the optional browser extension), `not-feasible-v1`. No rule is `not-feasible-v1`: what V1 cannot do, content observation, is expressed through the evidence ceilings.
 
@@ -453,9 +453,9 @@ Availability values: `now` (data is already collected), `after-collection-change
 | DLP-020 | Unusual external sharing on Nextcloud | share | after-collection-change | n3_file_associated | observed | ELEVE |
 | DLP-021 | File server access, compression and external transfer chain | archive | after-collection-change | n3_file_associated | probable | ELEVE |
 | DLP-022 | Collaboration platform download, synchronization and personal cloud chain | sync | after-collection-change | n3_file_associated | probable | ELEVE |
-| DLP-023 | Confidential document associated with a transfer to AI provider (catalogue slot) | ai_transfer | now | n3_file_associated | probable | ELEVE |
-| DLP-024 | Confidential document associated with a transfer to AI provider (catalogue slot) | ai_transfer | now | n3_file_associated | probable | ELEVE |
-| DLP-025 | Confidential document associated with a transfer to AI provider (catalogue slot) | ai_transfer | now | n3_file_associated | probable | ELEVE |
+| DLP-023 | Confidential document associated with a transfer to AI provider (catalogue slot) A | ai_transfer | now | n3_file_associated | probable | ELEVE |
+| DLP-024 | Confidential document associated with a transfer to AI provider (catalogue slot) B | ai_transfer | now | n3_file_associated | probable | ELEVE |
+| DLP-025 | Confidential document associated with a transfer to AI provider (catalogue slot) C | ai_transfer | now | n3_file_associated | probable | ELEVE |
 | DLP-026 | Source code associated with a transfer to an AI service | ai_transfer | needs-extension | n3_file_associated | probable | ELEVE |
 | DLP-027 | AI service in use that policy does not authorize | ai_usage | now | n1_connection | observed | INFO |
 | DLP-028 | Unusual AI service activity | ai_usage | now | n1_connection | observed | INFO |
@@ -565,6 +565,9 @@ Proposed retention defaults, pending the impact assessment: raw events 90 days, 
 ## Related
 
 - [OMNI-DLP administration](OMNI-DLP-ADMINISTRATION.md)
+- [File-server collection](collection-file-servers.md)
+- [Microsoft 365 collection](collection-microsoft-365.md)
+- [Nextcloud collection](collection-nextcloud.md)
 - [Architecture](../architecture.md)
 - [Detections](../detections.md)
 - [Security model](../security-model.md)

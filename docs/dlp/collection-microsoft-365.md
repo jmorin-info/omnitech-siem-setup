@@ -30,9 +30,8 @@
 ## Overview
 
 Cloud file activity is a common exfiltration path: a bulk download, a sync of a whole library, or a sharing link that reaches an
-outside party. Microsoft 365 already records these actions in its unified audit log, and the collector already reads that log. This
-change enriches the records it forwards instead of adding a second connector, so there is one credential, one cursor and one place
-to review.
+outside party. Microsoft 365 already records these actions in its unified audit log, and the existing collector already reads it. The collector
+now adds file and sharing details to each record, so there is no second connector: one credential, one cursor, one place to review.
 
 The collector forwards **metadata only**. File contents are never fetched. For assistant interaction records it keeps the surrounding
 context (host application, referenced resources, message count) and drops everything else, including any text of requests or answers.
@@ -139,7 +138,7 @@ Suggested lookup columns: `upn`, `sam_account_name`, `smtp_aliases`, `sync_ancho
 
 ## Assistant interaction records
 
-Interaction records arrive in `Audit.General` with a nested data object. The collector builds the operation and key names from parts, so the public repository stays generic (see the repository tooling rules); the behavior is identical to using the literal names.
+Interaction records arrive in `Audit.General` with a nested data object. The collector builds the operation and key names from parts of the string, so the commit hook that blocks vendor names does not reject the file. The behavior is the same as with the full names.
 
 Kept (context only):
 
@@ -166,10 +165,13 @@ The collector stays source-specific and keeps its `m365_*` vocabulary. The mappi
 
 | Collector field | Normalized field |
 |---|---|
-| `m365_activity_class` = `download` / `sync` / `file_access` / `share` | `dlp_category` with the same value |
+| `m365_activity_class` = `download` / `sync` / `file_access` / `share` | `dlp_category` with the same value (except the permission operations below) |
+| `m365_activity_class` = `delete` | `dlp_category` = `delete` |
+| Operations `SharingInheritanceBroken`, `AddedToGroup`, `RemovedFromGroup`, `SharingRevoked` (class `share`) | `dlp_category` = `permission_change`; the other `share` operations stay `share` |
+| `m365_activity_class` = `mail_delete` | not projected |
 | `m365_activity_class` = `ai_interaction` | `dlp_category` = `ai_usage` |
 | `m365_workload` | `dlp_source_type` (`sharepoint`, `onedrive`; assistant records use the dedicated assistant source type) |
-| `m365_file_name`, `m365_site_url` | `file_name`, `file_path` |
+| `m365_file_name`, `m365_site_url` | `file_name`, `file_path` (a path field: the normalizer keeps the site path, not the full URL) |
 | `src_ip` (client address) | kept as a source attribute only |
 
 > [!IMPORTANT]
@@ -181,7 +183,17 @@ Plain downloads and accesses are by far the most frequent operations, so every a
 
 Each enriched file record adds roughly 250 to 350 bytes of JSON (about a dozen short keys). For a tenant that produces several hundred thousand file records per week, plan for a few hundred megabytes of extra raw data per week before index compression, and about a dozen new fields in the M365 index set. Measure the real figure after deployment with the index size of the M365 index set over one week.
 
-A download is not always a person downloading. To separate human downloads from background traffic, combine `m365_client_kind`, `m365_app_name` and `m365_event_source`: sync clients report as `sync_client` and use the dedicated sync operations, desktop application fetches report as `office_client` or a named application, scheduled jobs report as `service` or `api_client`, and a browser download by a person reports as `browser`. The classification is a heuristic on the user agent: validate the split on a one-hour sample before writing any threshold.
+A download is not always a person downloading. To separate human downloads from background traffic, combine `m365_client_kind`, `m365_app_name` and `m365_event_source`:
+
+| `m365_client_kind` | What it usually is |
+|---|---|
+| `sync_client` | The sync client, which uses the dedicated sync operations |
+| `office_client` | A desktop application fetch, or a named application |
+| `service`, `api_client` | Scheduled jobs and scripts |
+| `browser` | A download by a person in a browser |
+
+The classification is a heuristic on the user agent: validate the split on a one-hour sample before writing any threshold.
+
 ## Licenses and application permissions
 
 | Need | Requirement |
@@ -209,7 +221,7 @@ Find downloads with their new context in the console search or Graylog:
 event_source:m365 AND m365_activity_class:download AND m365_file_ext:xlsx
 ```
 
-Roll back by reinstalling the previous collector from the repository history (`git log -- deploye/sbin/omni-m365-activity`) and restarting nothing: the timer starts a fresh process every 10 minutes.
+To roll back, reinstall the previous collector from the repository history (`git log -- deploye/sbin/omni-m365-activity`). Do not restart anything: the timer starts a new process every 10 minutes.
 
 ## Troubleshooting
 

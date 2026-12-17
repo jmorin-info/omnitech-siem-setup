@@ -176,7 +176,7 @@ firewalls, with expiry, exclusions and a size limit.
 
 <a id="evidence-level"></a>**Evidence level (N1 to N4)**: how strong the proof of a data movement is: N1 connection, N2 transfer volume, N3 file associated, N4 content observed (not reachable without TLS inspection).
 
-<a id="sni"></a>**SNI**: Server Name Indication, the host name a client sends in the TLS handshake. A firewall using certificate inspection sees it, but not the URL or the content.
+<a id="sni"></a>**SNI**: Server Name Indication, the host name a client sends at the start of a TLS connection. A firewall that logs sessions can read it without decrypting anything, but it never sees the URL or the content.
 
 <a id="sacl"></a>**SACL**: System Access Control List, the part of a Windows security descriptor that defines which accesses to a file are audited.
 

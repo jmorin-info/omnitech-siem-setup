@@ -4,7 +4,7 @@
 
 <p align="center">
   <img alt="Documentation" src="https://img.shields.io/badge/docs-English-00E5A0?style=flat-square&labelColor=0A0F1C">
-  <img alt="Pages" src="https://img.shields.io/badge/guides-23-22D3EE?style=flat-square&labelColor=0A0F1C">
+  <img alt="Pages" src="https://img.shields.io/badge/guides-26-22D3EE?style=flat-square&labelColor=0A0F1C">
   <img alt="Diagrams" src="https://img.shields.io/badge/diagrams-Mermaid-A78BFA?style=flat-square&labelColor=0A0F1C">
 </p>
 
@@ -71,6 +71,9 @@
 |---|---|---|---|
 | 22 | [OMNI-DLP technical design](dlp/OMNI-DLP-TECHNICAL-DESIGN.md) | Detection-only architecture, evidence levels, confidence model, rule catalogue, passive guarantee, ISO 27001 mapping | Security reviewer · Integrator · Privacy officer |
 | 23 | [OMNI-DLP administration](dlp/OMNI-DLP-ADMINISTRATION.md) | Site files, destination catalogue, classification, exceptions, thresholds, roles, retention, rollback | Platform admin · Integrator |
+| 24 | [File-server collection](dlp/collection-file-servers.md) | Audit of a few sensitive folders on Windows file servers, sizing, SACL, rollback | Platform admin · Windows admin |
+| 25 | [Microsoft 365 collection](dlp/collection-microsoft-365.md) | SharePoint, OneDrive and assistant-interaction metadata, volume, licenses, permissions | Platform admin · M365 admin |
+| 26 | [Nextcloud collection](dlp/collection-nextcloud.md) | Reverse-proxy logs and the optional audit app | Platform admin |
 
 ### Reference
 

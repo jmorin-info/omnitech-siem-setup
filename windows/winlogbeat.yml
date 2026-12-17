@@ -40,7 +40,7 @@ winlogbeat.event_logs:
   # Kernel-PnP/Configuration 400/410 : volontairement non collecte (se declenche pour tout materiel interne a
   # chaque demarrage ou accueil de station) ; 6416 et 1006 donnent le meme signal avec moins de bruit.
   - name: Microsoft-Windows-DriverFrameworks-UserMode/Operational
-    event_id: 2003, 2100, 2101, 2105, 2106
+    event_id: 2003, 2100, 2101
     ignore_older: 168h
 
   # --- PowerShell : script blocks (4104) ---------------------------------------

@@ -12,7 +12,7 @@ Seven work streams delivered together: platform, detections, dashboards, SOC con
 compatibility, and repository with documentation.
 
 ### Added
-- **OMNI-DLP architecture** (design only, nothing deployed): reference design for a detection-only data-leakage layer (evidence levels N1 to N4, confidence model, passive guarantee, ISO 27001 A.8.12 mapping), the rule catalogue DLP-001 to DLP-037 (deletion, sharing and rights included) and JSON Schemas for the catalogue, the event, the destination catalogue, classification, exceptions and site configuration, with offline tests. Documentation: `docs/dlp/OMNI-DLP-TECHNICAL-DESIGN.md`, `docs/dlp/OMNI-DLP-ADMINISTRATION.md`.
+- **OMNI-DLP architecture** (design only, nothing deployed). A reference design for detection-only data-leakage monitoring: evidence levels N1-N4, a confidence model, a passive guarantee and an ISO 27001 A.8.12 mapping. It comes with the rule catalogue (DLP-001 to DLP-037), JSON Schemas for the catalogue, events, destinations, classification, exceptions and site configuration, and offline tests. See `docs/dlp/OMNI-DLP-TECHNICAL-DESIGN.md` and `docs/dlp/OMNI-DLP-ADMINISTRATION.md`.
 - **Response and interactions** (`omni-v5-reponse` 2.0, simulation only): eight playbooks on three levels (verify,
   reversible containment, strong containment) linked to the oms-xdr rules, one-click approval from the console with
   separation of duties, temporary actions with automatic undo or reminder, user confirmation "was this you?" with
@@ -49,6 +49,8 @@ compatibility, and repository with documentation.
 - `tools/ponctuel/oms-regroupe-index-20261114.py`: one-off index-set regrouping tool, dry-run by default.
 
 ### Changed
+- **Endpoint kit** (takes effect when the kit is published, unlike the OMNI-DLP entry above): Security, Sysmon and the two device channels keep 168 hours of backlog (`ignore_older`), the Sysmon log is raised to `SysmonLogMB`, the DriverFrameworks-UserMode and Partition/Diagnostic logs are turned on and sized (`DeviceLogMB`), a Sysmon archive-creation group, narrower DNS exclusions (Graph, Teams and web mail hosts visible again) and device events 6416 and 1006 are added. A fresh install sends a one-time catch-up burst: publish wave by wave. See `docs/agent-kit.md`.
+- **Microsoft 365 activity collector**: timestamps without a suffix are read as UTC, guest accounts (`#ext#`) count as external, a malformed record is skipped instead of stopping the run, and a blob is marked as seen only after it was read and sent.
 - **Platform**: `best_compression` index templates for the largest index sets (FortiGate, Windows Security, Sysmon,
   other Windows logs; effective at the next rotation); `omni-m365-fetch` retries GELF sends and transient Graph
   errors; `omni-source-watchdog` gets a longer timeout and one retry.

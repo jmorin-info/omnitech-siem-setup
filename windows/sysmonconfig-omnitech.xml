@@ -123,12 +123,12 @@
     </RuleGroup>
 
     <!-- EID 11 : bruit connu des archives (dossiers systeme, navigateurs, agents, et outils de build/dev : tar.exe y est lance ~1 600 fois/jour sur le parc par des automatismes). Une regle ET (chemin bruyant ET extension d'archive) :
-         seules les archives de ces dossiers sont ecartees, les .exe/.dll/.ps1... gardent leur couverture. -->
+         seules les archives de ces dossiers sont ecartees, les .exe/.dll/.ps1... gardent leur couverture (l'extension est testee en fin de nom : "end with any"). -->
     <RuleGroup name="" groupRelation="or">
       <FileCreate onmatch="exclude">
         <Rule name="" groupRelation="and">
           <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
-          <TargetFilename condition="contains any">.zip;.7z;.rar;.tar;.gz;.tgz;.cab;.iso</TargetFilename>
+          <TargetFilename condition="end with any">.zip;.7z;.rar;.tar;.gz;.tgz;.cab;.iso</TargetFilename>
         </Rule>
       </FileCreate>
     </RuleGroup>
@@ -173,7 +173,8 @@
 
     <!-- EID 22 : requetes DNS, domaines tres frequents exclus. Les exclusions larges (.microsoft.com, .office.com,
          .live.com) ont ete remplacees par des sous-domaines precis : assistants IA grand public ou M365 et
-         stockage personnel (OneDrive perso, webmail) redeviennent visibles avec le processus emetteur. -->
+         stockage personnel (OneDrive perso, webmail) redeviennent visibles avec le processus emetteur (y compris Graph, Teams et OWA : volume DNS a surveiller
+         apres publication). -->
     <RuleGroup name="" groupRelation="or">
       <DnsQuery onmatch="exclude">
         <QueryName condition="end with">.omnitech.security</QueryName>
@@ -191,15 +192,15 @@
         <QueryName condition="end with">.officecdn.microsoft.com</QueryName>
         <QueryName condition="end with">.officeclient.microsoft.com</QueryName>
         <QueryName condition="end with">.smartscreen.microsoft.com</QueryName>
-        <QueryName condition="end with">smartscreen-prod.microsoft.com</QueryName>
-        <QueryName condition="end with">crl.microsoft.com</QueryName>
-        <QueryName condition="end with">teams.microsoft.com</QueryName>
-        <QueryName condition="end with">graph.microsoft.com</QueryName>
-        <!-- Office et OneDrive client : hotes tres bavards ; les autres noms office.com / live.com restent visibles -->
-        <QueryName condition="end with">outlook.office.com</QueryName>
+        <QueryName condition="is">smartscreen-prod.microsoft.com</QueryName>
+        <QueryName condition="is">crl.microsoft.com</QueryName>
+        <!-- Office et OneDrive client : hotes tres bavards ; les autres noms office.com / live.com restent visibles.
+             Les hotes exacts sont ecrits avec la condition "is" (un suffixe sans point initial attraperait aussi xgraph.microsoft.com).
+             graph.microsoft.com, teams.microsoft.com et outlook.office.com ne sont PAS exclus : ce sont des canaux de sortie
+             (envoi par Graph, webmail, stockage) et le processus emetteur doit rester visible. -->
         <QueryName condition="end with">.config.office.com</QueryName>
-        <QueryName condition="end with">ecs.office.com</QueryName>
-        <QueryName condition="end with">g.live.com</QueryName>
+        <QueryName condition="is">ecs.office.com</QueryName>
+        <QueryName condition="is">g.live.com</QueryName>
         <QueryName condition="end with">.officeapps.live.com</QueryName>
         <QueryName condition="end with">.eset.com</QueryName>
         <QueryName condition="end with">.in-addr.arpa</QueryName>

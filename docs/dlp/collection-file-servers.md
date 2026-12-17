@@ -155,7 +155,9 @@ Deletions add to the count: office applications save by renaming and deleting, s
 Example: a 2 GB Security log holding 1.4 million records spanning 2.9 days gives about 490 000 events per day
 and a local buffer of about 2.9 days. A few thousand extra 4663 per day change that by about 1 percent, but a
 folder tree with 600 open handles could add tens of thousands per day, which is why such trees are left out of
-a pilot. If the buffer is shorter than the forwarder's `ignore_older` window, raise the log size.
+a pilot. The effective buffer is the smaller of the log capacity and the forwarder's `ignore_older` window (168 hours).
+With 490 000 events a day, a 2 GB log keeps about 2.9 days; raise `SecurityLogMB` on busy file servers only if you need a
+longer outage tolerance (about 5 GB for 7 days). The 2 GB default is sized for endpoints, not for busy servers.
 
 Run a 48-hour pilot, then count 4663 per root folder and per account before widening the scope:
 
@@ -172,11 +174,14 @@ Invoke-Command -ComputerName fs01 -ScriptBlock {
 
 1. **Enable the audit sub-category** on the file servers only, by Group Policy, never by local `auditpol`
    (see [Pitfalls](#pitfalls)). In the advanced audit policy set *Object Access > Audit File System* to
-   **Success**. Keep *Audit Detailed File Share* at **Failure** only.
+   **Success**. Keep *Audit Detailed File Share* at **Failure** only. For permission changes (4670) also set
+   *Policy Change > Audit Authorization Policy Change* to **Success**: the endpoint baseline sets it, but file
+   servers are managed by Group Policy and do not receive the baseline.
 2. **Check the effective policy** on each server:
 
    ```powershell
    auditpol /get /subcategory:"{0CCE921D-69AE-11D9-BED3-505054503030}" /r
+   auditpol /get /subcategory:"{0CCE9231-69AE-11D9-BED3-505054503030}" /r   # Authorization Policy Change, needed for 4670
    ```
 
 3. **Export the current SACL** of every folder before touching it. This is the rollback state:
@@ -260,6 +265,7 @@ replica with `Get-Acl -Audit` instead of assuming it.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | No 4663 although the SACL exists | *Audit File System* is off or was reset | Check `auditpol` and event 4719; remove the competing `auditpol /restore` |
+| 4670 never appears although 4663 does | *Audit Authorization Policy Change* is off on the file server | Enable it by Group Policy and check it with the second `auditpol` command above |
 | Gap in 4663 at the same hour every day | Scheduled baseline restore (see Pitfalls) | Disable the audit step of the installer on file servers |
 | Flood of 4663 from the machine account | Audited principal is Everyone | Audit Domain Users, or keep the DFS-R drop rule |
 | 4663 with a device path tagged as sensitive | Old pipeline revision | Apply the revised `59-file-audit.sh` |

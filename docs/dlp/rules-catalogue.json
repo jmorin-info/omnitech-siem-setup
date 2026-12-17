@@ -169,7 +169,7 @@
         "T1200"
       ],
       "availability": "after-collection-change",
-      "availability_note": "Device insertion events are produced but filtered by the endpoint forwarder, and the partition diagnostic channel is not collected.",
+      "availability_note": "The endpoint kit prepares the device events (Security 6416, the partition diagnostic channel and the driver-framework channel) but is not yet deployed; until it is published they are not collected.",
       "delivery": [
         "endpoint-tuning"
       ],
@@ -501,7 +501,7 @@
         "T1560.001"
       ],
       "availability": "now",
-      "availability_note": "Archive creation is not logged yet; the process signal alone is the V1 basis. Standalone this rule is informational; it gains weight as a stage of a chain.",
+      "availability_note": "Archive creation is prepared in the endpoint kit (Sysmon file creation) but not yet deployed; until then the process signal alone is the V1 basis. Standalone this rule is informational; it gains weight as a stage of a chain.",
       "delivery": [
         "endpoint-tuning",
         "correlation-engine"
@@ -1849,7 +1849,7 @@
     },
     {
       "id": "DLP-023",
-      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot)",
+      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot) A",
       "category": "ai_transfer",
       "description": "A classified file is read or downloaded, then bytes are sent to the AI provider assigned to slot A. The provider is a catalogue identifier set in the site configuration; the slot is idle while no provider is assigned.",
       "sources_required": [
@@ -1960,7 +1960,7 @@
     },
     {
       "id": "DLP-024",
-      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot)",
+      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot) B",
       "category": "ai_transfer",
       "description": "A classified file is read or downloaded, then bytes are sent to the AI provider assigned to slot B. The provider is a catalogue identifier set in the site configuration; the slot is idle while no provider is assigned.",
       "sources_required": [
@@ -2071,7 +2071,7 @@
     },
     {
       "id": "DLP-025",
-      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot)",
+      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot) C",
       "category": "ai_transfer",
       "description": "A classified file is read or downloaded, then bytes are sent to the AI provider assigned to slot C. The provider is a catalogue identifier set in the site configuration; the slot is idle while no provider is assigned.",
       "sources_required": [

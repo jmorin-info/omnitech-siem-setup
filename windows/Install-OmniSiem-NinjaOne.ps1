@@ -290,15 +290,17 @@ try {
 # partage), les evenements restent dans le journal Windows ; Winlogbeat reprend a
 # son signet. Un journal circulaire trop petit ecrase les plus anciens avant l'envoi.
 # Les tailles sont augmentees, jamais reduites (une GPO ou un administrateur a pu
-# fixer plus grand). DriverFrameworks-UserMode est desactive par defaut : active ici.
+# fixer plus grand). DriverFrameworks-UserMode est desactive par defaut, Partition/Diagnostic peut l'etre
+# (serveurs, GPO) : les deux sont actives ici (sans effet s'ils le sont deja).
 try {
   $LogPlan = @(
     @{ Name = "Microsoft-Windows-Sysmon/Operational";                         MB = $SysmonLogMB; Enable = $false },
     @{ Name = "Microsoft-Windows-DriverFrameworks-UserMode/Operational";      MB = $DeviceLogMB; Enable = $true  },
-    @{ Name = "Microsoft-Windows-Partition/Diagnostic";                       MB = $DeviceLogMB; Enable = $false }
+    @{ Name = "Microsoft-Windows-Partition/Diagnostic";                       MB = $DeviceLogMB; Enable = $true  }
   )
   $LogTodo = @()
   $LogDone = @()
+  $LogErr = @()
   foreach ($c in $LogPlan) {
     $lg = Get-WinEvent -ListLog $c.Name -ErrorAction SilentlyContinue
     if (-not $lg) { continue }
@@ -308,18 +310,21 @@ try {
     if ($needSize) { $LogTodo += ("{0} -> {1} Mo" -f $c.Name.Split("/")[0].Replace("Microsoft-Windows-", ""), $c.MB) }
     if ($needEnable) { $LogTodo += ("{0} active" -f $c.Name.Split("/")[0].Replace("Microsoft-Windows-", "")) }
     if ($Simulation) { continue }
+    # Un echec sur un journal (taille figee par GPO, par exemple) ne bloque pas les suivants.
     if ($needSize) {
       & wevtutil.exe sl $c.Name /ms:$want 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw "wevtutil sl $($c.Name) /ms KO ($LASTEXITCODE)" }
+      if ($LASTEXITCODE -ne 0) { $LogErr += ("{0} taille ({1})" -f $c.Name.Split("/")[0].Replace("Microsoft-Windows-", ""), $LASTEXITCODE) }
     }
     if ($needEnable) {
       & wevtutil.exe sl $c.Name /e:true 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw "wevtutil sl $($c.Name) /e KO ($LASTEXITCODE)" }
+      if ($LASTEXITCODE -ne 0) { $LogErr += ("{0} activation ({1})" -f $c.Name.Split("/")[0].Replace("Microsoft-Windows-", ""), $LASTEXITCODE) }
     }
   }
   if ($Simulation) {
     if ($LogTodo.Count) { $Report["Journaux"] = "OK serait modifie : " + ($LogTodo -join ", ") }
     else { $Report["Journaux"] = "OK tailles et canaux deja conformes" }
+  } elseif ($LogErr.Count) {
+    $Report["Journaux"] = "KO journaux en echec : " + ($LogErr -join ", ")
   } else {
     if ($LogTodo.Count) { $Report["Journaux"] = "OK modifie : " + ($LogTodo -join ", ") }
     else { $Report["Journaux"] = "OK tailles et canaux deja conformes" }
