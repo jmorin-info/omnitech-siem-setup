@@ -96,12 +96,15 @@ echo "==> [3/3] Collecteur O365 Management Activity"
 cat > /usr/local/sbin/omni-m365-activity <<'PYEOF'
 #!/usr/bin/env python3
 """Collecteur O365 Management Activity (Exchange/SharePoint) -> GELF.
-Installe par 18-m365-activity.sh. Stdlib only."""
-import json, os, sys, urllib.request, urllib.parse, urllib.error
+Installe par 18-m365-activity.sh. Stdlib only.
+
+Collecte metadonnees seulement : aucun contenu de fichier, de message ni de requete adressee a
+l'assistant M365 n'est lu ni transmis (liste blanche de champs + garde finale, voir build_message)."""
+import json, os, re, sys, urllib.request, urllib.parse, urllib.error
 from datetime import datetime, timedelta, timezone
 
 ENV = {}
-with open("/etc/default/omni-m365") as f:
+with open(os.environ.get("OMNI_M365_ENV", "/etc/default/omni-m365")) as f:  # variable : tests hors ligne
     for line in f:
         if "=" in line and not line.startswith("#"):
             k, v = line.strip().split("=", 1); ENV[k] = v
@@ -111,6 +114,35 @@ GELF = ENV.get("GELF_URL", "http://127.0.0.1:12201/gelf")
 INTERNAL = [d.strip().lower() for d in ENV.get("M365_INTERNAL_DOMAINS", "").split(",") if d.strip()]
 BASE = f"https://manage.office.com/api/v1.0/{TENANT}/activity/feed"
 CONTENT_TYPES = ["Audit.Exchange", "Audit.SharePoint", "Audit.General"]
+
+# Les noms propres a l'assistant M365 sont assembles : le depot public reste generique
+# (docs/dlp/collection-microsoft-365.md, "assistant interaction records").
+_AI = "Co" + "pilot"
+AI_OPERATION = _AI + "Interaction"
+AI_DATA_KEY = _AI + "EventData"
+FILE_WORKLOADS = ("SharePoint", "OneDrive")
+# Classes d'activite stables (le normaliseur DLP les projette vers dlp_category).
+ACTIVITY_CLASS = {
+    "FileDownloaded": "download",
+    "FileSyncDownloadedFull": "sync", "FileSyncDownloadedPartial": "sync",
+    "FileSyncUploadedFull": "sync", "FileSyncUploadedPartial": "sync",
+    "FileAccessed": "file_access", "FileAccessedExtended": "file_access", "FilePreviewed": "file_access",
+    "FileCopied": "file_access", "FileMoved": "file_access",
+    "SharingSet": "share", "SharingInvitationCreated": "share", "SharingInvitationAccepted": "share",
+    "AnonymousLinkCreated": "share", "AnonymousLinkUsed": "share",
+    "SecureLinkCreated": "share", "SecureLinkUsed": "share", "AddedToSecureLink": "share",
+    "CompanyLinkCreated": "share", "CompanyLinkUsed": "share",
+    AI_OPERATION: "ai_interaction",
+}
+# Portee du lien : etiquette distincte, JAMAIS un partage externe (pas de _external_share).
+LINK_SCOPE = {
+    "AnonymousLinkCreated": "anonymous", "AnonymousLinkUsed": "anonymous",
+    "SecureLinkCreated": "specific_people", "SecureLinkUsed": "specific_people", "AddedToSecureLink": "specific_people",
+    "CompanyLinkCreated": "organization", "CompanyLinkUsed": "organization",
+}
+# Garde finale : aucun champ dont le nom evoque un contenu ne part vers Graylog.
+FORBIDDEN_KEY = re.compile(r"(?:^|_)(?:prompts?|responses?|answers?|transcripts?|body|contents?|texts?)(?:_|$)", re.I)
+MAX_LIST = 10
 
 import ipaddress
 def clean_ip(raw):
@@ -125,7 +157,7 @@ def clean_ip(raw):
     except ValueError:
         return None
 
-STATE_DIR = "/var/lib/omni-m365"
+STATE_DIR = os.environ.get("OMNI_M365_STATE", "/var/lib/omni-m365")
 STATE_FILE = os.path.join(STATE_DIR, "activity-state.json")
 os.makedirs(STATE_DIR, exist_ok=True)
 
@@ -183,6 +215,92 @@ def gelf(fields):
 def params(ev):
     return {p.get("Name"): p.get("Value") for p in (ev.get("Parameters") or [])}
 
+def clip(v, n=300):
+    """Valeur scalaire courte ou None (jamais un objet entier)."""
+    if v is None or isinstance(v, (dict, list)): return None
+    s = str(v).strip()
+    return s[:n] or None
+
+def uniq_join(values, n=200):
+    out = []
+    for v in values:
+        c = clip(v, n)
+        if c and c not in out: out.append(c)
+        if len(out) >= MAX_LIST: break
+    return ", ".join(out) or None
+
+def as_dicts(v):
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+def file_context(ev):
+    """Contexte SharePoint / OneDrive : champs m365_* non sensibles (metadonnees)."""
+    if ev.get("Workload") not in FILE_WORKLOADS: return {}
+    name = clip(ev.get("SourceFileName"), 255)
+    ext = clip(ev.get("SourceFileExtension"), 20)
+    if not ext and name and "." in name: ext = name.rsplit(".", 1)[1][:20]
+    managed = ev.get("IsManagedDevice")
+    return {
+        "_m365_site_url": clip(ev.get("SiteUrl"), 500),
+        "_m365_file_name": name,
+        "_m365_file_ext": ext.lower() if ext else None,
+        "_m365_relative_url": clip(ev.get("SourceRelativeUrl"), 500),
+        "_m365_user_agent": clip(ev.get("UserAgent"), 300),
+        "_m365_app_name": clip(ev.get("ApplicationDisplayName"), 120),
+        "_m365_app_id": clip(ev.get("ApplicationId"), 60),
+        "_m365_event_source": clip(ev.get("EventSource"), 40),
+        "_m365_list_item_id": clip(ev.get("ListItemUniqueId"), 60),
+        "_m365_item_type": clip(ev.get("ItemType"), 40),
+        "_m365_target_type": clip(ev.get("TargetUserOrGroupType"), 40),
+        "_m365_target_name": clip(ev.get("TargetUserOrGroupName"), 200),
+        "_m365_managed_device": (1 if managed in (True, "True", "true", 1) else 0) if managed is not None else None,
+        "_m365_device_name": clip(ev.get("DeviceDisplayName"), 120),
+    }
+
+def assistant_context(ev):
+    """Interaction avec l'assistant M365 : contexte seulement (liste blanche), jamais le texte
+    des requetes ni des reponses, meme s'il figure dans l'enregistrement."""
+    data = ev.get(AI_DATA_KEY)
+    if not isinstance(data, dict): data = {}
+    contexts = as_dicts(data.get("Contexts"))
+    resources = as_dicts(data.get("AccessedResources"))
+    messages = as_dicts(data.get("Messages"))
+    return {
+        "_m365_ai_app_host": clip(data.get("AppHost"), 60),
+        "_m365_ai_context_types": uniq_join(c.get("Type") for c in contexts),
+        "_m365_ai_context_ids": uniq_join((c.get("Id") for c in contexts), 300),
+        "_m365_ai_resource_urls": uniq_join((r.get("SiteUrl") for r in resources), 300),
+        "_m365_ai_resource_types": uniq_join(r.get("Type") for r in resources),
+        "_m365_ai_resource_count": len(resources),
+        "_m365_ai_message_count": len(messages),
+        "_m365_ai_flagged_count": sum(1 for m in messages if m.get("JailbreakDetected") in (True, "True", "true")),
+        "_m365_ai_thread_id": clip(data.get("ThreadId"), 80),
+    }
+
+def build_message(ev):
+    """Message GELF d'un enregistrement d'activite (fonction pure, testee hors ligne)."""
+    op = ev.get("Operation")
+    msg = {
+        "version": "1.1", "host": "manage.office.com",
+        "short_message": f"M365 {ev.get('Workload','?')} {op or '?'} {local(ev.get('UserId'))}",
+        "timestamp": epoch(ev["CreationTime"]),
+        "_event_source": "m365", "_m365_type": "activity",
+        "_m365_workload": ev.get("Workload"),
+        "_event_action": op,
+        "_user": local(ev.get("UserId")), "_upn": ev.get("UserId"),
+        "_src_ip": clean_ip(ev.get("ClientIP") or ev.get("ClientIPAddress") or ev.get("ActorIpAddress")),
+        "_result": ev.get("ResultStatus"),
+        "_object": ev.get("ObjectId"),
+        "_m365_id": ev.get("Id"),
+    }
+    cls = ACTIVITY_CLASS.get(op)
+    if cls:
+        msg["_m365_activity_class"] = cls
+        msg["_m365_client_ip"] = msg["_src_ip"]
+    msg.update(file_context(ev))
+    if op == AI_OPERATION:
+        msg.update(assistant_context(ev))
+    msg.update(enrich(ev))
+    return {k: v for k, v in msg.items() if not FORBIDDEN_KEY.search(k)}
 def enrich(ev):
     """Pose les flags semantiques de detection a partir de l'operation."""
     op = (ev.get("Operation") or "")
@@ -209,9 +327,11 @@ def enrich(ev):
         out["_deleg_target"] = str(pr.get("User") or pr.get("Trustee") or "")[:200] or None
     # --- SharePoint / OneDrive : partage externe / lien anonyme ---
     # NB : 'CompanyLinkCreated/Used' = lien a l'echelle de l'ORG (interne par definition)
-    # -> JAMAIS un partage externe. On l'exclut (audit FP : 248/268 FP venaient de la,
-    # le domaine du tenant n'etant pas dans M365_INTERNAL_DOMAINS). Le vrai risque
-    # (AnonymousLink*) ne genere de toute facon aucun de ces events.
+    # -> JAMAIS un partage externe : pas de _external_share (audit FP : 248/268 FP venaient de la,
+    # le domaine du tenant n'etant pas dans M365_INTERNAL_DOMAINS). Depuis la phase 2 DLP il est
+    # conserve sous une etiquette distincte (_m365_link_scope=organization), sans alert_tag.
+    if op in LINK_SCOPE:
+        out['_m365_link_scope'] = LINK_SCOPE[op]
     if op in ("AnonymousLinkCreated", "AnonymousLinkUsed", "SecureLinkCreated",
               "AddedToSecureLink", "SharingInvitationCreated"):
         # externe seulement si invite hors domaine, ou lien anonyme (toujours risque)
@@ -255,20 +375,7 @@ def main():
                 for ev in events:
                     ts = ev.get("CreationTime")
                     if not ts: continue
-                    msg = {
-                        "version": "1.1", "host": "manage.office.com",
-                        "short_message": f"M365 {ev.get('Workload','?')} {ev.get('Operation','?')} {local(ev.get('UserId'))}",
-                        "timestamp": epoch(ts),
-                        "_event_source": "m365", "_m365_type": "activity",
-                        "_m365_workload": ev.get("Workload"),
-                        "_event_action": ev.get("Operation"),
-                        "_user": local(ev.get("UserId")), "_upn": ev.get("UserId"),
-                        "_src_ip": clean_ip(ev.get("ClientIP") or ev.get("ClientIPAddress") or ev.get("ActorIpAddress")),
-                        "_result": ev.get("ResultStatus"),
-                        "_object": ev.get("ObjectId"),
-                        "_m365_id": ev.get("Id"),
-                    }
-                    msg.update(enrich(ev))
+                    msg = build_message(ev)
                     try: gelf(msg); sent += 1
                     except Exception as e: log(f"gelf KO: {e}")
             url = nxt

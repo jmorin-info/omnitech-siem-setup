@@ -1,0 +1,202 @@
+"""Collecteur d'activite M365 : champs SharePoint / OneDrive et contexte de l'assistant, hors ligne.
+
+Enregistrements 100 % synthetiques (example.com, RFC 5737). Aucun reseau, aucun secret."""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "deploye" / "sbin" / "omni-m365-activity"
+HEREDOC = ROOT / "18-m365-activity.sh"
+SECRET_TEXT = "texte-de-requete-fictif-a-ne-jamais-transmettre"
+SECRET_ANSWER = "reponse-fictive-a-ne-jamais-transmettre"
+
+
+@pytest.fixture()
+def act(tmp_path, monkeypatch):
+    env = tmp_path / "omni-m365"
+    env.write_text("M365_TENANT_ID=tenant-fictif\nM365_CLIENT_ID=client-fictif\nM365_INTERNAL_DOMAINS=example.com\n")
+    monkeypatch.setenv("OMNI_M365_ENV", str(env))
+    monkeypatch.setenv("OMNI_M365_STATE", str(tmp_path / "state"))
+    loader = importlib.machinery.SourceFileLoader("omni_m365_activity", str(SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _file_event(operation="FileDownloaded", workload="SharePoint", **extra):
+    ev = {
+        "Id": "00000000-0000-0000-0000-000000000001", "CreationTime": "2026-12-01T10:00:00",
+        "Workload": workload, "Operation": operation, "UserId": "alice@example.com", "ClientIP": "203.0.113.7",
+        "ResultStatus": "Succeeded", "ObjectId": "https://example.com/sites/finance/Shared Documents/plan.xlsx",
+        "SiteUrl": "https://example.com/sites/finance/", "SourceFileName": "plan.xlsx",
+        "SourceFileExtension": "XLSX", "SourceRelativeUrl": "sites/finance/Shared Documents",
+        "UserAgent": "Mozilla/5.0 (synthetic)", "ApplicationDisplayName": "Microsoft Office", "ApplicationId": "app-0001",
+        "EventSource": "SharePoint", "ListItemUniqueId": "item-0001", "ItemType": "File",
+        "IsManagedDevice": True, "DeviceDisplayName": "ws-fin-042",
+    }
+    ev.update(extra)
+    return ev
+
+
+def _ai_event(act, **data):
+    payload = {
+        "AppHost": "Word", "ThreadId": "thread-0001",
+        "Contexts": [{"Id": "https://example.com/sites/finance/plan.docx", "Type": "docx"}, {"Id": "ctx-2", "Type": "xlsx"}],
+        "AccessedResources": [{"Name": "plan.docx", "SiteUrl": "https://example.com/sites/finance/", "Type": "File",
+                               "Action": "Read", "Text": SECRET_TEXT}],
+        "Messages": [{"Id": "m1", "isPrompt": True, "Text": SECRET_TEXT, "Content": SECRET_TEXT, "JailbreakDetected": False},
+                     {"Id": "m2", "isPrompt": False, "Text": SECRET_ANSWER, "Body": SECRET_ANSWER}],
+        "Prompt": SECRET_TEXT, "Response": SECRET_ANSWER,
+    }
+    payload.update(data)
+    return {"Id": "00000000-0000-0000-0000-000000000009", "CreationTime": "2026-12-01T10:05:00Z",
+            "Workload": "Assistant", "Operation": act.AI_OPERATION, "UserId": "bob@example.com",
+            "ClientIP": "198.51.100.9", "ResultStatus": "Succeeded", act.AI_DATA_KEY: payload,
+            "Prompt": SECRET_TEXT, "Text": SECRET_TEXT}
+
+
+def test_les_champs_sharepoint_sont_projetes(act):
+    msg = act.build_message(_file_event())
+    assert msg["_event_action"] == "FileDownloaded" and msg["_m365_activity_class"] == "download"
+    assert msg["_m365_site_url"] == "https://example.com/sites/finance/"
+    assert msg["_m365_file_name"] == "plan.xlsx" and msg["_m365_file_ext"] == "xlsx"
+    assert msg["_m365_relative_url"] == "sites/finance/Shared Documents"
+    assert msg["_m365_user_agent"].startswith("Mozilla")
+    assert msg["_m365_app_name"] == "Microsoft Office" and msg["_m365_app_id"] == "app-0001"
+    assert msg["_m365_event_source"] == "SharePoint" and msg["_m365_list_item_id"] == "item-0001"
+    assert msg["_m365_managed_device"] == 1 and msg["_m365_device_name"] == "ws-fin-042"
+    assert msg["_src_ip"] == "203.0.113.7" and msg["_m365_client_ip"] == "203.0.113.7"
+    assert msg["_user"] == "alice" and msg["timestamp"] > 0
+    assert "_external_share" not in msg
+
+
+def test_onedrive_et_extension_deduite_du_nom(act):
+    ev = _file_event("FileSyncDownloadedFull", workload="OneDrive", SourceFileExtension=None, SourceFileName="Rapport.PDF")
+    msg = act.build_message(ev)
+    assert msg["_m365_activity_class"] == "sync" and msg["_m365_file_ext"] == "pdf"
+    assert msg["_m365_workload"] == "OneDrive"
+
+
+def test_champs_absents_ne_creent_pas_de_cles_vides(act):
+    ev = {"Id": "x", "CreationTime": "2026-12-01T10:00:00", "Workload": "SharePoint", "Operation": "FileAccessed",
+          "UserId": "alice@example.com"}
+    msg = act.build_message(ev)
+    assert msg["_m365_activity_class"] == "file_access"
+    assert msg["_m365_site_url"] is None and msg["_m365_managed_device"] is None
+
+
+def test_partage_nominatif_conserve_la_cible(act):
+    ev = _file_event("SharingInvitationCreated", TargetUserOrGroupName="carol@partner.example.net", TargetUserOrGroupType="Guest")
+    msg = act.build_message(ev)
+    assert msg["_m365_activity_class"] == "share" and msg["_m365_target_type"] == "Guest"
+    assert msg["_m365_target_name"] == "carol@partner.example.net"
+    assert msg["_external_share"] == 1 and msg["_share_target"] == "carol@partner.example.net"  # comportement historique
+
+
+def test_company_link_conserve_sans_partage_externe(act):
+    for operation in ("CompanyLinkCreated", "CompanyLinkUsed"):
+        msg = act.build_message(_file_event(operation))
+        assert msg["_m365_link_scope"] == "organization" and msg["_m365_activity_class"] == "share"
+        for interdit in ("_external_share", "_share_target", "_share_file", "alert_tag", "_alert_tag"):
+            assert interdit not in msg, interdit
+    assert "_external_share" not in act.enrich(_file_event("CompanyLinkCreated"))
+
+
+def test_liens_anonymes_et_nominatifs_gardent_leur_detection(act):
+    anonyme = act.build_message(_file_event("AnonymousLinkCreated", UserId="alice@example.com"))
+    assert anonyme["_external_share"] == 1 and anonyme["_m365_link_scope"] == "anonymous"
+    nominatif = act.build_message(_file_event("SecureLinkCreated", TargetUserOrGroupName="bob@example.com"))
+    assert "_external_share" not in nominatif and nominatif["_m365_link_scope"] == "specific_people"
+    systeme = act.build_message(_file_event("AnonymousLinkUsed", UserId="app@sharepoint"))
+    assert "_external_share" not in systeme
+
+
+def test_enrichissements_exchange_inchanges(act):
+    ev = {"Id": "e1", "CreationTime": "2026-12-01T10:00:00", "Workload": "Exchange", "Operation": "New-InboxRule",
+          "UserId": "alice@example.com", "Parameters": [{"Name": "ForwardTo", "Value": "eve@evil.example.net"}]}
+    msg = act.build_message(ev)
+    assert msg["_forward_external"] == 1 and msg["_fwd_target"] == "eve@evil.example.net"
+    assert "_m365_activity_class" not in msg and "_m365_site_url" not in msg
+    deleg = act.build_message({**ev, "Operation": "Add-MailboxPermission", "Parameters": [{"Name": "User", "Value": "bob"}]})
+    assert deleg["_mailbox_deleg"] == 1
+
+
+def test_assistant_contexte_seulement(act):
+    msg = act.build_message(_ai_event(act))
+    assert msg["_m365_activity_class"] == "ai_interaction"
+    assert msg["_m365_ai_app_host"] == "Word"
+    assert msg["_m365_ai_context_types"] == "docx, xlsx"
+    assert "https://example.com/sites/finance/plan.docx" in msg["_m365_ai_context_ids"]
+    assert msg["_m365_ai_resource_urls"] == "https://example.com/sites/finance/"
+    assert msg["_m365_ai_resource_types"] == "File" and msg["_m365_ai_resource_count"] == 1
+    assert msg["_m365_ai_message_count"] == 2 and msg["_m365_ai_flagged_count"] == 0
+    assert msg["_m365_ai_thread_id"] == "thread-0001"
+
+
+def test_assistant_jamais_le_texte_des_echanges(act):
+    msg = act.build_message(_ai_event(act))
+    brut = json.dumps(msg, ensure_ascii=False)
+    assert SECRET_TEXT not in brut and SECRET_ANSWER not in brut
+    # variantes : texte dans un contexte, une ressource, un message avec cles inattendues, valeur imbriquee
+    piege = _ai_event(act, Contexts=[{"Id": "c1", "Type": "docx", "Content": SECRET_TEXT}],
+                      AccessedResources=[{"SiteUrl": "https://example.com/s/", "Type": "File", "Body": SECRET_ANSWER}],
+                      Messages=[{"Id": "m", "Prompt": SECRET_TEXT, "Message": {"Text": SECRET_ANSWER}}])
+    brut = json.dumps(act.build_message(piege))
+    assert SECRET_TEXT not in brut and SECRET_ANSWER not in brut
+
+
+def test_garde_finale_retire_toute_cle_evoquant_un_contenu(act):
+    ev = _file_event(Prompt=SECRET_TEXT)
+    msg = act.build_message(ev)
+    assert not any(act.FORBIDDEN_KEY.search(k) for k in msg)
+    # les cles legitimes (contexte, message_count) ne sont pas confondues avec un contenu
+    assert not act.FORBIDDEN_KEY.search("_m365_ai_context_types")
+    assert not act.FORBIDDEN_KEY.search("_m365_ai_message_count")
+    assert act.FORBIDDEN_KEY.search("_m365_prompt_text") and act.FORBIDDEN_KEY.search("response")
+
+
+def test_assistant_donnees_malformees(act):
+    ev = _ai_event(act)
+    ev[act.AI_DATA_KEY] = "n'importe quoi"
+    msg = act.build_message(ev)
+    assert msg["_m365_ai_message_count"] == 0 and msg["_m365_ai_app_host"] is None
+    ev[act.AI_DATA_KEY] = {"Contexts": "x", "Messages": [None, 3, {"JailbreakDetected": "True"}], "AccessedResources": [[]]}
+    msg = act.build_message(ev)
+    assert msg["_m365_ai_message_count"] == 1 and msg["_m365_ai_flagged_count"] == 1
+
+
+def test_listes_et_valeurs_bornees(act):
+    ev = _ai_event(act, Contexts=[{"Id": f"id-{i}", "Type": f"t{i}"} for i in range(50)])
+    msg = act.build_message(ev)
+    assert len(msg["_m365_ai_context_ids"].split(", ")) == act.MAX_LIST
+    long = act.build_message(_file_event(UserAgent="x" * 5000, SourceFileName="n" * 900))
+    assert len(long["_m365_user_agent"]) == 300 and len(long["_m365_file_name"]) == 255
+
+
+def test_message_serialisable_gelf(act):
+    for ev in (_file_event(), _ai_event(act)):
+        msg = {k: v for k, v in act.build_message(ev).items() if v is not None}
+        assert json.loads(json.dumps(msg))["version"] == "1.1"
+        assert all(k.startswith("_") or k in ("version", "host", "short_message", "timestamp") for k in msg)
+
+
+def test_collecteur_sans_client_d_ecriture_hors_abonnement(act):
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert source.count('"POST"') == 2  # signature de req() et demarrage d'abonnement (existant)
+    for interdit in ("PUT", "DELETE", "PATCH"):
+        assert f'"{interdit}"' not in source
+
+
+def test_copie_embarquee_dans_l_installeur_identique(act):
+    """18-m365-activity.sh installe le meme code que deploye/sbin (deux copies, une seule verite)."""
+    texte = HEREDOC.read_text(encoding="utf-8")
+    debut = texte.index("<<'PYEOF'\n") + len("<<'PYEOF'\n")
+    fin = texte.index("\nPYEOF\n", debut) + 1
+    assert texte[debut:fin] == SCRIPT.read_text(encoding="utf-8")

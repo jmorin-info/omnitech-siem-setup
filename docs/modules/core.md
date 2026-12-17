@@ -145,7 +145,7 @@ units start only when `/etc/default/omni-m365` exists.
 | Unit | Schedule | Collects |
 |---|---|---|
 | `omni-m365-fetch.timer` | 3 min after boot, then every 5 min | Microsoft Graph sign-ins (`m365_type=signin`), directory audits (`audit`) and Identity Protection risk detections (`risk`) |
-| `omni-m365-activity.timer` | 5 min after boot, then every 10 min | Office 365 Management Activity (Exchange, SharePoint, OneDrive): external forwarding rules, mailbox delegation, external sharing |
+| `omni-m365-activity.timer` | 5 min after boot, then every 10 min | Office 365 Management Activity (Exchange, SharePoint, OneDrive): external forwarding rules, mailbox delegation, external sharing, plus file and sharing metadata ([details](../dlp/collection-microsoft-365.md)) |
 | `omni-m365-fwd-audit.timer` | Mondays 06:30 | Snapshot of existing inbox rules that forward to an external address |
 
 **Setup.**
