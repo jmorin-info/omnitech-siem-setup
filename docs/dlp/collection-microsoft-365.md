@@ -17,6 +17,7 @@
 - [Assistant interaction records](#assistant-interaction-records)
 - [Link scope and external sharing](#link-scope-and-external-sharing)
 - [Projection to the data-loss contract](#projection-to-the-data-loss-contract)
+- [Volume and cost](#volume-and-cost)
 - [Licenses and application permissions](#licenses-and-application-permissions)
 - [Operating it](#operating-it)
 - [Troubleshooting](#troubleshooting)
@@ -80,22 +81,19 @@ Operations outside this table are still forwarded as before (`event_action`), wi
 
 ## Fields
 
-All new fields use the `m365_` prefix. Empty values are not sent. Strings are truncated (file name 255, URLs 500, user agent 300 characters).
+All new fields use the `m365_` prefix. Empty values are not sent. Strings are truncated (file name 255, site URL 500, user agent 160 characters). The list is deliberately short: see [Volume and cost](#volume-and-cost).
 
 | Field | Source property | Notes |
 |---|---|---|
 | `m365_activity_class` | derived | `download`, `sync`, `file_access`, `share`, `ai_interaction` |
 | `m365_site_url` | `SiteUrl` | OneDrive personal sites contain the owner's account name |
 | `m365_file_name`, `m365_file_ext` | `SourceFileName`, `SourceFileExtension` | Extension lower-cased, deduced from the name when absent |
-| `m365_relative_url` | `SourceRelativeUrl` | Folder path inside the site |
-| `m365_user_agent` | `UserAgent` | Distinguishes browser, sync client and scripts |
+| `m365_user_agent` | `UserAgent` | Raw client string |
+| `m365_client_kind` | derived from `UserAgent` and the actor | `service` (system actor), `sync_client`, `office_client`, `api_client`, `browser`, `other`; heuristic |
 | `m365_app_name`, `m365_app_id` | `ApplicationDisplayName`, `ApplicationId` | Application that performed the action |
 | `m365_event_source` | `EventSource` | For example `SharePoint` or `ObjectModel` |
-| `m365_list_item_id` | `ListItemUniqueId` | Stable item identifier, survives renames |
-| `m365_item_type` | `ItemType` | File, folder, page… |
 | `m365_target_type`, `m365_target_name` | `TargetUserOrGroupType`, `TargetUserOrGroupName` | Recipient of a sharing action |
 | `m365_managed_device`, `m365_device_name` | `IsManagedDevice`, `DeviceDisplayName` | `1` or `0`; present only when the record carries them |
-| `m365_client_ip` | `ClientIP` | Same value as `src_ip`; see the projection section |
 | `m365_link_scope` | derived | `anonymous`, `specific_people`, `organization` |
 
 Unchanged fields: `user`, `upn`, `src_ip`, `result`, `object`, `event_action`, `m365_workload`, `m365_id`.
@@ -133,11 +131,18 @@ The collector stays source-specific and keeps its `m365_*` vocabulary. The mappi
 | `m365_activity_class` = `ai_interaction` | `dlp_category` = `ai_usage` |
 | `m365_workload` | `dlp_source_type` (`sharepoint`, `onedrive`; assistant records use the dedicated assistant source type) |
 | `m365_file_name`, `m365_site_url` | `file_name`, `file_path` |
-| `m365_client_ip` | kept as a source attribute only |
+| `src_ip` (client address) | kept as a source attribute only |
 
 > [!IMPORTANT]
-> `m365_client_ip` is usually a public address. The data-loss contract limits `src_ip` to internal addresses, so the normalizer must not copy it there.
+> The client address in `src_ip` is usually a public address. The data-loss contract limits `src_ip` to internal addresses, so the normalizer must not copy it there.
 
+## Volume and cost
+
+Plain downloads and accesses are by far the most frequent operations, so every added field is multiplied by a high message count. The field list was therefore kept to what an analyst or a rule needs, and fields that duplicate others were left out (`object` already holds the full item URL; the client address stays in `src_ip`; item identifiers and item types are not forwarded).
+
+Each enriched file record adds roughly 300 to 500 bytes of JSON (about a dozen short keys, the user agent being the largest value). For a tenant that produces about one million file records per week, plan for roughly 0.3 to 0.5 GB of extra raw data per week before index compression, and about a dozen new fields in the M365 index set. Measure the real figure after deployment with the index size of the M365 index set over one week.
+
+A download is not always a person downloading. To separate human downloads from background traffic, combine `m365_client_kind`, `m365_app_name` and `m365_event_source`: sync clients report as `sync_client` and use the dedicated sync operations, desktop application fetches report as `office_client` or a named application, scheduled jobs report as `service` or `api_client`, and a browser download by a person reports as `browser`. The classification is a heuristic on the user agent: validate the split on a one-hour sample before writing any threshold.
 ## Licenses and application permissions
 
 | Need | Requirement |

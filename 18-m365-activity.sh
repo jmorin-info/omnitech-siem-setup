@@ -232,6 +232,18 @@ def uniq_join(values, n=200):
 def as_dicts(v):
     return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 
+def client_kind(ev):
+    """Famille du client (heuristique sur UserAgent / acteur) pour separer telechargement humain,
+    synchronisation, application de bureau et automate. A valider sur un echantillon reel."""
+    if (ev.get("UserId") or "").lower() == "app@sharepoint": return "service"
+    ua = (ev.get("UserAgent") or "").lower()
+    if not ua: return None
+    if "skydrivesync" in ua or "onedrive" in ua: return "sync_client"
+    if ua.startswith(("microsoft office", "microsoft teams")): return "office_client"
+    if ua.startswith("nonisv") or any(k in ua for k in ("python", "curl/", "powershell", "go-http", "okhttp", "java/")): return "api_client"
+    if "mozilla/" in ua: return "browser"
+    return "other"
+
 def file_context(ev):
     """Contexte SharePoint / OneDrive : champs m365_* non sensibles (metadonnees)."""
     if ev.get("Workload") not in FILE_WORKLOADS: return {}
@@ -243,13 +255,11 @@ def file_context(ev):
         "_m365_site_url": clip(ev.get("SiteUrl"), 500),
         "_m365_file_name": name,
         "_m365_file_ext": ext.lower() if ext else None,
-        "_m365_relative_url": clip(ev.get("SourceRelativeUrl"), 500),
-        "_m365_user_agent": clip(ev.get("UserAgent"), 300),
+        "_m365_user_agent": clip(ev.get("UserAgent"), 160),
+        "_m365_client_kind": client_kind(ev),
         "_m365_app_name": clip(ev.get("ApplicationDisplayName"), 120),
         "_m365_app_id": clip(ev.get("ApplicationId"), 60),
         "_m365_event_source": clip(ev.get("EventSource"), 40),
-        "_m365_list_item_id": clip(ev.get("ListItemUniqueId"), 60),
-        "_m365_item_type": clip(ev.get("ItemType"), 40),
         "_m365_target_type": clip(ev.get("TargetUserOrGroupType"), 40),
         "_m365_target_name": clip(ev.get("TargetUserOrGroupName"), 200),
         "_m365_managed_device": (1 if managed in (True, "True", "true", 1) else 0) if managed is not None else None,
@@ -295,7 +305,6 @@ def build_message(ev):
     cls = ACTIVITY_CLASS.get(op)
     if cls:
         msg["_m365_activity_class"] = cls
-        msg["_m365_client_ip"] = msg["_src_ip"]
     msg.update(file_context(ev))
     if op == AI_OPERATION:
         msg.update(assistant_context(ev))

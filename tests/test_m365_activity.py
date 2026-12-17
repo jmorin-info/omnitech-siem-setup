@@ -67,12 +67,13 @@ def test_les_champs_sharepoint_sont_projetes(act):
     assert msg["_event_action"] == "FileDownloaded" and msg["_m365_activity_class"] == "download"
     assert msg["_m365_site_url"] == "https://example.com/sites/finance/"
     assert msg["_m365_file_name"] == "plan.xlsx" and msg["_m365_file_ext"] == "xlsx"
-    assert msg["_m365_relative_url"] == "sites/finance/Shared Documents"
     assert msg["_m365_user_agent"].startswith("Mozilla")
     assert msg["_m365_app_name"] == "Microsoft Office" and msg["_m365_app_id"] == "app-0001"
-    assert msg["_m365_event_source"] == "SharePoint" and msg["_m365_list_item_id"] == "item-0001"
+    assert msg["_m365_event_source"] == "SharePoint" and msg["_m365_client_kind"] == "browser"
     assert msg["_m365_managed_device"] == 1 and msg["_m365_device_name"] == "ws-fin-042"
-    assert msg["_src_ip"] == "203.0.113.7" and msg["_m365_client_ip"] == "203.0.113.7"
+    assert msg["_src_ip"] == "203.0.113.7"
+    for retire in ("_m365_client_ip", "_m365_relative_url", "_m365_list_item_id", "_m365_item_type"):
+        assert retire not in msg  # liste minimale : volume (plusieurs centaines de milliers de messages par semaine)
     assert msg["_user"] == "alice" and msg["timestamp"] > 0
     assert "_external_share" not in msg
 
@@ -177,7 +178,22 @@ def test_listes_et_valeurs_bornees(act):
     msg = act.build_message(ev)
     assert len(msg["_m365_ai_context_ids"].split(", ")) == act.MAX_LIST
     long = act.build_message(_file_event(UserAgent="x" * 5000, SourceFileName="n" * 900))
-    assert len(long["_m365_user_agent"]) == 300 and len(long["_m365_file_name"]) == 255
+    assert len(long["_m365_user_agent"]) == 160 and len(long["_m365_file_name"]) == 255
+
+
+def test_famille_du_client_distingue_synchro_navigateur_automate(act):
+    cas = {
+        "Mozilla/5.0 (Windows NT 10.0) Edg/120": "browser",
+        "Microsoft SkyDriveSync 24.1 ship; Windows NT 10.0": "sync_client",
+        "Microsoft Office/16.0 (Windows NT 10.0)": "office_client",
+        "python-requests/2.31": "api_client",
+        "NONISV|Vendor|App/1.0": "api_client",
+        "quelque-chose-d-autre": "other",
+    }
+    for agent, attendu in cas.items():
+        assert act.build_message(_file_event(UserAgent=agent))["_m365_client_kind"] == attendu, agent
+    assert act.build_message(_file_event(UserId="app@sharepoint"))["_m365_client_kind"] == "service"
+    assert act.build_message(_file_event(UserAgent=None))["_m365_client_kind"] is None
 
 
 def test_message_serialisable_gelf(act):
