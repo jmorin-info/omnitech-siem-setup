@@ -13,7 +13,7 @@
     incidents:["/cases"],detections:["/detections"],entities:["/entities","/watchlist","/entity-search"],
     attack:["/attack-matrix"],graph:["/graph"],twin:["/attack-graph"],ems:["/fortiems"],
     modules:["/modules","/modules/page"],network:["/network"],deploy:["/deploy"],globe:["/geo-flows"],leaks:["/leaks2"],
-    health:["/health"],soar:["/soar"],kpi:["/soc-kpi"],dlp:["/dlp/status"],ops:["/siem-ops"],admin:["/admin/me"],report:["/report"],playbooks:["/guidance"]
+    health:["/health"],soar:["/soar"],kpi:["/soc-kpi"],ops:["/siem-ops"],admin:["/admin/me"],report:["/report"],playbooks:["/guidance"]
   };
   function node(tag, className, value) {
     var el = document.createElement(tag);

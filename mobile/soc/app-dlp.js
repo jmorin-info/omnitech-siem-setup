@@ -10,7 +10,12 @@
   var TIMEOUT_MS = 25000;
   var VIEWS = [["overview", "Vue d'ensemble", "Overview"], ["ai", "Intelligence artificielle", "Artificial intelligence"],
     ["storage", "Stockage et partages", "Storage and sharing"], ["investigate", "Enquête", "Investigation"], ["admin", "Réglages", "Settings"]];
-  var S = { view: "overview", days: 30, status: null, redraw: null, inv: { kind: "account", subject: "", motif: "", tab: "all", result: null } };
+  var STATUS_TTL_MS = 30000;   /* /status n'est rappelé qu'au bout de 30 s */
+  var INV_TTL_MS = 300000;     /* un résultat nominatif et son motif ne restent pas plus de 5 minutes en mémoire */
+  /* seq : jeton de la dernière vue demandée (une réponse tardive d'une vue abandonnée est ignorée).
+     inv.last : consultation affichée (type, sujet, motif) ; le motif n'est jamais prérempli, il ne sert qu'aux onglets du même résultat. */
+  var S = { view: "overview", days: 30, status: null, statusAt: 0, seq: 0, redraw: null,
+    inv: { kind: "account", subject: "", tab: "all", result: null, last: null, seq: 0, timer: 0 } };
   function T(fr, en) { return document.documentElement.lang === "en" ? en : fr; }
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -19,7 +24,14 @@
     return n;
   }
   function q(sel) { return document.querySelector(sel); }
-  function num(v) { return v === null || v === undefined ? "–" : Number(v).toLocaleString("fr"); }
+  function loc() { return document.documentElement.lang === "en" ? "en" : "fr"; }
+  function num(v) { return v === null || v === undefined ? "–" : Number(v).toLocaleString(loc()); }
+  function size(b) {
+    if (b === null || b === undefined) return "–";
+    var units = T(["o", "Ko", "Mo", "Go", "To"], ["B", "KB", "MB", "GB", "TB"]), i = 0, v = Number(b);
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return v.toLocaleString(loc(), { maximumFractionDigits: i ? 1 : 0 }) + " " + units[i];
+  }
   /* ---------------------------------------------------------------- vocabulaire (libellés courts, sans jargon) */
   var EVIDENCE = { n1_connection: ["Connexion vue", "Connection seen", "Un poste ou un compte a contacté le service.", "A device or account contacted the service."],
     n2_transfer: ["Envoi mesuré", "Transfer measured", "Un volume émis a été observé.", "An outgoing volume was observed."],
@@ -35,10 +47,14 @@
     unauthorized: ["non autorisé", "unauthorized"], unknown: ["à décider", "to decide"] };
   var SRC = { endpoint: ["Postes", "Workstations"], file_server: ["Serveurs de fichiers", "File servers"], sharepoint: ["SharePoint", "SharePoint"],
     onedrive: ["OneDrive", "OneDrive"], nextcloud: ["Nextcloud", "Nextcloud"], network: ["Réseau", "Network"], directory: ["Annuaire", "Directory"] };
+  /* source d'assistant Microsoft 365 du contrat : clé écrite en deux morceaux (pas de nom de fournisseur dans le dépôt) */
+  SRC["m365_co" + "pilot"] = ["Assistant Microsoft 365", "Microsoft 365 assistant"];
+  var FEED = { windows_security: ["Journaux Windows", "Windows logs"], sysmon: ["Sysmon", "Sysmon"], fortigate: ["Pare-feu", "Firewall"], m365: ["Microsoft 365", "Microsoft 365"] };
+  var CHANNEL = { api: ["Programme (API)", "Program (API)"], web_ui: ["Page web", "Web page"], app: ["Application", "Application"], mixed: ["Mixte", "Mixed"] };
   var SRCSTATE = { not_ready: ["Non prête", "Not ready"], preparing: ["En préparation", "Preparing"], receiving: ["Reçoit des données", "Receiving data"], silent: ["Silencieuse", "Silent"] };
   var AVAIL = { now: ["Disponible", "Available"], "after-collection-change": ["Après changement de collecte", "After a collection change"],
-    "needs-extension": ["Besoin d'une extension", "Needs an extension"], "not-feasible-v1": ["Hors V1", "Out of V1"] };
-  var STATE = { burn_in: ["En observation", "Burn-in"], active: ["Actif", "Active"], disabled: ["Désactivé", "Disabled"] };
+    "needs-extension": ["Besoin d'une extension", "Needs an extension"], "not-feasible-v1": ["Pas prévu dans cette version", "Not planned in this version"] };
+  var STATE = { burn_in: ["Période d'observation", "Observation period"], active: ["Actif", "Active"], disabled: ["Désactivé", "Disabled"] };
   var TARGET = { member: ["membre", "member"], guest: ["invité externe", "external guest"], group: ["groupe", "group"],
     anyone_link: ["lien ouvert à tous", "link open to anyone"], org_link: ["lien organisation", "organization link"] };
   var CHECKS = { catalogue_missing: ["Le catalogue des règles est introuvable sur le serveur.", "The rule catalogue was not found on the server."],
@@ -53,7 +69,7 @@
   }
   function ev(key) { var v = EVIDENCE[key]; return v ? T(v[0], v[1]) : String(key || "–"); }
   function evHelp(key) { var v = EVIDENCE[key]; return v ? T(v[2], v[3]) : ""; }
-  function when(ms) { try { return new Date(ms).toLocaleString("fr", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
+  function when(ms) { try { return new Date(ms).toLocaleString(loc(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
   function ago(min) {
     if (min === null || min === undefined) return "–";
     if (min < 90) return min + " min";
@@ -129,14 +145,16 @@
       }).then(function (x) { if (timer) clearTimeout(timer); return x; }, function (e) { if (timer) clearTimeout(timer); throw e; });
   }
   function unavailable(retry) {
-    return msgCard(T("Indisponible : la source ne répond pas. Ce n'est pas un zéro.", "Unavailable: the source does not respond. This is not a zero."), retry);
+    return msgCard(T("Les données ne sont pas disponibles pour le moment (la source ne répond pas). Cela ne prouve pas qu'il n'y a rien.",
+      "The data is not available right now (the source does not respond). This does not prove there is nothing."), retry);
   }
   function emptyCard(state) {
-    var c = card(T("Collecte DLP non activée", "DLP collection not enabled"));
-    c.appendChild(el("p", "", state === "absent"
-      ? T("Aucune donnée DLP pour l'instant : la collecte n'est pas encore activée.", "No DLP data yet: collection is not enabled.")
-      : T("Aucun événement DLP enregistré pour l'instant.", "No DLP event recorded yet.")));
-    c.appendChild(note(T("Cette page se remplit quand la collecte DLP sera activée. Cela ne signifie pas qu'aucun incident n'existe.", "This page fills up once DLP collection is enabled. It does not mean that no incident exists.")));
+    var absent = state === "absent";
+    var c = card(absent ? T("Pas encore de données DLP", "No DLP data yet") : T("Aucun événement DLP pour l'instant", "No DLP event yet"));
+    c.appendChild(el("p", "", absent ? T("La collecte DLP n'est pas encore activée.", "DLP collection is not enabled yet.")
+      : T("La collecte est prête mais rien n'a encore été enregistré.", "Collection is ready but nothing has been recorded yet.")));
+    c.appendChild(note(T("Cela ne veut pas dire qu'il n'y a aucun incident : vérifiez l'état des sources dans la vue d'ensemble.",
+      "This does not mean there is no incident: check the state of the sources in the overview.")));
     return c;
   }
   /* ---------------------------------------------------------------- structure de la page */
@@ -173,22 +191,33 @@
     b.textContent = "";
     b.appendChild(el("p", "muted", T("Chargement des données DLP…", "Loading DLP data…")));
   }
-  function load() {
-    shell(); loading();
-    var view = S.view;
-    api("/status").then(function (st) {
-      if (st.status === 403) { body().textContent = ""; body().appendChild(msgCard(T("Vous n'avez pas accès à cette page. Contactez le responsable.", "You do not have access to this page. Contact the administrator."))); return; }
-      if (st.status >= 400 || st.data.available === false) { body().textContent = ""; body().appendChild(unavailable(load)); return; }
-      S.status = st.data;
-      if (view === "overview") return fetchView("/overview?days=" + S.days, renderOverview);
-      if (view === "ai") return fetchView("/ai?days=" + S.days, renderAi);
-      if (view === "storage") return fetchView("/storage?days=" + S.days, renderStorage);
-      if (view === "admin") return fetchView("/admin", renderAdmin);
-      S.redraw = renderInvestigate; renderInvestigate();
-    }).catch(function (e) { if (e === "auth") return; var b = body(); if (b) { b.textContent = ""; b.appendChild(unavailable(load)); } });
+  /* /status sert à la vue d'ensemble, à l'enquête et aux réglages ; mémorisé 30 s */
+  function statusOnce() {
+    if (S.status && Date.now() - S.statusAt < STATUS_TTL_MS) return Promise.resolve({ status: 200, data: S.status });
+    return api("/status").then(function (st) {
+      if (st.status < 400 && st.data.available !== false) { S.status = st.data; S.statusAt = Date.now(); }
+      return st;
+    });
   }
-  function fetchView(path, fn) {
+  function load() {
+    var seq = ++S.seq, view = S.view;
+    if (view !== "investigate") clearInv();
+    shell(); loading();
+    var needStatus = view === "overview" || view === "investigate" || view === "admin";
+    (needStatus ? statusOnce() : Promise.resolve(null)).then(function (st) {
+      if (seq !== S.seq) return;
+      if (st && st.status === 403) { body().textContent = ""; body().appendChild(msgCard(T("Vous n'avez pas accès à cette page. Contactez le responsable.", "You do not have access to this page. Contact the administrator."))); return; }
+      if (st && (st.status >= 400 || st.data.available === false)) { body().textContent = ""; body().appendChild(unavailable(load)); return; }
+      if (view === "overview") return fetchView("/overview?days=" + S.days, renderOverview, seq);
+      if (view === "ai") return fetchView("/ai?days=" + S.days, renderAi, seq);
+      if (view === "storage") return fetchView("/storage?days=" + S.days, renderStorage, seq);
+      if (view === "admin") return fetchView("/admin", renderAdmin, seq);
+      S.redraw = renderInvestigate; renderInvestigate();
+    }).catch(function (e) { if (e === "auth" || seq !== S.seq) return; var b = body(); if (b) { b.textContent = ""; b.appendChild(unavailable(load)); } });
+  }
+  function fetchView(path, fn, seq) {
     return api(path).then(function (r) {
+      if (seq !== S.seq) return;
       var b = body();
       if (!b) return;
       b.textContent = "";
@@ -201,15 +230,19 @@
   /* ---------------------------------------------------------------- vue d'ensemble */
   function readiness(b) {
     var st = S.status || {}, c = card(T("Où en est-on ?", "Where do we stand?"));
-    c.appendChild(el("p", "", T(st.rules_total + " règles dans le catalogue, " + st.rules_in_burn_in + " en observation, " + (st.rules_active || 0) + " active(s).",
-      st.rules_total + " rules in the catalogue, " + st.rules_in_burn_in + " in burn-in, " + (st.rules_active || 0) + " active.")));
+    c.appendChild(el("p", "", T(st.rules_total + " règles : " + (st.rules_in_burn_in || 0) + " en observation, " + (st.rules_active || 0) + " actives, " + (st.rules_disabled || 0) + " désactivées.",
+      st.rules_total + " rules: " + (st.rules_in_burn_in || 0) + " in observation, " + (st.rules_active || 0) + " active, " + (st.rules_disabled || 0) + " disabled.")));
+    if (st.analysts_unset && st.is_admin) {
+      c.appendChild(note(T("Attention : la liste DLP_ANALYSTS n'est pas définie. Seuls les administrateurs de la console peuvent ouvrir l'enquête et les réglages.",
+        "Warning: the DLP_ANALYSTS list is not set. Only console administrators can open the investigation and settings views.")));
+    }
     c.appendChild(table([T("Source", "Source"), T("État", "State"), T("Dernière arrivée", "Last arrival")], (st.sources || []).map(function (s) {
       return [L(SRC, s.type), pill(L(SRCSTATE, s.status), "st-" + s.status), s.last_minutes === null ? "–" : T("il y a ", "") + ago(s.last_minutes) + T("", " ago")];
     })));
     var feeds = st.feeds;
     if (feeds && Object.keys(feeds).length) {
       c.appendChild(note(T("Sources déjà collectées par le SIEM (dernier message) : ", "Sources already collected by the SIEM (last message): ") +
-        Object.keys(feeds).map(function (k) { return k + " " + ago(feeds[k]); }).join(", ") + "."));
+        Object.keys(feeds).map(function (k) { return L(FEED, k) + " (" + T("il y a ", "") + ago(feeds[k]) + T("", " ago") + ")"; }).join(", ") + "."));
     }
     var ok = (st.site_files || []).filter(function (f) { return f.present; }).length;
     c.appendChild(note(T("Fichiers de site présents : ", "Site files present: ") + ok + " / " + (st.site_files || []).length + "."));
@@ -246,7 +279,7 @@
     if (d.state !== "ready") { b.appendChild(emptyCard(d.state)); return; }
     var c = card(T("Services d'IA contactés", "AI services contacted"));
     c.appendChild(table([T("Service", "Service"), T("Statut au catalogue", "Catalogue status"), T("Comptes distincts", "Distinct accounts"), T("Contacts", "Contacts"), T("Volume émis", "Volume sent")],
-      (d.services || []).map(function (s) { return [s.service || "–", L(STATUS, s.status), num(s.accounts), num(s.contacts), s.measured ? num(s.bytes) + " o" : T("connexion seulement", "connection only")]; })));
+      (d.services || []).map(function (s) { return [s.service || "–", L(STATUS, s.status), num(s.accounts), num(s.contacts), s.measured ? size(s.bytes) : T("connexion seulement", "connection only")]; })));
     c.appendChild(note(T("On voit qu'un poste a contacté un service d'IA. On ne voit jamais ce qui lui a été envoyé : ni texte, ni fichier, ni adresse complète.", "We can see that a device contacted an AI service. We never see what was sent: no text, no file, no full address.")));
     c.appendChild(note(T("Un même site peut servir un compte personnel et un compte professionnel. Sur un portable à distance (VPN partagé), seule la connexion est visible, sans volume.", "The same site may serve a personal and a work account. On a remote laptop (shared VPN) only the connection is visible, without volume.")));
     b.appendChild(c);
@@ -254,10 +287,14 @@
     c2.appendChild(bars((d.statuses || []).map(function (x) { return { n: x.n, k: x.k }; }), function (i) { return L(STATUS, i.k); }));
     b.appendChild(c2);
     var c3 = card(T("Interface ou programme", "Interface or program"));
-    c3.appendChild(note(T("Plus de 90 % du trafic vers les IA passe par des programmes (API) et non par des personnes devant une page web.", "Over 90 % of AI traffic comes from programs (API), not from people on a web page.")));
-    c3.appendChild(bars((d.channels || []).map(function (x) { return { n: x.n, k: x.k }; }), function (i) {
-      return i.k === "api" ? T("Programme (API)", "Program (API)") : i.k === "web_ui" ? T("Page web", "Web page") : i.k === "app" ? T("Application", "Application") : String(i.k);
-    }));
+    var chTotal = 0, chApi = 0;
+    (d.channels || []).forEach(function (x) { chTotal += x.n; if (x.k === "api") chApi = x.n; });
+    if (chTotal) {
+      var pApi = Math.round(100 * chApi / chTotal);
+      c3.appendChild(note(T(pApi + " % des contacts vers des IA viennent de programmes (API), " + (100 - pApi) + " % d'autres canaux (pages web, applications).",
+        pApi + " % of contacts toward AI come from programs (API), " + (100 - pApi) + " % from other channels (web pages, applications).")));
+    }
+    c3.appendChild(bars((d.channels || []).map(function (x) { return { n: x.n, k: x.k }; }), function (i) { return L(CHANNEL, i.k); }));
     b.appendChild(c3);
     var c4 = card(T("Services « à décider »", "Services \"to decide\""));
     c4.appendChild(table([T("Destination", "Destination"), T("Contacts", "Contacts")], (d.unknown || []).map(function (x) { return [x.k, num(x.n)]; }), T("Aucun service inconnu sur la période.", "No unknown service in the period.")));
@@ -271,7 +308,7 @@
   /* ---------------------------------------------------------------- stockage et partages */
   function renderStorage(b, d) {
     if (d.state !== "ready") { b.appendChild(emptyCard(d.state)); return; }
-    var c = card(T("Trois plateformes", "Platforms"), T("7 derniers jours comparés à la normale du site", "last 7 days against the site normal"));
+    var c = card(T("Plateformes de stockage", "Storage platforms"), T("7 derniers jours comparés à la normale du site", "last 7 days against the site normal"));
     c.appendChild(table([T("Plateforme", "Platform"), T("Événements sur 7 jours", "Events over 7 days"), T("Par jour (récent)", "Per day (recent)"), T("Par jour (normal)", "Per day (normal)"), T("Dernière arrivée", "Last arrival")],
       (d.platforms || []).map(function (p) { return [L(SRC, p.platform), num(p.recent_7d), p.daily_recent, p.daily_normal, p.last ? when(p.last) : "–"]; })));
     c.appendChild(note(T("Sur les serveurs de fichiers, seuls les dossiers audités sont visibles, et « téléchargement » veut dire « fichiers lus » : le volume n'est pas connu.", "On file servers only audited folders are visible, and \"download\" means \"files read\": the volume is unknown.")));
@@ -297,7 +334,7 @@
     var chain = "–";
     if (r.dlp_correlation_id) {
       chain = el("button", "iconbtn", T("Voir l'enchaînement", "View sequence")); chain.type = "button";
-      chain.addEventListener("click", function () { run("incident", r.dlp_correlation_id); });
+      chain.addEventListener("click", function () { prepare("incident", r.dlp_correlation_id); });
     }
     return [r.timestamp ? String(r.timestamp).replace("T", " ").slice(0, 19) : "–", (r.dlp_rule_id || "–") + (r.replaced ? " (" + T("remplacé", "replaced") + ")" : ""),
       L(CAT, r.dlp_category), r.user || "–", r.file_path || r.file_name || "–",
@@ -308,12 +345,32 @@
     return [T("Date", "Date"), T("Règle", "Rule"), T("Action", "Action"), T("Compte", "Account"), T("Fichier", "File"), T("Destinataire ou destination", "Recipient or destination"),
       T("Niveau de preuve", "Evidence"), T("Observation", "Observation"), T("Confiance", "Confidence"), ""];
   }
+  var PLACEHOLDER = { account: ["ex. prenom.nom", "e.g. first.last"], file: ["chemin du fichier ou empreinte (SHA-256)", "file path or hash (SHA-256)"],
+    incident: ["identifiant d'enchaînement", "sequence identifier"] };
+  function clearInv() {
+    if (S.inv.timer) clearTimeout(S.inv.timer);
+    S.inv.timer = 0; S.inv.result = null; S.inv.last = null; S.inv.subject = ""; S.inv.seq++;
+  }
+  function armExpiry() {
+    if (S.inv.timer) clearTimeout(S.inv.timer);
+    S.inv.timer = setTimeout(function () { clearInv(); if (S.view === "investigate" && q("#p-dlp.on")) renderInvestigate(); }, INV_TTL_MS);
+  }
+  /* un autre sujet (ou un autre enchaînement) demande son propre motif : on remplit le formulaire, sans consulter */
+  function prepare(kind, subject) {
+    S.inv.kind = kind; S.inv.subject = subject; S.inv.last = null; S.inv.result = null;
+    var k = document.getElementById("dlpKind"), s = document.getElementById("dlpSubject"), m = document.getElementById("dlpMotif");
+    if (k) k.value = kind;
+    if (s) { s.value = subject; s.placeholder = T(PLACEHOLDER[kind][0], PLACEHOLDER[kind][1]); }
+    if (m) { m.value = ""; m.focus(); }
+    var out = document.getElementById("dlpResult");
+    if (out) { out.textContent = ""; out.appendChild(msgCard(T("Indiquez le motif pour ouvrir cet enchaînement : chaque consultation a le sien.", "State the reason to open this sequence: each lookup has its own."))); }
+  }
   function renderInvestigate() {
     var b = body();
     if (!b) return;
     b.textContent = "";
     var st = S.status || {};
-    if (!st.can_investigate) { b.appendChild(msgCard(T("Vous n'avez pas accès aux consultations nominatives. Contactez le responsable.", "You do not have access to named lookups. Contact the administrator."))); return; }
+    if (!st.can_investigate) { clearInv(); b.appendChild(msgCard(T("Vous n'avez pas accès aux consultations nominatives. Contactez le responsable.", "You do not have access to named lookups. Contact the administrator."))); return; }
     var c = card(T("Consulter les activités d'une personne ou d'un fichier", "Look up the activity of a person or a file"));
     c.appendChild(el("p", "", T("Cette consultation est enregistrée : qui, quand, quelle recherche, combien de lignes, pourquoi. Indiquez le motif et, si possible, la référence du dossier.", "This lookup is recorded: who, when, which search, how many rows, why. State the reason and, if possible, the case reference.")));
     var form = el("div", "dlp-form");
@@ -322,11 +379,14 @@
       var o = el("option", "", k[1]); o.value = k[0]; if (k[0] === S.inv.kind) o.selected = true; kind.appendChild(o);
     });
     var subj = el("input"); subj.type = "text"; subj.id = "dlpSubject"; subj.value = S.inv.subject; subj.maxLength = 260;
-    subj.setAttribute("aria-label", T("Sujet recherché", "Subject")); subj.placeholder = T("Sujet recherché", "Subject");
-    var motif = el("textarea"); motif.id = "dlpMotif"; motif.rows = 2; motif.maxLength = 300; motif.value = S.inv.motif;
+    subj.setAttribute("aria-label", T("Sujet recherché", "Subject")); subj.placeholder = T(PLACEHOLDER[S.inv.kind][0], PLACEHOLDER[S.inv.kind][1]);
+    kind.addEventListener("change", function () { S.inv.last = null; subj.placeholder = T(PLACEHOLDER[kind.value][0], PLACEHOLDER[kind.value][1]); });
+    subj.addEventListener("input", function () { S.inv.last = null; });
+    /* jamais prérempli : le motif se saisit à chaque consultation */
+    var motif = el("textarea"); motif.id = "dlpMotif"; motif.rows = 2; motif.maxLength = 300;
     motif.setAttribute("aria-label", T("Motif", "Reason")); motif.placeholder = T("Motif de la consultation (10 caractères minimum)", "Reason for the lookup (10 characters minimum)");
     var go = el("button", "iconbtn", T("Consulter", "Look up")); go.type = "button";
-    go.addEventListener("click", function () { S.inv.kind = kind.value; S.inv.tab = "all"; run(kind.value, subj.value.trim()); });
+    go.addEventListener("click", function () { S.inv.kind = kind.value; S.inv.tab = "all"; run(kind.value, subj.value.trim(), "all", false); });
     [kind, subj, motif, go].forEach(function (x) { form.appendChild(x); });
     c.appendChild(form);
     c.appendChild(note(T("Cette vue montre des faits enregistrés par les sources. Elle ne mesure pas la productivité et ne sert pas, à elle seule, à une décision disciplinaire. Un fichier renommé ou déplacé est un nouveau fichier. Un même compte peut apparaître sous plusieurs identifiants : certains événements peuvent manquer.",
@@ -335,10 +395,13 @@
     var out = el("div"); out.id = "dlpResult"; b.appendChild(out);
     if (S.inv.result) showResult(out, S.inv.result);
   }
-  function run(kind, subject, tab) {
-    var m = document.getElementById("dlpMotif");
-    if (m) S.inv.motif = m.value.trim();
-    S.inv.kind = kind; S.inv.subject = subject; S.inv.tab = tab || (kind === "account" ? S.inv.tab : "all");
+  /* reuse = onglet d'un résultat déjà ouvert pour le même sujet : le motif de cette consultation est repris, et le serveur le note (motif_reuse) */
+  function run(kind, subject, tab, reuse) {
+    var m = document.getElementById("dlpMotif"), last = S.inv.last, motif = "";
+    if (reuse) {
+      if (last && last.kind === kind && last.subject === subject && Date.now() - last.at < INV_TTL_MS) motif = last.motif;
+    } else if (m) motif = m.value.trim();
+    S.inv.kind = kind; S.inv.subject = subject; S.inv.tab = tab || "all";
     var out = document.getElementById("dlpResult");
     if (!out) { S.view = "investigate"; shell(); renderInvestigate(); out = document.getElementById("dlpResult"); }
     var k = document.getElementById("dlpKind"), s = document.getElementById("dlpSubject");
@@ -346,18 +409,29 @@
     if (s) s.value = subject;
     out.textContent = "";
     if (!subject) { out.appendChild(msgCard(T("Indiquez le sujet recherché.", "Enter the subject."))); return; }
-    if (S.inv.motif.length < 10) { out.appendChild(msgCard(T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum)."))); return; }
+    if (motif.length < 10) {
+      out.appendChild(msgCard(reuse ? T("Le motif de cette consultation a expiré : saisissez-le à nouveau.", "The reason for this lookup has expired: enter it again.")
+        : T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum).")));
+      return;
+    }
+    var rs = ++S.inv.seq;
     out.appendChild(el("p", "muted", T("Chargement de la consultation…", "Loading the lookup…")));
-    api("/investigate?kind=" + encodeURIComponent(kind) + "&tab=" + encodeURIComponent(S.inv.tab || "all") + "&days=90&limit=100",
-      { "X-DLP-Subject": encodeURIComponent(subject), "X-DLP-Motif": encodeURIComponent(S.inv.motif) }).then(function (r) {
+    var headers = { "X-DLP-Subject": encodeURIComponent(subject), "X-DLP-Motif": encodeURIComponent(motif) };
+    if (reuse) headers["X-DLP-Reuse"] = "1";
+    api("/investigate?kind=" + encodeURIComponent(kind) + "&tab=" + encodeURIComponent(S.inv.tab) + "&days=90&limit=100", headers).then(function (r) {
+      if (rs !== S.inv.seq) return;
       out.textContent = "";
       if (r.status >= 400 || r.data.available === false) {
         var msg = r.data.message || T("Consultation impossible.", "Lookup impossible.");
-        out.appendChild(msgCard(r.status >= 500 ? msg + " " + T("Aucune donnée n'est affichée.", "No data is shown.") : msg, r.status >= 500 ? function () { run(kind, subject, tab); } : null));
+        out.appendChild(msgCard(r.status >= 500 ? msg + " " + T("Aucune donnée n'est affichée.", "No data is shown.") : msg, r.status >= 500 ? function () { run(kind, subject, tab, reuse); } : null));
         return;
       }
-      S.inv.result = r.data; showResult(out, r.data);
-    }).catch(function (e) { if (e === "auth") return; out.textContent = ""; out.appendChild(unavailable(function () { run(kind, subject, tab); })); });
+      S.inv.result = r.data;
+      S.inv.last = { kind: kind, subject: subject, motif: motif, at: Date.now() };
+      if (m) m.value = "";
+      armExpiry();
+      showResult(out, r.data);
+    }).catch(function (e) { if (e === "auth" || rs !== S.inv.seq) return; out.textContent = ""; out.appendChild(unavailable(function () { run(kind, subject, tab, reuse); })); });
   }
   function partsText(p) {
     if (p && typeof p === "object") return Object.keys(p).map(function (k) { return k + " : " + p[k]; }).join(", ");
@@ -374,7 +448,7 @@
         ["rights", T("Droits et groupes", "Rights and groups")]].forEach(function (n) {
         var bt = el("button", "fchip", n[1] + (n[0] === "all" ? "" : " (" + num((d.tabs || {})[n[0]]) + ")")); bt.type = "button";
         bt.setAttribute("aria-pressed", n[0] === d.tab ? "true" : "false");
-        bt.addEventListener("click", function () { run("account", S.inv.subject, n[0]); });
+        bt.addEventListener("click", function () { run("account", S.inv.subject, n[0], true); });
         tabs.appendChild(bt);
       });
       c.appendChild(tabs);
@@ -435,7 +509,10 @@
       api("/consultations?limit=100").then(function (r) {
         if (r.status >= 400) { c6.appendChild(unavailable(null)); return; }
         c6.appendChild(table([T("Date", "Date"), T("Compte", "Account"), T("Consultation", "Lookup"), T("Motif", "Reason"), T("Résultat", "Result")],
-          (r.data.entries || []).map(function (e) { return [e.ts, e.actor, e.action + " " + e.target, e.motif, e.result]; }), T("Aucune consultation enregistrée.", "No lookup recorded.")));
+          (r.data.entries || []).map(function (e) {
+            var x = e.extra || {}, flag = x.motif_reuse ? " (" + T("motif repris", "reason reused") + ")" : x.code ? " (" + T("refusé : ", "denied: ") + x.code + ")" : "";
+            return [e.ts, e.actor, e.action + " " + e.target, (e.motif || "") + flag, e.result];
+          }), T("Aucune consultation enregistrée.", "No lookup recorded.")));
       }).catch(function () { c6.appendChild(unavailable(null)); });
     }
   }

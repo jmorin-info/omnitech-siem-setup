@@ -68,7 +68,7 @@ class FakeOpenSearch:
         if "day" in aggs and "rule" in aggs:
             return _result(7, aggs={"day": {"buckets": [{"key": 1, "key_as_string": "2026-12-01", "doc_count": 7,
                                                          "sev": _buckets(("INFO", 5), ("ELEVE", 2))}]},
-                                    "rule": _buckets(("DLP-001", 4), ("DLP-002", 3)), "ev": _buckets(("n1_connection", 7)),
+                                    "rule": _buckets(("DLP-001", 4), ("DLP-002", 3), ("", 2)), "ev": _buckets(("n1_connection", 7)),
                                     "obs": _buckets(("observed", 7)), "sev": _buckets(("INFO", 5), ("ELEVE", 2)), "chains": {"value": 3}})
         if "svc" in aggs:
             return _result(4, aggs={"svc": {"buckets": [{"key": "ai-provider-a", "doc_count": 4, "accounts": {"value": 2},
@@ -78,7 +78,7 @@ class FakeOpenSearch:
                                     "chain": {"doc_count": 1, "rule": {"buckets": [{"key": "DLP-009", "doc_count": 1, "chains": {"value": 1}, "ev": _buckets(("n1_connection", 1))}]}}})
         if "plat" in aggs:
             return _result(9, aggs={"plat": {"buckets": [{"key": "file_server", "doc_count": 9, "recent": {"doc_count": 7}, "before": {"doc_count": 42}, "last": {"value": 1.0}}]},
-                                    "day": {"buckets": []}, "external": {"doc_count": 2, "day": {"buckets": []}}, "org_link": {"doc_count": 1},
+                                    "day": {"doc_count": 0, "h": {"buckets": []}}, "external": {"doc_count": 2, "day": {"buckets": []}}, "org_link": {"doc_count": 1},
                                     "groups": {"doc_count": 0, "day": {"buckets": []}}})
         if "tabs" in aggs:
             return _result(len(self.rows), self.rows, {"tabs": {"buckets": {"read": {"doc_count": 1}, "deleted": {"doc_count": 0}}}})
@@ -91,6 +91,7 @@ def dlp(api, monkeypatch, tmp_path):
     monkeypatch.setattr(api, "DLP_CATALOGUE", str(ROOT / "docs" / "dlp" / "rules-catalogue.json"))
     monkeypatch.setattr(api, "SOC_DEFAULT_ROLE", "analyste")
     monkeypatch.setattr(api, "SOC_ADMINS", {"admin1"})
+    monkeypatch.setattr(api, "DLP_ANALYSTS", {"alice", "bob"})
     monkeypatch.setattr(api, "REDACT", False)
     api._CACHE.clear()
     fake = FakeOpenSearch()
@@ -192,7 +193,8 @@ def test_investigation_requires_a_reason_a_subject_and_an_analyst_role(dlp):
         assert call(dlp, base, path, headers=consult(subject="a;b|c"))[0] == 400           # invalid subject
         assert call(dlp, base, "/m/api/dlp/investigate?kind=other", headers=consult())[0] == 400
         assert call(dlp, base, "/m/api/dlp/investigate?kind=account&tab=zzz", headers=consult())[0] == 400
-    assert not (Path(dlp.DLP_CONSULT_FILE)).exists()                                       # nothing journaled, nothing read
+    entries = [json.loads(line) for line in Path(dlp.DLP_CONSULT_FILE).read_text(encoding="utf-8").splitlines()]
+    assert entries and all(e["action"].startswith("dlp_denied_") for e in entries)          # refusals are traced, no consultation recorded
     assert not [c for c in dlp.fake.calls if c[1].get("_source")]
 def test_reader_role_and_non_listed_accounts_cannot_open_nominative_views(dlp, monkeypatch):
     monkeypatch.setattr(dlp, "SOC_DEFAULT_ROLE", "lecteur")
@@ -255,6 +257,127 @@ def test_investigation_rate_is_limited(dlp, monkeypatch):
     with serve(dlp.H) as base:
         codes = [call(dlp, base, "/m/api/dlp/investigate?kind=account", headers=consult())[0] for _ in range(3)]
     assert codes == [200, 200, 429]
+def _bodies(api, key):
+    return [c[1] for c in api.fake.calls if c[0] == api.DLP_INDEX and key in (c[1].get("aggs") or {})]
+def test_named_views_are_closed_by_default_until_the_analyst_list_is_set(dlp, monkeypatch):
+    """An empty DLP_ANALYSTS must not open the named views to every account that merely holds the default analyst role."""
+    monkeypatch.setattr(dlp, "DLP_ANALYSTS", set())
+    assert dlp.SOC_DEFAULT_ROLE == "analyste"
+    with serve(dlp.H) as base:
+        code, status, _ = call(dlp, base, "/m/api/dlp/status")
+        assert code == 200 and status["can_investigate"] is False and status["analysts_unset"] is True
+        assert call(dlp, base, "/m/api/dlp/investigate?kind=account", headers=consult())[0] == 403
+        assert call(dlp, base, "/m/api/dlp/admin")[0] == 403
+        assert call(dlp, base, "/m/api/dlp/overview")[0] == 200                           # aggregates stay open
+        assert call(dlp, base, "/m/api/dlp/investigate?kind=account", user="admin1", headers=consult())[0] == 200
+        monkeypatch.setattr(dlp, "DLP_ANALYSTS", {"alice"})
+        code, status, _ = call(dlp, base, "/m/api/dlp/status")
+        assert status["can_investigate"] is True and status["analysts_unset"] is False
+def test_refused_attempts_leave_a_trace_without_returning_anything_more(dlp, monkeypatch):
+    dlp.fake.rows = ROWS
+    monkeypatch.setattr(dlp, "DLP_ANALYSTS", {"carol"})
+    with serve(dlp.H) as base:
+        code, body, _ = call(dlp, base, "/m/api/dlp/investigate?kind=account", headers=consult("victim@example.test", "Probing without a right"))
+        assert code == 403 and set(body) == {"error", "available", "message"}
+        assert call(dlp, base, "/m/api/dlp/admin")[0] == 403
+        assert call(dlp, base, "/m/api/dlp/consultations")[0] == 403
+        assert call(dlp, base, "/m/api/dlp/investigate?kind=account", user="carol", headers=consult("a|b"))[0] == 400
+        assert call(dlp, base, "/m/api/dlp/investigate?kind=account", user="carol", headers=consult(motif="short"))[0] == 400
+        _, journal, _ = call(dlp, base, "/m/api/dlp/consultations", user="admin1")
+    assert journal["chain_ok"] is True
+    by_action = [(e["actor"], e["action"], e["extra"]["code"]) for e in reversed(journal["entries"])]
+    assert by_action == [("alice", "dlp_denied_account", "role"), ("alice", "dlp_denied_admin", "role"), ("alice", "dlp_denied_journal", "role"),
+                         ("carol", "dlp_denied_account", "bad_subject"), ("carol", "dlp_denied_account", "motif_required")]
+    assert journal["entries"][-1]["target"] == "account:victim@example.test" and journal["entries"][-1]["motif"] == "Probing without a right"
+    assert not [c for c in dlp.fake.calls if c[1].get("_source")]                           # nothing was read for a refused attempt
+def test_denied_trace_is_capped_so_probing_cannot_fill_the_journal(dlp, monkeypatch):
+    monkeypatch.setattr(dlp, "DLP_ANALYSTS", {"carol"})
+    monkeypatch.setattr(dlp, "DLP_RATE_MAX", 3)
+    dlp._DLP_RATE.clear()
+    with serve(dlp.H) as base:
+        for _ in range(10):
+            assert call(dlp, base, "/m/api/dlp/admin")[0] == 403
+        _, journal, _ = call(dlp, base, "/m/api/dlp/consultations", user="admin1")
+    assert journal["total"] == 3
+def test_account_tabs_filter_after_the_counters_so_every_tab_count_is_right(dlp):
+    dlp.fake.rows = ROWS
+    with serve(dlp.H) as base:
+        call(dlp, base, "/m/api/dlp/investigate?kind=account&tab=read", headers=consult())
+        call(dlp, base, "/m/api/dlp/investigate?kind=account&tab=all", headers=consult())
+        call(dlp, base, "/m/api/dlp/investigate?kind=account&tab=deleted", headers=dict(consult(), **{"X-DLP-Reuse": "1"}))
+        _, journal, _ = call(dlp, base, "/m/api/dlp/consultations", user="admin1")
+    read, everything, deleted = _bodies(dlp, "tabs")
+    assert "file_access" not in json.dumps(read["query"]) and read["post_filter"]["bool"]["filter"][1]["terms"]["dlp_category"] == ["file_access", "download"]
+    assert set(read["aggs"]["tabs"]["filters"]["filters"]) == {"read", "deleted", "shared", "links", "rights", "received"}
+    assert "post_filter" not in everything and deleted["post_filter"]["bool"]["filter"][1]["terms"]["dlp_category"] == ["delete"]
+    assert read["query"] == everything["query"] == deleted["query"]
+    reuse = {e["target"] + e["extra"]["tab"]: e["extra"].get("motif_reuse") for e in journal["entries"]}
+    assert reuse == {"account:alice@example.testread": None, "account:alice@example.testall": None, "account:alice@example.testdeleted": True}
+def test_storage_figures_are_all_bounded_to_the_chosen_period(dlp):
+    with serve(dlp.H) as base:
+        code, body, _ = call(dlp, base, "/m/api/dlp/storage?days=7")
+    assert code == 200 and body["days"] == 7
+    request = _bodies(dlp, "plat")[0]
+    text = json.dumps(request["query"])
+    assert '"now-28d"' in text                                                              # base window keeps the 21-day normal
+    for name in ("day", "external", "org_link", "groups"):
+        assert {"range": {"timestamp": {"gte": "now-7d"}}} in (request["aggs"][name]["filter"].get("bool", {}).get("filter") or [request["aggs"][name]["filter"]]), name
+def test_overview_ignores_raw_events_that_carry_no_rule(dlp):
+    with serve(dlp.H) as base:
+        _, body, _ = call(dlp, base, "/m/api/dlp/overview")
+    main = _bodies(dlp, "rule")[0]
+    rule_filter = [f for f in main["query"]["bool"]["filter"] if "bool" in f][0]["bool"]
+    assert rule_filter["filter"] == [{"exists": {"field": "dlp_rule_id"}}] and rule_filter["must_not"] == [{"term": {"dlp_rule_id": ""}}]
+    assert [r["id"] for r in body["by_rule"]] == ["DLP-001", "DLP-002"]
+def test_file_lookup_accepts_french_names_and_ignores_case(dlp):
+    dlp.fake.rows = ROWS
+    path = "\\\\srv\\Direction\\Bilan prévisionnel 2026 (v2).xlsx"
+    with serve(dlp.H) as base:
+        for subject in (path, "Dossier d'étude – n°1 & suite [v2].docx", "report.docx", "a" * 40):
+            assert call(dlp, base, "/m/api/dlp/investigate?kind=file", headers=consult(subject))[0] == 200, subject
+        code, body, _ = call(dlp, base, "/m/api/dlp/investigate?kind=file", headers=consult("bad|name;x"))
+        assert code == 400 and body["error"] == "bad_subject" and "|" in body["message"] and "retirez" in body["message"]
+        assert call(dlp, base, "/m/api/dlp/investigate?kind=file", headers=consult("x"))[1]["message"].startswith("Sujet recherché absent")
+    queries = [json.dumps(c[1]["query"]) for c in dlp.fake.calls if c[1].get("_source")]
+    assert '"file_path": {"value": "\\\\\\\\srv' in queries[0] and '"case_insensitive": true' in queries[0]
+    assert '"file_name"' in queries[1] and '"file_name": {"value": "report.docx", "case_insensitive": true}' in queries[2]
+    assert '"file_hash": "' + "a" * 40 in queries[3]
+def test_status_and_settings_report_the_same_effective_rule_states(dlp):
+    (dlp.site / "dlp.json").write_text(json.dumps({"rules": {"DLP-001": {"state": "active"}, "DLP-002": {"state": "disabled"}, "DLP-003": "oops"}}), encoding="utf-8")
+    with serve(dlp.H) as base:
+        _, status, _ = call(dlp, base, "/m/api/dlp/status")
+        _, admin, _ = call(dlp, base, "/m/api/dlp/admin")
+    states = [r["state"] for r in admin["rules"]]
+    assert (status["rules_in_burn_in"], status["rules_active"], status["rules_disabled"]) == (35, 1, 1)
+    assert (states.count("burn_in"), states.count("active"), states.count("disabled")) == (35, 1, 1)
+    assert status["rules_total"] == len(states) == 37
+def test_enumerations_of_the_page_match_the_event_contract(dlp):
+    schema = json.loads((ROOT / "docs" / "dlp" / "schema" / "event.schema.json").read_text(encoding="utf-8"))["properties"]
+    assert set(dlp.DLP_SOURCE_TYPES) == set(schema["dlp_source_type"]["enum"]) and len(dlp.DLP_SOURCE_TYPES) == len(set(dlp.DLP_SOURCE_TYPES))
+    assert {c for cats in dlp.DLP_TABS.values() for c in (cats or [])} <= set(schema["dlp_category"]["enum"])
+    assert set(dlp.DLP_STORAGE_TYPES) <= set(schema["dlp_source_type"]["enum"])
+    js = (SOC / "app-dlp.js").read_text(encoding="utf-8")
+    def keys(var):
+        block = re.search(r"var " + var + r" = \{(.*?)\};", js, re.S).group(1)
+        return set(re.findall(r'(?:^|,)\s*"?([a-z0-9_-]+)"?:\s*\[', block))
+    assert keys("CAT") == set(schema["dlp_category"]["enum"])
+    assert keys("EVIDENCE") == set(schema["dlp_evidence_level"]["enum"])
+    assert keys("OBS") == set(schema["dlp_observation"]["enum"])
+    assert keys("STATUS") == set(schema["dlp_ai_status"]["enum"])
+    assert keys("TARGET") == set(schema["dlp_target_type"]["enum"])
+    assert keys("CHANNEL") == set(schema["dlp_destination_channel"]["enum"])
+    assert keys("SRC") | {"m365_co" + "pilot"} == set(schema["dlp_source_type"]["enum"]) and 'SRC["m365_co" + "pilot"]' in js
+def test_the_assistant_source_is_listed_in_the_readiness_table(dlp):
+    with serve(dlp.H) as base:
+        _, body, _ = call(dlp, base, "/m/api/dlp/status")
+    assert "m365_co" + "pilot" in [s["type"] for s in body["sources"]]
+def test_index_state_and_superseded_list_are_not_asked_again_on_every_view(dlp):
+    with serve(dlp.H) as base:
+        for path in ("overview", "overview", "ai", "storage"):
+            assert call(dlp, base, "/m/api/dlp/" + path)[0] == 200
+    probes = [c for c in dlp.fake.calls if c[0] == dlp.DLP_INDEX and c[1].get("size") == 0 and not c[1].get("aggs")]
+    assert len(probes) == 1
+    assert len([c for c in dlp.fake.calls if "dlp_supersedes" in json.dumps(c[1].get("aggs") or {})]) == 1
 # ---------------------------------------------------------------------------------------------- administration (read only)
 def test_admin_view_reads_site_files_and_flags_problems(dlp):
     (dlp.site / "dlp.json").write_text("{not json", encoding="utf-8")
@@ -301,6 +424,15 @@ def test_dlp_front_is_csp_compatible_passive_and_free_of_emoji():
     assert not emoji.search(js) and not emoji.search(css)
     for text in re.findall(r'"((?:Chargement|Loading)[^"]*)"', js):
         assert re.match(r"^(Chargement|Calcul|Loading|Computing)\b[\s\S]{0,140}(…|\.\.\.)$", text), text
+def test_front_does_not_keep_or_prefill_reasons_and_ignores_stale_answers():
+    js = (SOC / "app-dlp.js").read_text(encoding="utf-8")
+    assert "S.inv.motif" not in js and "motif.value = S." not in js                      # the reason is typed for every lookup
+    assert "X-DLP-Reuse" in js and "INV_TTL_MS" in js and "clearInv()" in js              # reuse only inside one result, expiry, clean on leaving
+    assert js.count("seq !== S.seq") >= 3 and "rs !== S.inv.seq" in js                    # request sequence tokens
+    assert "Plus de 90" not in js and "Over 90" not in js and "Trois plateformes" not in js and "Burn-in" not in js
+    assert re.search(r"function statusOnce", js) and "STATUS_TTL_MS" in js
+    prof = (SOC / "app-professional.js").read_text(encoding="utf-8")
+    assert "/dlp/status" not in prof
 def test_dlp_backend_code_has_no_action_path_and_no_write_verb():
     src = (ROOT / "mobile" / "omni-mobile-api.py").read_text(encoding="utf-8")
     block = src[src.index("# ------------------------------------------------------------------ OMNI-DLP"):src.index("class H(BaseHTTPRequestHandler):")]
