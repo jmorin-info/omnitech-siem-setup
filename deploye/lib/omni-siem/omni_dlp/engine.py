@@ -181,7 +181,9 @@ class Engine:
                 "evidence": by(rules, "dlp_evidence_level"), "observation": by(rules, "dlp_observation"),
                 "source_type": by(rules, "dlp_source_type"), "attribution": by(rules, "dlp_attribution"),
                 "raw_by_category": by(raw, "dlp_category"), "raw_by_source_type": by(raw, "dlp_source_type"),
-                "chains": len({e.get("dlp_correlation_id") for e in rules})}
+                "chains": len({e.get("dlp_correlation_id") for e in rules}),
+                "identities_with_rule_events": len({e.get("dlp_identity_key") for e in rules}),
+                "identities_seen": len({e.get("dlp_identity_key") for e in events})}
 
     def coverage(self):
         return {"evaluated": sorted(EVALUATED), "not_evaluated": NOT_EVALUATED,
