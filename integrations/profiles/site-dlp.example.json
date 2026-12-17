@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "site": {
+    "name": "Example (DLP observation on file servers and SharePoint/OneDrive)",
+    "modules": ["dlp"],
+    "sources": ["windows_security", "m365", "dlp"],
+    "features": [],
+    "dashboards": {"soc": "000000000000000000000000"}
+  },
+  "integrations": {
+    "dlp": {
+      "parameters": {
+        "gelf_port": 12236,
+        "index_retention_days": 180,
+        "opensearch_url": "http://127.0.0.1:9200",
+        "site_dir": "/etc/omni-siem/dlp"
+      },
+      "secrets": {},
+      "inputs": {"gelf": "000000000000000000000000"},
+      "dashboards": {}
+    }
+  }
+}

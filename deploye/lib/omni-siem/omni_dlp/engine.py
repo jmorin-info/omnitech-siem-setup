@@ -55,7 +55,7 @@ class Engine:
             self.state.setdefault(key, {} if key != "outbox" else [])
         self.classifier = Classifier(settings.classification, getattr(settings, "hashes", {}))
         self.resolver = IdentityResolver(settings.links)
-        self.correlator = Correlator(settings, self.classifier, self.state.setdefault("corr", {}), Periods(settings.exceptions, tzname))
+        self.correlator = Correlator(settings, self.classifier, self.state.setdefault("corr", {}), Periods(settings.exceptions, tzname or os.environ.get("OMNI_DLP_TZ")))
         self.sender = sender
         self.hosts = settings.file_server_hosts()
         self.exceptions, self.unsupported = parse_exceptions(settings.exceptions, day_of(now or time.time()))

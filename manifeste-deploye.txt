@@ -53,6 +53,9 @@
 /etc/systemd/system/omni-disk-guard.service.d/50-depot-reference.conf	deploye/systemd/omni-disk-guard.service.d/50-depot-reference.conf
 /etc/systemd/system/omni-disk-guard.service.d/hardening.conf	deploye/systemd/omni-disk-guard.service.d/hardening.conf
 /etc/systemd/system/omni-disk-guard.timer	deploye/systemd/omni-disk-guard.timer
+/etc/systemd/system/omni-dlp-engine.service	deploye/systemd/omni-dlp-engine.service
+/etc/systemd/system/omni-dlp-engine.service.d/hardening.conf	deploye/systemd/omni-dlp-engine.service.d/hardening.conf
+/etc/systemd/system/omni-dlp-engine.timer	deploye/systemd/omni-dlp-engine.timer
 /etc/systemd/system/omni-drift-check.service	deploye/systemd/omni-drift-check.service
 /etc/systemd/system/omni-drift-check.service.d/hardening.conf	deploye/systemd/omni-drift-check.service.d/hardening.conf
 /etc/systemd/system/omni-drift-check.service.d/zz-lecture-nft.conf	deploye/systemd/omni-drift-check.service.d/zz-lecture-nft.conf
@@ -212,6 +215,14 @@
 /opt/oms-seal-sla/README.md	deploye/opt/oms-seal-sla/README.md
 /opt/oms-seal-sla/seal_sla_poller.py	deploye/opt/oms-seal-sla/seal_sla_poller.py
 /usr/local/lib/omni-siem/omni_cible.py	deploye/lib/omni-siem/omni_cible.py
+/usr/local/lib/omni-siem/omni_dlp/__init__.py	deploye/lib/omni-siem/omni_dlp/__init__.py
+/usr/local/lib/omni-siem/omni_dlp/classify.py	deploye/lib/omni-siem/omni_dlp/classify.py
+/usr/local/lib/omni-siem/omni_dlp/common.py	deploye/lib/omni-siem/omni_dlp/common.py
+/usr/local/lib/omni-siem/omni_dlp/correlate.py	deploye/lib/omni-siem/omni_dlp/correlate.py
+/usr/local/lib/omni-siem/omni_dlp/engine.py	deploye/lib/omni-siem/omni_dlp/engine.py
+/usr/local/lib/omni-siem/omni_dlp/identity.py	deploye/lib/omni-siem/omni_dlp/identity.py
+/usr/local/lib/omni-siem/omni_dlp/normalize.py	deploye/lib/omni-siem/omni_dlp/normalize.py
+/usr/local/lib/omni-siem/omni_dlp/transport.py	deploye/lib/omni-siem/omni_dlp/transport.py
 /usr/local/lib/omni-siem/omni_fp_v4.py	deploye/lib/omni-siem/omni_fp_v4.py
 /usr/local/lib/omni-siem/omni_mail_v3.py	deploye/lib/omni-siem/omni_mail_v3.py
 /usr/local/lib/omni-siem/omni_site.py	deploye/lib/omni-siem/omni_site.py
@@ -225,6 +236,7 @@
 /usr/local/sbin/omni-cert-check	deploye/sbin/omni-cert-check
 /usr/local/sbin/omni-cert-renew	deploye/sbin/omni-cert-renew
 /usr/local/sbin/omni-collect-health	deploye/sbin/omni-collect-health
+/usr/local/sbin/omni-dlp-engine	deploye/sbin/omni-dlp-engine
 /usr/local/sbin/omni-drift-check	deploye/sbin/omni-drift-check
 /usr/local/sbin/omni-fortidhcp-fetch	deploye/sbin/omni-fortidhcp-fetch
 /usr/local/sbin/omni-fp	tools/omni-fp

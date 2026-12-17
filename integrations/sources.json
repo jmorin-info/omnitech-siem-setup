@@ -287,6 +287,22 @@
       "streams": [
         "OMNI - Interne SIEM"
       ]
+    },
+    "dlp": {
+      "title": "OMNI-DLP (détection de fuite de données, observation seule)",
+      "module": "dlp",
+      "event_source": [
+        "dlp"
+      ],
+      "streams": [
+        "OMNI integration - DLP"
+      ],
+      "expected_minutes": 60,
+      "fields": [
+        "dlp_event_id",
+        "dlp_category",
+        "dlp_source_type"
+      ]
     }
   },
   "features": {
