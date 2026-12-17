@@ -408,8 +408,10 @@ def test_dlp_assets_are_published_cached_and_never_stored_offline():
     data_ok = re.search(r"DATA_OK = new Set\(\[(.*?)\]\)", sw, re.S).group(1)
     assert "dlp" not in data_ok.lower()
     assert "<script>" not in html
+    # The shell version must be at least the release that introduced the DLP assets; later console releases bump it again.
     version = re.search(r'const VERSION = "([^"]+)"', sw).group(1)
-    assert version.endswith("2026121701")
+    stamp = re.search(r"-(\d{10})$", version)
+    assert stamp and int(stamp.group(1)) >= 2026121701
 def test_dlp_front_is_csp_compatible_passive_and_free_of_emoji():
     js = (SOC / "app-dlp.js").read_text(encoding="utf-8")
     css = (SOC / "app-dlp.css").read_text(encoding="utf-8")
