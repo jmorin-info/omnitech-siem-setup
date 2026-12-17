@@ -52,14 +52,16 @@ when
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "\\\\Device\\\\CdRom", true)
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "C:\\\\Windows", true)
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "\\\\AppData\\\\", true)
-  AND NOT starts_with(to_string(\$message.${WD}_ObjectName), "\\\\Device\\\\HarddiskVolume", true)
+  AND NOT ( regex("(?i)^\\\\\\\\Device\\\\\\\\HarddiskVolume[0-9]+\\\\\\\\", to_string(\$message.${WD}_ObjectName)).matches == true )
 then
   set_field("alert_tag", "file_sensitive_access");
 end
 EOF
 
 # Removable media: with the "Removable Storage" audit subcategory, 4663 carries a device path
-# (\Device\HarddiskVolumeN\...) instead of a drive letter. These events are NOT server-side
+# (\Device\HarddiskVolumeN\..., N numeric) instead of a drive letter. Volume shadow copies
+# (\Device\HarddiskVolumeShadowCopyN\..., e.g. a copy of the directory database) and volumes mounted in a folder do
+# not match: they stay sensitive access, never removable. These events are NOT server-side
 # sensitive-folder access: they are flagged apart (file_removable) so that DLP rules can use them
 # and so that file_sensitive_access keeps meaning "a monitored folder was read".
 ensure_rule "omni-file-12-removable" <<EOF
@@ -68,7 +70,7 @@ when
   to_string(\$message.event_source) == "windows_security"
   AND to_long(\$message.event_id, 0) == 4663
   AND NOT ends_with(to_string(\$message.user), "\$")
-  AND starts_with(to_string(\$message.${WD}_ObjectName), "\\\\Device\\\\HarddiskVolume", true)
+  AND regex("(?i)^\\\\\\\\Device\\\\\\\\HarddiskVolume[0-9]+\\\\\\\\", to_string(\$message.${WD}_ObjectName)).matches == true
 then
   set_field("file_removable", true);
 end
@@ -151,7 +153,7 @@ when
   AND ( contains(to_string(\$message.${WD}_AccessList), "%%1537", true)
      OR to_long(\$message.event_id, 0) == 4660 )
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "C:\\\\Windows", true)
-  AND NOT starts_with(to_string(\$message.${WD}_ObjectName), "\\\\Device\\\\HarddiskVolume", true)
+  AND NOT ( regex("(?i)^\\\\\\\\Device\\\\\\\\HarddiskVolume[0-9]+\\\\\\\\", to_string(\$message.${WD}_ObjectName)).matches == true )
 then
   set_field("alert_tag", "file_delete_sensible");
 end

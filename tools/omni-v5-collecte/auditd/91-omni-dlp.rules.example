@@ -41,15 +41,23 @@
 
 ## 6. Archive and compression tools run by a logged-in user (staging before exfiltration).
 ## Each line must point at an installed binary: the kernel refuses an exe= rule whose path does not exist.
+## Both /usr/bin and /bin paths are listed (hosts without a merged /usr keep tar, gzip and bzip2 in /bin); the
+## deployer drops the path that does not exist and the second line when /bin is a link to /usr/bin.
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/tar -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/bin/tar -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/zip -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/bin/zip -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/7z -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/7za -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/7zr -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/rar -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/gzip -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/bin/gzip -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/bzip2 -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/bin/bzip2 -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/xz -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/bin/xz -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/zstd -F auid>=1000 -F auid!=unset -k omni_dlp_archive
+-a always,exit -F arch=b64 -S execve -F exe=/bin/zstd -F auid>=1000 -F auid!=unset -k omni_dlp_archive
 
 ## No "-e 2": rules stay changeable so that a rollback never needs a reboot.

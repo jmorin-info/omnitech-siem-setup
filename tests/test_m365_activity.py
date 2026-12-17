@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import io
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -272,14 +275,71 @@ def test_message_serialisable_gelf(act):
 
 def test_collecteur_sans_client_d_ecriture_hors_abonnement(act):
     source = SCRIPT.read_text(encoding="utf-8")
-    assert source.count('"POST"') == 2  # signature de req() et demarrage d'abonnement (existant)
+    # POST autorise : signature de req(), demarrage d'abonnement (existant) et envoi GELF ; rien d'autre.
+    for line in (l for l in source.splitlines() if '"POST"' in l):
+        assert any(k in line for k in ('method == "POST"', "subscriptions/start", "_conn.request(")), line
     for interdit in ("PUT", "DELETE", "PATCH"):
         assert f'"{interdit}"' not in source
-
-
 def test_copie_embarquee_dans_l_installeur_identique(act):
     """18-m365-activity.sh installe le meme code que deploye/sbin (deux copies, une seule verite)."""
     texte = HEREDOC.read_text(encoding="utf-8")
     debut = texte.index("<<'PYEOF'\n") + len("<<'PYEOF'\n")
     fin = texte.index("\nPYEOF\n", debut) + 1
     assert texte[debut:fin] == SCRIPT.read_text(encoding="utf-8")
+def test_epoch_date_naive_est_utc_sous_fuseau_local(act):
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "Europe/Paris"; time.tzset()
+    try:
+        assert act.epoch("2026-12-01T10:00:00") == 1796119200.0
+        assert act.epoch("2026-12-01T10:00:00Z") == 1796119200.0
+        assert act.epoch("2026-12-01T10:00:00.123456") == 1796119200.0
+        assert act.epoch("2026-12-01T11:00:00.5+01:00") == 1796119200.0
+        assert act.epoch("2026-07-01T10:00:00") == 1782900000.0  # ete : meme valeur UTC, sans decalage de 2 h
+    finally:
+        if old is None: os.environ.pop("TZ", None)
+        else: os.environ["TZ"] = old
+        time.tzset()
+def test_invite_externe_reconnu_meme_avec_le_domaine_du_tenant(act, monkeypatch):
+    monkeypatch.setattr(act, "INTERNAL", ["example.com", "contoso.onmicrosoft.com"])
+    guest = "bob_gmail.com#ext#@contoso.onmicrosoft.com"
+    assert act.is_external(guest) and act.is_external("i:0#.f|membership|" + guest)
+    assert not act.is_external("i:0#.f|membership|alice@example.com")
+    assert not act.is_external("carol@contoso.onmicrosoft.com")
+    ev = _file_event("SharingInvitationCreated", TargetUserOrGroupName=guest)
+    msg = act.build_message(ev)
+    assert msg["_m365_target_external"] == 1 and msg["_external_share"] == 1
+def test_enregistrements_mal_formes_ignores_sans_bloquer_le_lot(act, monkeypatch):
+    sent = []
+    monkeypatch.setattr(act, "gelf", lambda m: sent.append(m))
+    bad = [_file_event(Operation=["x"]), _file_event(UserId=123), _file_event(UserAgent=5),
+           _file_event(CreationTime="hier"), _file_event(CreationTime=12), "texte", {"Id": "sans-date"}]
+    assert act.send_events(bad + [_file_event()]) == 1 and len(sent) == 1
+def test_trois_echecs_gelf_consecutifs_interrompent(act, monkeypatch):
+    def down(m): raise OSError("refus")
+    monkeypatch.setattr(act, "gelf", down)
+    with pytest.raises(act.GelfDown):
+        act.send_events([_file_event() for _ in range(5)])
+class _Resp(io.BytesIO):
+    headers = {}
+def _run_main(act, monkeypatch, blob, gelf):
+    def fake_req(tok, url, method="GET"):
+        if "subscriptions/content" in url: return _Resp(json.dumps([{"contentId": "c1", "contentUri": "blob://1"}]).encode())
+        if blob is None: raise OSError("blob illisible")
+        return _Resp(json.dumps(blob).encode())
+    monkeypatch.setattr(act, "token", lambda: "t")
+    monkeypatch.setattr(act, "ensure_subscriptions", lambda tok: None)
+    monkeypatch.setattr(act, "req", fake_req)
+    monkeypatch.setattr(act, "gelf", gelf)
+    try: act.main()
+    except act.GelfDown: pass
+    return json.load(open(act.STATE_FILE))["seen"]
+def test_blob_marque_vu_seulement_apres_lecture_et_envoi(act, monkeypatch):
+    assert _run_main(act, monkeypatch, [_file_event()], lambda m: None) == ["c1"]
+def test_blob_illisible_ou_graylog_arrete_n_est_pas_marque_vu(act, monkeypatch):
+    assert _run_main(act, monkeypatch, None, lambda m: None) == []
+    def down(m): raise OSError("refus")
+    assert _run_main(act, monkeypatch, [_file_event() for _ in range(4)], down) == []
+def test_etat_tronque_les_plus_anciens_identifiants(act):
+    st = {"seen": [f"id{i}" for i in range(5100)]}
+    act.save_state(st)
+    assert st["seen"][0] == "id100" and st["seen"][-1] == "id5099" and len(st["seen"]) == 5000

@@ -4,7 +4,7 @@ Installe par 18-m365-activity.sh. Stdlib only.
 
 Collecte metadonnees seulement : aucun contenu de fichier, de message ni de requete adressee a
 l'assistant M365 n'est lu ni transmis (liste blanche de champs + garde finale, voir build_message)."""
-import json, os, re, sys, urllib.request, urllib.parse, urllib.error
+import http.client, json, os, re, sys, urllib.request, urllib.parse, urllib.error
 from datetime import datetime, timedelta, timezone
 
 ENV = {}
@@ -116,19 +116,43 @@ def save_state(st):
     os.replace(tmp, STATE_FILE)
 
 def epoch(iso):
-    iso = iso.replace("Z", "+00:00")
-    if "." in iso and "+" in iso:  # tronque les fractions de seconde variables
-        head, tail = iso.split("+"); head = head.split(".")[0]; iso = head + "+" + tail
-    return datetime.fromisoformat(iso).timestamp()
+    """Horodatage UTC. L'API renvoie CreationTime en UTC SANS suffixe : une date naive est donc UTC
+    (pas l'heure locale du serveur, sinon 1 a 2 h de decalage)."""
+    iso = re.sub(r"\.\d+", "", iso.replace("Z", "+00:00"))  # fractions de seconde variables
+    dt = datetime.fromisoformat(iso)
+    if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
 
 def local(u): return u.split("@")[0].lower() if u and "@" in u else u
 def is_external(addr):
+    """Invite (#ext#, y compris avec l'UPN du domaine du tenant) ou domaine hors liste interne."""
     if not addr or "@" not in addr: return False
-    return addr.rsplit("@", 1)[1].lower() not in INTERNAL
-
+    low = addr.lower()
+    if "#ext#" in low: return True
+    low = low.rsplit("|", 1)[-1]  # prefixe de revendication i:0#.f|membership|
+    return low.rsplit("@", 1)[1] not in INTERNAL
+class GelfDown(Exception):
+    """Plusieurs echecs GELF consecutifs : Graylog injoignable, on arrete sans marquer le blob comme vu."""
+_conn = None
 def gelf(fields):
+    """Une seule connexion HTTP reutilisee (keep-alive) ; une reconnexion si elle a ete fermee."""
+    global _conn
     data = json.dumps({k: v for k, v in fields.items() if v is not None}).encode()
-    urllib.request.urlopen(urllib.request.Request(GELF, data=data, headers={"Content-Type": "application/json"}), timeout=10).read()
+    u = urllib.parse.urlparse(GELF)
+    for attempt in (0, 1):
+        try:
+            if _conn is None:
+                cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+                _conn = cls(u.netloc, timeout=10)
+            _conn.request("POST", u.path or "/", body=data, headers={"Content-Type": "application/json"})
+            r = _conn.getresponse(); r.read()
+            break
+        except Exception:
+            try: _conn.close()
+            except Exception: pass
+            _conn = None
+            if attempt: raise
+    if r.status >= 300: raise RuntimeError(f"HTTP {r.status}")
 
 def params(ev):
     return {p.get("Name"): p.get("Value") for p in (ev.get("Parameters") or [])}
@@ -301,43 +325,57 @@ def enrich(ev):
 def main():
     tok = token()
     ensure_subscriptions(tok)
-    st = load_state(); seen = set(st.get("seen", [])); sent = 0
+    st = load_state(); seen = dict.fromkeys(st.get("seen", [])); sent = 0  # dict : ordre d'insertion conserve
     now = datetime.now(timezone.utc)
     end = now.strftime("%Y-%m-%dT%H:%M:%S")
-    for ct in CONTENT_TYPES:
-        # fenetre : depuis le dernier passage -30 min d'overlap, borne a 24h (limite API)
-        last = st.get(ct)
-        start_dt = (datetime.fromisoformat(last).replace(tzinfo=timezone.utc) - timedelta(minutes=30)) if last else (now - timedelta(hours=24))
-        start_dt = max(start_dt, now - timedelta(hours=24))
-        start = start_dt.strftime("%Y-%m-%dT%H:%M:%S")
-        url = f"{BASE}/subscriptions/content?contentType={ct}&startTime={start}&endTime={end}"
-        while url:
-            try:
-                resp = req(tok, url)
-            except urllib.error.HTTPError as e:
-                log(f"{ct} list KO {e.code}"); break
-            blobs = json.load(resp)
-            nxt = resp.headers.get("NextPageUri")
-            for b in blobs:
-                cid = b.get("contentId")
-                if not cid or cid in seen: continue
-                seen.add(cid)
+    try:
+        for ct in CONTENT_TYPES:
+            # fenetre : depuis le dernier passage -30 min d'overlap, borne a 24h (limite API)
+            last = st.get(ct)
+            start_dt = (datetime.fromisoformat(last).replace(tzinfo=timezone.utc) - timedelta(minutes=30)) if last else (now - timedelta(hours=24))
+            start_dt = max(start_dt, now - timedelta(hours=24))
+            start = start_dt.strftime("%Y-%m-%dT%H:%M:%S")
+            url = f"{BASE}/subscriptions/content?contentType={ct}&startTime={start}&endTime={end}"
+            while url:
                 try:
-                    events = json.load(req(tok, b["contentUri"]))
-                except Exception as e:
-                    log(f"blob KO: {e}"); continue
-                for ev in events:
-                    ts = ev.get("CreationTime")
-                    if not ts: continue
-                    msg = build_message(ev)
-                    try: gelf(msg); sent += 1
-                    except Exception as e: log(f"gelf KO: {e}")
-            url = nxt
-        st[ct] = end
-    st["seen"] = list(seen)
-    save_state(st)
+                    resp = req(tok, url)
+                except urllib.error.HTTPError as e:
+                    log(f"{ct} list KO {e.code}"); break
+                blobs = json.load(resp)
+                nxt = resp.headers.get("NextPageUri")
+                for b in as_dicts(blobs):
+                    cid = b.get("contentId")
+                    if not cid or cid in seen: continue
+                    try:
+                        events = json.load(req(tok, b["contentUri"]))
+                    except Exception as e:
+                        log(f"blob KO: {e}"); continue  # pas marque vu : repris au prochain passage (overlap 30 min)
+                    if not isinstance(events, list):
+                        log("blob KO: contenu inattendu"); continue
+                    sent += send_events(events)
+                    seen[cid] = None  # marque vu seulement apres lecture et envoi
+                url = nxt
+            st[ct] = end
+    finally:
+        st["seen"] = list(seen)
+        save_state(st)
     log(f"OK - {sent} evenement(s) d'activite envoye(s)")
-
+def send_events(events):
+    """Envoie un blob ; un enregistrement mal forme est ignore (type d'erreur et Id journalises),
+    3 echecs GELF consecutifs interrompent tout (GelfDown)."""
+    sent = fails = 0
+    for ev in events:
+        if not isinstance(ev, dict) or not ev.get("CreationTime"): continue
+        try:
+            msg = build_message(ev)
+        except Exception as e:
+            log(f"event KO {ev.get('Id')}: {type(e).__name__}"); continue
+        try:
+            gelf(msg); sent += 1; fails = 0
+        except Exception as e:
+            fails += 1; log(f"gelf KO: {e}")
+            if fails >= 3: raise GelfDown("Graylog injoignable (3 echecs consecutifs)")
+    return sent
 if __name__ == "__main__":
     try: main()
     except Exception as e:

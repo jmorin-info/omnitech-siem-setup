@@ -67,7 +67,7 @@ def test_ai_provider_slots_are_parameterized_by_identifier():
     assert sorted(slots) == ["DLP-023", "DLP-024", "DLP-025"]
     assert {r["catalogue_slot"] for r in slots.values()} == {"A", "B", "C"}
     for r in slots.values():
-        assert "(catalogue slot)" in r["title"]
+        assert r["title"].endswith("(catalogue slot) " + r["catalogue_slot"])
         provider = next(t for t in r["thresholds"] if t["name"] == "provider_id")
         assert provider["default"] == ""
 
@@ -166,14 +166,18 @@ ACTION_REFERENCES = re.compile(
 POST_VERB = re.compile(r"\.post\(|method\s*=\s*['\"]POST['\"]|-X\s+POST\b", re.I)
 
 
+# Real DLP artifacts of the repository (collector, file-server rules, auditd tooling) plus the paths of the
+# planned module: the guard must never scan an empty list.
+DLP_CODE_PATTERNS = ["deploye/sbin/omni-m365-activity", "59-file-audit.sh", "tools/omni-v5-collecte/auditd/*",
+                     "deploye/sbin/omni-dlp-*", "deploye/lib/**/omni_dlp*", "integrations/dlp/**/*", "omni_dlp/**/*.py"]
 def dlp_code_files():
-    patterns = ["deploye/sbin/omni-dlp-*", "deploye/lib/**/omni_dlp*", "integrations/dlp/**/*", "omni_dlp/**/*.py"]
     found = set()
-    for pattern in patterns:
-        found.update(p for p in ROOT.glob(pattern) if p.is_file() and p.suffix not in {".md", ".json"})
+    for pattern in DLP_CODE_PATTERNS:
+        found.update(p for p in ROOT.glob(pattern) if p.is_file() and p.suffix not in {".md", ".json", ".example"})
     return sorted(found)
-
-
+def test_passivity_scanner_covers_the_real_dlp_artifacts():
+    names = {p.name for p in dlp_code_files()}
+    assert {"omni-m365-activity", "59-file-audit.sh", "Deployer-auditd-omni-dlp.sh"} <= names
 def test_dlp_code_has_no_action_path_and_no_write_verb():
     problems = []
     for path in dlp_code_files():
@@ -204,3 +208,7 @@ def test_deletion_sharing_and_rights_rules_and_fields_exist():
     for field in ('dlp_target_account', 'dlp_target_type', 'dlp_share_id', 'dlp_identity_key', 'dlp_operation'):
         assert field in props, field
     assert props['dlp_target_type']['enum'] == ['member', 'guest', 'group', 'anyone_link', 'org_link']
+def test_rule_titles_are_unique():
+    """Event definitions are told apart (console, Graylog list, SOAR simulation list) by their title."""
+    titles = [r["title"] for r in catalogue()]
+    assert len(titles) == len(set(titles))
