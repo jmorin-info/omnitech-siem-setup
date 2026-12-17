@@ -37,6 +37,7 @@ SOURCE_OF_TYPE = {"windows_security": "file_server", "m365": "sharepoint", "netw
 AI_SOURCES = ("network", "endpoint")
 MAX_AI_AGGREGATES = 5000         # volume guard: aggregated AI records created by one pass (a normal pass makes a few hundred)
 AI_SLICE_S = 900                 # one record per person, service, channel and 15 minutes
+AMBIGUOUS_MAX = 3                # a host with more recent users than this is attributed to the host, not to a list of people
 
 
 def _source_on(settings, source):
@@ -244,18 +245,30 @@ class Engine:
         if source == "network":
             host = self.dhcp.host_of(ctx["ip"])
             ctx["host"] = host
-            user, attribution = self.sessions.resolve(host, ctx["ts"]) if host else ("", "unknown")
-            key = user or (("host:" + host) if host else ("ip:" + ctx["ip"] if ctx["ip"] else ""))
-            ctx["user_raw"] = user
+            people = self.sessions.candidates(host, ctx["ts"]) if host else []
+            host_key = ("host:" + host) if host else ("ip:" + ctx["ip"] if ctx["ip"] else "")
+            if len(people) == 1:
+                targets = [(people[0], "deterministic")]
+            elif 1 < len(people) <= AMBIGUOUS_MAX:
+                targets = [(person, "ambiguous") for person in people]      # each candidate, flagged: never one name chosen
+            else:
+                targets = [(host_key, "ambiguous" if people else "unknown")]
         else:
             host = ctx["host"]
             key, attribution = self.resolver.resolve(ctx["user_raw"], "", ctx["service"])
-            key = key or (("host:" + host) if host else "")
-        if not key:
-            self.bump("dropped", "no_identity")
-            return
-        self.bump("attribution", attribution)
+            targets = [(key or (("host:" + host) if host else ""), attribution)]
+        for key, attribution in targets:
+            if not key:
+                self.bump("dropped", "no_identity")
+                continue
+            self.bump("attribution", attribution)
+            self._ai_add(aggregates, dict(event), dict(ctx, user_raw=key if source == "network" and not key.startswith(("host:", "ip:")) else ctx["user_raw"]),
+                         src, key, attribution, host)
+
+    def _ai_add(self, aggregates, event, ctx, src, key, attribution, host):
         ex = self._excepted(key, ctx)
+        for rule in ex:
+            self.bump("exempted", rule)
         status = "unknown" if ctx["dtype"] == "unlisted" else self.dest.status(ctx["svc"], host, key, self.today)
         svc = self.dest.services.get(ctx["svc"]) or {}
         akey = (key, ctx["svc"], ctx["dst"] if ctx["dtype"] == "unlisted" else "", ctx["ch"], ctx["source_type"],

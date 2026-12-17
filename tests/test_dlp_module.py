@@ -106,7 +106,7 @@ def test_plan_reads_only_and_lists_what_it_would_create():
     report, _ = tool.plan(fake, PARAMS)
     assert fake.writes() == [] and report["blockers"] == []
     names = [s[0] for s in report["steps"]]
-    assert names[:3] == ["index_set", "input", "stream"] and "definition DLP-013" in names and len(names) == 3 + 11
+    assert names[:3] == ["index_set", "input", "stream"] and "definition DLP-013" in names and len(names) == 3 + 23
     assert all(s[1].startswith("create") for s in report["steps"])
 
 
@@ -128,7 +128,7 @@ def test_apply_creates_each_object_once_with_the_safe_settings(tmp_path):
     assert stream["remove_matches_from_default_stream"] is True and stream["index_set_id"] == index["id"]
     rules = {r["field"]: r["value"] for r in stream["rules"]}
     assert rules == {"event_source": "dlp", "gl2_source_input": gelf["id"]}
-    assert len(fake.defs) == 11
+    assert len(fake.defs) == 23
     for definition in fake.defs:
         assert definition["title"].startswith("DLP - ") and not definition["title"].startswith("DLP - OMNI")
         assert definition["alert"] is False and definition["notifications"] == []
@@ -210,7 +210,7 @@ def test_rollback_and_uninstall_remove_by_recorded_identifier_and_keep_indices(t
     recorded = json.loads(state.read_text(encoding="utf-8"))
     out = []
     tool.remove(fake, recorded, recorded["transactions"][-1:], apply_changes=False, out=out.append)
-    assert len(fake.defs) == 11 and json.loads(out[0])["simulation"] is True      # simulation: nothing removed
+    assert len(fake.defs) == 23 and json.loads(out[0])["simulation"] is True      # simulation: nothing removed
     tool.remove(fake, recorded, recorded["transactions"], apply_changes=True, out=out.append)
     assert fake.defs == [] and fake.inputs == [] and [s["title"] for s in fake.streams] == ["Unrelated stream"]
     deletes = [c[1] for c in fake.calls if c[0] == "DELETE"]

@@ -100,6 +100,19 @@
           "items": { "type": "string" },
           "description": "Process names of a desktop or sync client of the service (used by DLP-012)."
         },
+        "apps": {
+          "type": "array",
+          "description": "Application names the firewall reports for the service in traffic records, which carry no host name. Optional: an application seen next to a catalogue host name is learned at run time.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "channel": { "enum": ["web_ui", "api", "app", "mixed"], "default": "mixed" }
+            }
+          }
+        },
         "conditions": {
           "type": "object",
           "additionalProperties": false,

@@ -4552,7 +4552,7 @@ DLP_FIELDS = ["timestamp", "user", "host_name", "src_ip", "file_path", "file_nam
               "url_domain", "dlp_event_id", "dlp_rule_id", "dlp_category", "dlp_severity", "dlp_confidence",
               "dlp_evidence_level", "dlp_observation", "dlp_source", "dlp_source_type", "dlp_destination",
               "dlp_destination_type", "dlp_destination_channel", "dlp_ai_provider", "dlp_ai_status",
-              "dlp_file_classification", "dlp_bytes_transferred", "dlp_file_count", "dlp_correlation_id",
+              "dlp_file_classification", "dlp_bytes_transferred", "dlp_file_count", "dlp_session_count", "dlp_correlation_id",
               "dlp_target_account", "dlp_target_type", "dlp_share_id", "dlp_operation", "dlp_identity_key",
               "dlp_signal", "dlp_service_id", "dlp_attribution", "dlp_classification_basis",
               "dlp_score_breakdown", "dlp_supersedes"]

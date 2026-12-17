@@ -51,6 +51,7 @@
     "dlp_file_classification": { "enum": ["PUBLIC", "INTERNE", "CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"] },
     "dlp_bytes_transferred": { "type": "integer", "minimum": 0 },
     "dlp_file_count": { "type": "integer", "minimum": 0 },
+    "dlp_session_count": { "type": "integer", "minimum": 0, "description": "Firewall sessions, application-control records or DNS queries aggregated into the event (network and endpoint sources)." },
     "dlp_correlation_id": { "type": "string", "format": "uuid" },
     "dlp_action": { "const": "observed_only", "description": "The only value that exists. No action is defined anywhere in the platform." },
 

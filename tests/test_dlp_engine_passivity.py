@@ -46,7 +46,7 @@ def test_scanner_covers_the_engine_files():
     from test_dlp_architecture import dlp_code_files          # the architecture test's own file list
     scanned = {p.name for p in dlp_code_files()}
     assert {"omni-dlp-engine", "engine.py", "correlate.py", "transport.py", "normalize.py", "classify.py", "identity.py",
-            "common.py"} <= scanned
+            "common.py", "correlate_ai.py", "destinations.py"} <= scanned
 
 
 def test_engine_is_standard_library_only():
@@ -84,3 +84,28 @@ def test_the_state_directory_is_private_and_the_reader_never_deletes():
     transport = (PACKAGE / "transport.py").read_text(encoding="utf-8")
     assert 'method="GET"' in transport and not re.search(r"method=['\"](PUT|DELETE|PATCH)['\"]", transport)
     assert transport.count('"POST"') == 1 and "gelf" in transport.lower()
+
+
+def test_the_ai_modules_open_no_file_and_the_only_extra_read_is_the_address_table():
+    for name in ("destinations.py", "correlate_ai.py", "normalize.py", "identity.py", "correlate.py", "classify.py"):
+        assert not re.search(r"\bopen\(", (PACKAGE / name).read_text(encoding="utf-8")), name
+    transport = (PACKAGE / "transport.py").read_text(encoding="utf-8")
+    opens = re.findall(r"\bopen\(([^)]*)\)", transport)
+    assert len(opens) == 1 and "\"r\"" in opens[0] and "def read_dhcp_table" in transport     # read mode, one function
+
+
+def test_the_reader_only_targets_platform_indices_and_never_the_engine_output():
+    sys.path.insert(0, str(ROOT / "deploye" / "lib" / "omni-siem"))
+    from omni_dlp.common import SOURCE_INDICES
+    assert set(SOURCE_INDICES.values()) == {"omni-winsec_*", "omni-winother_*", "omni-m365_*", "omni-fortigate_*", "omni-sysmon_*"}
+    assert not any(v.startswith("dlp") for v in SOURCE_INDICES.values())
+    transport = (PACKAGE / "transport.py").read_text(encoding="utf-8")
+    assert "match_all" not in transport and transport.count("\"POST\"") == 1       # no unbounded query, one write path (GELF)
+
+
+def test_the_unit_stays_closed_and_declares_the_address_table_read_only():
+    hardening = (ROOT / "deploye" / "systemd" / "omni-dlp-engine.service.d" / "hardening.conf").read_text(encoding="utf-8")
+    assert "IPAddressDeny=any" in hardening and "IPAddressAllow=127.0.0.0/8 ::1" in hardening
+    assert re.findall(r"^ReadWritePaths=(.*)$", hardening, re.M) == ["/var/lib/omni-dlp"]
+    assert "-/etc/graylog/lookup/dhcp-attribution.csv" in re.search(r"^ReadOnlyPaths=(.*)$", hardening, re.M).group(1).split()
+    assert "ProtectSystem=strict" in hardening and "NoNewPrivileges=true" in hardening

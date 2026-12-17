@@ -96,6 +96,15 @@ class HostSessions:
         latest = max(rows)[1]
         return (latest, "deterministic") if len(users) == 1 else (latest, "ambiguous")
 
+    def candidates(self, host, ts):
+        """Every user with a logon in the look-back window, most recent first (the people an ambiguous host may be)."""
+        rows = sorted(((t, k) for t, k in self.by_host.get(host_label(host), []) if ts - self.lookback_s <= t <= ts), reverse=True)
+        out = []
+        for _, key in rows:
+            if key not in out:
+                out.append(key)
+        return out
+
     def size(self):
         return sum(len(v) for v in self.by_host.values())
 
