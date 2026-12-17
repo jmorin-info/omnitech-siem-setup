@@ -153,6 +153,38 @@ def test_a_stream_that_would_also_capture_dlp_messages_blocks_apply():
     assert tool.capturing_streams([{"title": "y", "rules": [{"field": "gl2_source_input", "type": 1, "value": "abc", "inverted": False}]}], "abc") == ["y"]
 
 
+def _rule(field, kind, value, inverted=False):
+    return {"field": field, "type": kind, "value": value, "inverted": inverted}
+
+
+def test_stream_check_evaluates_each_stream_as_a_whole():
+    other_input = "1" * 24
+    # AND stream bound to another input, with inverted event_source rules (shape of a real collaboration-platform stream)
+    bound = {"title": "Bound", "matching_type": "AND",
+             "rules": [_rule("gl2_source_input", 1, other_input), _rule("event_source", 1, "vuln", True)]}
+    assert tool.capturing_streams([bound], None) == []
+    assert tool.capturing_streams([bound], "2" * 24) == []
+    # the same rules joined by OR: the inverted rule alone takes DLP messages
+    assert tool.capturing_streams([dict(bound, title="Either", matching_type="OR")], None) == ["Either"]
+    # AND stream on the module input itself
+    own = {"title": "Own", "rules": [_rule("gl2_source_input", 1, "3" * 24), _rule("dlp_rule_id", 5, "")]}
+    assert tool.capturing_streams([own], "3" * 24) == ["Own"]
+    # a field DLP messages never carry: exact rule does not match, inverted rule does
+    channel = _rule("winlogbeat_winlog_channel", 1, "Security")
+    assert tool.capturing_streams([{"title": "Win", "rules": [channel]}], None) == []
+    assert tool.capturing_streams([{"title": "NotWin", "rules": [dict(channel, inverted=True)]}], None) == ["NotWin"]
+    # unknown values count as a match (the check errs on the side of blocking)
+    assert tool.capturing_streams([{"title": "Users", "rules": [_rule("user", 2, "^a")]}], None) == ["Users"]
+    assert tool.capturing_streams([{"title": "AnyInput", "rules": [_rule("gl2_source_input", 2, ".*")]}], None) == ["AnyInput"]
+    # always-match rule, its inverse, a stream without rules, the default stream
+    assert tool.capturing_streams([{"title": "All", "rules": [_rule("", 7, "")]}], None) == ["All"]
+    assert tool.capturing_streams([{"title": "None", "rules": [_rule("", 7, "", True)]}], None) == []
+    assert tool.capturing_streams([{"title": "Empty", "rules": []}], None) == []
+    assert tool.capturing_streams([{"title": "Default Stream", "is_default": True, "rules": [_rule("", 7, "")]}], None) == []
+    # a remote-address rule for another host cannot match the local GELF sender
+    assert tool.capturing_streams([{"title": "Remote", "rules": [_rule("gl2_remote_ip", 1, "192.0.2.10")]}], None) == []
+
+
 def test_a_port_already_used_by_a_foreign_input_blocks_apply():
     fake = FakeGraylog()
     fake.inputs.append({"id": "a" * 24, "title": "Something else", "type": tool.INPUT_TYPE, "attributes": {"port": 12236}})

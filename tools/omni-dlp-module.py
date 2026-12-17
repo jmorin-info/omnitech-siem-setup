@@ -180,32 +180,85 @@ def inspect(client, params):
             "streams": streams, "defs": {d.get("title"): d for d in defs}, "port_conflict": bool(gelf and not str(gelf.get("title", "")).startswith("OMNI integration - DLP"))}
 
 
+# Fields a DLP message can carry besides the contract fields of event.schema.json: GELF envelope and Graylog metadata.
+# A stream rule on any other field cannot match a DLP message (the field is absent).
+ENVELOPE_FIELDS = {"message", "full_message", "source", "timestamp", "level", "event_source", "gl2_source_input",
+                   "gl2_remote_ip", "gl2_source_node", "gl2_receive_timestamp", "gl2_message_id",
+                   "gl2_accounted_message_size", "streams"}
+KNOWN_VALUES = {"event_source": "dlp", "gl2_remote_ip": "127.0.0.1"}
+CORE_FIELDS = {"user", "host_name", "src_ip", "file_path", "file_name", "file_hash", "process_name", "url_domain"}
+
+
+def _message_fields():
+    fields = set(ENVELOPE_FIELDS) | CORE_FIELDS
+    schema = Path(__file__).resolve().parent.parent / "docs" / "dlp" / "schema" / "event.schema.json"
+    try:
+        fields |= set(json.loads(schema.read_text(encoding="utf-8")).get("properties", {}))
+    except (OSError, ValueError):
+        pass
+    return fields
+
+
+def _compare(kind, actual, value):
+    """Graylog stream rule types: 1 exact, 2 regex, 3 greater, 4 smaller, 5 presence, 6 contains."""
+    if kind == 1:
+        return actual == value
+    if kind == 2:
+        try:
+            return re.search(value, actual) is not None
+        except re.error:
+            return None
+    if kind in (3, 4):
+        try:
+            return float(actual) > float(value) if kind == 3 else float(actual) < float(value)
+        except ValueError:
+            return False
+    if kind == 5:
+        return True
+    if kind == 6:
+        return value in actual
+    return None
+
+
+def rule_outcome(rule, input_id, fields):
+    """True, False, or None (cannot tell: treated as a possible match) for one rule against a DLP message."""
+    field, kind, value = rule.get("field") or "", int(rule.get("type", 0)), str(rule.get("value", ""))
+    if kind == 7:                                   # always match
+        result = True
+    elif kind == 8:                                 # match input
+        result = bool(input_id) and value == input_id
+    elif field == "gl2_source_input":
+        if input_id:
+            result = _compare(kind, input_id, value)
+        else:                                       # input not created yet: its new id equals no existing value
+            result = False if kind in (1, 6) else (True if kind == 5 else None)
+    elif field in KNOWN_VALUES:
+        result = _compare(kind, KNOWN_VALUES[field], value)
+    elif field in fields or field.startswith("dlp_"):
+        result = True if kind == 5 else None        # value unknown in advance
+    else:
+        result = False                              # the field never exists on a DLP message
+    if rule.get("inverted") and result is not None:
+        result = not result
+    return result
+
+
 def capturing_streams(streams, input_id):
-    """Other streams whose rules could take a DLP message: a rule on event_source that matches `dlp`, or on this input."""
-    found = []
+    """Other enabled streams that could take a DLP message. Each stream is evaluated as a whole, with its matching
+    type (AND by default, OR), against a DLP message (event_source=dlp, arriving on the module input). A rule whose
+    outcome cannot be told counts as a match, so the check errs on the side of blocking (17/12/2026: the per-rule
+    check flagged AND streams bound to another input)."""
+    fields, found = _message_fields(), []
     for stream in streams:
-        if stream.get("title") == STREAM_TITLE or stream.get("disabled"):
+        if stream.get("title") == STREAM_TITLE or stream.get("disabled") or stream.get("is_default"):
             continue
-        for rule in stream.get("rules") or []:
-            field, kind, value = rule.get("field"), int(rule.get("type", 0)), str(rule.get("value", ""))
-            hit = False
-            if field == "gl2_source_input" and input_id and value == input_id:
-                hit = True
-            elif field == "event_source":
-                if kind == 1:
-                    hit = value == "dlp"
-                elif kind == 2:
-                    try:
-                        hit = re.search(value, "dlp") is not None
-                    except re.error:
-                        hit = False
-                elif kind == 5:      # field presence
-                    hit = True
-            if rule.get("inverted"):
-                hit = not hit if kind != 5 else hit
-            if hit:
-                found.append(stream.get("title", "?"))
-                break
+        rules = stream.get("rules") or []
+        if not rules:                               # Graylog routes nothing to a stream without rules
+            continue
+        outcomes = [rule_outcome(rule, input_id, fields) is not False for rule in rules]
+        hit = any(outcomes) if str(stream.get("matching_type", "AND")).upper() == "OR" else all(outcomes)
+        if hit:
+            found.append(stream.get("title", "?"))
     return found
 
 

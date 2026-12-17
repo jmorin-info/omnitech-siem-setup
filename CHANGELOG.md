@@ -75,6 +75,7 @@ compatibility, and repository with documentation.
   examples.
 
 ### Fixed
+- DLP module tool: the check for other streams capturing DLP messages now evaluates each stream as a whole (AND/OR matching type, input binding, fields absent from DLP messages); AND streams bound to another input were reported by mistake and blocked `plan`/`apply`.
 - AD CS detection no longer fires on the CA's own CRL and certificate publication; RAT/RMM (T1219) and Run key
   (T1547.001) detections are case-insensitive.
 - Console entity search (wildcard on an IP field made every search fail); entity file and timeline show an error with
