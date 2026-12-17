@@ -69,7 +69,7 @@ What it cannot do:
 
 The `admin_audit` app writes one JSON line per event to its own log file (or to syslog): file read and write
 with the user and path, share created or removed, public link created, user and group changes, login and failed
-login. It closes the three gaps above at a cost of one line per file operation, so enable it only after sizing.
+login. It fills the gaps listed above (who reads a file, who created a link, who used the legacy WebDAV path), at the cost of one log line per file operation. Measure the volume before you enable it.
 
 > [!NOTE]
 > Message texts and the exact configuration keys depend on the Nextcloud version. Read a few lines from the
@@ -194,7 +194,7 @@ reason the audit log is the recommended source of share events, and the account 
 serves to read the shares of a few designated service folders.
 
 1. Create a dedicated user with no administrator or sub-administrator role and no group beyond the folders it must read.
-2. Disable its password login by using an app password: **Settings > Security > Devices & sessions**.
+2. Create an app password for it under **Settings > Security > Devices & sessions** and give the collector only that token. Set a long random account password that nobody knows, or restrict the account to the collector's source address.
 3. Store the app password on the SIEM host, root-only, and reference it by file name from the collector:
 
    ```bash

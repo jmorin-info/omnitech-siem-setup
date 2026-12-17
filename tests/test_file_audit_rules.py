@@ -43,6 +43,13 @@ def evaluate(rule: str, message: dict) -> bool:
         clause = re.sub(r"^\s*(AND\s+)?", "", raw).strip()
         negate = clause.startswith("NOT ")
         clause = clause[4:] if negate else clause
+        rx = re.fullmatch(r'\(? ?regex\("((?:[^"\\]|\\.)*)", to_string\(\$message\.(\w+)\)\)\.matches == true ?\)?', clause)
+        if rx:
+            pattern, field = rx.groups()
+            result = re.search(unescape(pattern), str(message.get(field, ""))) is not None
+            if result == negate:
+                return False
+            continue
         m = re.fullmatch(r'(contains|starts_with|ends_with)\((lowercase\()?to_string\(\$message\.(\w+)\)\)?, '
                          r'"((?:[^"\\]|\\.)*)"(?:, (true|false))?\)', clause)
         if m:
@@ -104,9 +111,23 @@ def test_existing_exclusions_are_unchanged():
     assert not evaluate(sensitive, event(r"S:\Finance\a.xlsx", eid=4656))
 
 
-def test_delete_rule_also_ignores_device_paths():
-    assert r'"\\Device\\HarddiskVolume", true)' in RULES["omni-file-12-delete"]
-    assert "NOT starts_with" in RULES["omni-file-12-delete"]
+def test_delete_rule_also_ignores_numbered_device_volumes_only():
+    """The delete rule has OR clauses the mini interpreter cannot run: evaluate its device-path clause alone."""
+    clause = next(l for l in RULES["omni-file-12-delete"].split("\n") if "regex(" in l)
+    assert clause.strip().startswith("AND NOT (")
+    rule = "\nwhen\n" + clause + "\nthen\n"
+    assert not evaluate(rule, event(r"\Device\HarddiskVolume7\Docs\a.docx", eid=4660))
+    assert evaluate(rule, event(r"S:\Finance\a.xlsx", eid=4660))
+    assert evaluate(rule, event(r"\Device\HarddiskVolumeShadowCopy3\Finance\a.xlsx", eid=4660))
+
+
+@pytest.mark.parametrize("path", [r"\Device\HarddiskVolumeShadowCopy12\Windows\NTDS\ntds.dit",
+                                  r"\device\harddiskvolumeshadowcopy3\Finance\a.xlsx",
+                                  r"D:\Mounts\volume1\Finance\a.xlsx"])
+def test_shadow_copies_and_mount_points_stay_sensitive_and_are_not_removable(path):
+    message = event(path)
+    assert evaluate(RULES["omni-file-12-sensitive"], message)
+    assert not evaluate(RULES["omni-file-12-removable"], message)
 
 
 @pytest.mark.parametrize("eid", [4660, 4663, 4670])

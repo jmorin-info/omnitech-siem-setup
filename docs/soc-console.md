@@ -105,6 +105,8 @@ Navigation is grouped in four sections. On a phone, the bottom bar gives Home, I
 | | **Deployment**, **Report** | Agent enrollment helpers and a printable summary. |
 | | **Administration** | SOC administrators only. See [Administration space](#administration-space). |
 
+A data-leakage page (`#p=dlp`, observation only) is planned; see the [OMNI-DLP technical design](dlp/OMNI-DLP-TECHNICAL-DESIGN.md).
+
 ![Incident queue, dark theme](assets/screenshots/incidents.png)
 
 ## Analyst workflows

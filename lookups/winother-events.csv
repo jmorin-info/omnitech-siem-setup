@@ -32,5 +32,3 @@ Microsoft-Windows-Partition/Diagnostic:1006,peripherique_stockage_detecte
 Microsoft-Windows-DriverFrameworks-UserMode/Operational:2003,umdf_pilote_peripherique_charge
 Microsoft-Windows-DriverFrameworks-UserMode/Operational:2100,umdf_operation_pnp_debut
 Microsoft-Windows-DriverFrameworks-UserMode/Operational:2101,umdf_operation_pnp_fin
-Microsoft-Windows-DriverFrameworks-UserMode/Operational:2105,umdf_peripherique_evenement_2105
-Microsoft-Windows-DriverFrameworks-UserMode/Operational:2106,umdf_peripherique_evenement_2106

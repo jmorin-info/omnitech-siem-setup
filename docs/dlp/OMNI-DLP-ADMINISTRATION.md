@@ -29,7 +29,7 @@ The design intent is that a change is always data, never code: a threshold, a ca
 
 ## What is available when
 
-This page is the architecture edition. It documents the files and procedures so that the phases that follow build to the same contract. Items are marked.
+Only the catalogue, the schemas, the examples and the tests exist today. The module that reads your site files is not built yet. The table shows what is available now and what is still planned.
 
 | Item | Status |
 |---|---|
@@ -110,7 +110,7 @@ Each service in `destinations.json` has an `id`, a `type` (`ai`, `personal_cloud
 Rules for a good catalogue:
 
 1. **Never set `authorized` by default.** A new service stays `unknown` until its business owner decides.
-2. **Separate the interface from the programming interface.** Give each domain a `channel`: `web_ui` (a person in a browser), `api` (programmatic access), `app` (desktop or mobile client) or `mixed`. On a real site the traffic to programming interfaces is far larger than interactive use and comes mostly from sanctioned automation; AI rules count `web_ui`, `app` and `mixed` by default and add `api` only where you ask (the source-code rule counts it).
+2. **Separate the interface from the programming interface.** Give each domain a `channel`: `web_ui` (a person in a browser), `api` (programs), `app` (desktop or mobile client) or `mixed`. On a real site, API traffic is far larger than interactive use and mostly comes from approved automation. AI rules therefore count `web_ui`, `app` and `mixed` by default. They count `api` only if you ask; the source-code rule is the exception.
 3. Set `account_scope` to `mixed` when the same domain serves personal and corporate accounts: the engine then subtracts confidence, because the account type cannot be told from the domain.
 4. Distinguish a corporate tenant domain (`business_only`) from the consumer domain of the same vendor by separate entries.
 5. Mark a domain `to_verify: true` when it comes from general knowledge and has not been confirmed in the logs.
@@ -182,7 +182,7 @@ Rule DLP-037 watches membership changes of the directory groups that give access
 }
 ```
 
-An empty list keeps the rule idle. This is also what lets the investigation view by account answer "which rights was this person granted": file-server permission-change events are not collected, so group membership is the evidence.
+An empty list keeps the rule idle. This is also what lets the investigation view by account answer "which rights was this person granted": the share-wide permission audit is not used and the targeted 4670 events are not wired to a rule in V1, so group membership is the evidence.
 
 ### Retention, privacy and roles
 
@@ -298,6 +298,9 @@ Shortening a retention period deletes data at the next rotation and cannot be un
 ## Related
 
 - [OMNI-DLP technical design](OMNI-DLP-TECHNICAL-DESIGN.md)
+- [File-server collection](collection-file-servers.md)
+- [Microsoft 365 collection](collection-microsoft-365.md)
+- [Nextcloud collection](collection-nextcloud.md)
 - [Site configuration](../site-configuration.md)
 - [Integration modules](../modules.md)
 - [SOC console](../soc-console.md)
