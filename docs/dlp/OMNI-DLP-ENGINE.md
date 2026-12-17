@@ -1,0 +1,155 @@
+# OMNI-DLP engine
+> The correlation engine behind the DLP page of the SOC console: what it reads, which rules it evaluates today, how it scores, how to run it without sending anything, and how it is provisioned and rolled back.
+
+| | |
+|---|---|
+| **Audience** | Platform admin · Security reviewer · Integrator |
+| **Components** | `deploye/sbin/omni-dlp-engine`, package `deploye/lib/omni-siem/omni_dlp/`, `tools/omni-dlp-module.py`, module `integrations/dlp/` |
+| **Configuration** | `/etc/omni-siem/dlp/` (see [OMNI-DLP administration](OMNI-DLP-ADMINISTRATION.md)), state in `/var/lib/omni-dlp` |
+| **Status** | Written and tested offline. The module is opt-in and not installed by installing the repository. |
+
+## Contents
+- [Overview](#overview)
+- [How it works](#how-it-works)
+- [Rules evaluated in V1](#rules-evaluated-in-v1)
+- [Rules not evaluated](#rules-not-evaluated)
+- [Running it](#running-it)
+- [Confidence and severity in practice](#confidence-and-severity-in-practice)
+- [Late events and re-correlation](#late-events-and-re-correlation)
+- [Passive guarantee](#passive-guarantee)
+- [Provisioning the Graylog objects](#provisioning-the-graylog-objects)
+- [Rollback](#rollback)
+- [Troubleshooting](#troubleshooting)
+- [Related](#related)
+
+## Overview
+The [technical design](OMNI-DLP-TECHNICAL-DESIGN.md) names four components: normalize, classify, identity and correlate. They are implemented as four modules of one Python package run by one `oneshot` service, started by a timer every five minutes. The engine reads two sources that exist today (file-server audit events and SharePoint/OneDrive activity), writes DLP events to a dedicated local GELF HTTP input, and never writes anywhere else but its own state directory.
+
+| Component | Module | Role |
+|---|---|---|
+| `omni-dlp-normalize` | `normalize.py` | One source record becomes one event of [event.schema.json](schema/event.schema.json) with `event_source=dlp`. Probes (`\Device\...` objects, machine accounts) are dropped and counted. |
+| `omni-dlp-classify` | `classify.py` | Level from `classification.json`: path prefix, name, extension, known hash. Local server paths such as `S:\Dir\file.xlsx` match the prefix `s:/dir/` after normalization (lower case, `\` to `/`). |
+| `omni-dlp-identity` | `identity.py` | One identity key per person. The key function mirrors the console's identity normalization; a test extracts the console function and compares both, so there is no second model. |
+| `omni-dlp-correlate` | `correlate.py` | Per-user buffers, sliding windows on event time, late re-correlation, confidence model, de-duplication. |
+
+## How it works
+```mermaid
+flowchart LR
+  FS["omni-winsec: 4663 / 4660 / 4670"]:::src --> RD["Reader: _search only<br/>cursor on gl2_receive_timestamp"]:::ingest
+  M365["omni-m365: activity"]:::src --> RD
+  RD --> NRM["normalize"]:::proc --> CLS["classify"]:::proc --> IDT["identity"]:::proc --> COR["correlate"]:::proc
+  COR --> GEL["GELF HTTP, one connection per message"]:::ingest --> IN["dedicated input<br/>stream OMNI integration - DLP<br/>index set dlp_"]:::store
+  COR -.-> ST[("state: 0700<br/>hashes, no paths")]:::store
+  classDef src     fill:#0A0F1C,stroke:#22D3EE,color:#E5E7EB,stroke-width:1.5px
+  classDef ingest  fill:#0A0F1C,stroke:#3B82F6,color:#E5E7EB,stroke-width:1.5px
+  classDef proc    fill:#0A0F1C,stroke:#A78BFA,color:#E5E7EB,stroke-width:1.5px
+  classDef store   fill:#0A0F1C,stroke:#94A3B8,color:#E5E7EB,stroke-width:1.5px
+  classDef detect  fill:#0A0F1C,stroke:#F59E0B,color:#E5E7EB,stroke-width:1.5px
+  classDef respond fill:#0A0F1C,stroke:#EF4444,color:#E5E7EB,stroke-width:1.5px
+  classDef ui      fill:#0A0F1C,stroke:#00E5A0,color:#E5E7EB,stroke-width:1.5px
+```
+- **Reading.** Read-only `_search` against `omni-winsec_*` and `omni-m365_*`, never against `dlp_*`. A cursor on the receive time, with a ten-minute overlap, drives each pass; documents already seen are skipped, so the overlap costs nothing.
+- **Normalized events** carry no `dlp_rule_id`. High-volume classes (downloads and accesses below CONFIDENTIEL) are aggregated per user, site and 15 minutes. Mailbox items are out of scope.
+- **Rule events** carry the rule, a confidence, an evidence level, an observation class and a compact score breakdown. Identifiers are deterministic: the same source record or chain version always gives the same identifier.
+- **Output.** One HTTP connection per message, with `Connection: close`. A reused connection toward an input that receives in bulk lost every message while answering 202 (17/12/2026), so the dedicated input has bulk receiving disabled and the sender never reuses a connection. Events that cannot be delivered stay in an outbox of the state file and are retried at the next pass (the run then exits with code 2).
+
+## Rules evaluated in V1
+Only the rules the two available sources can compute. All start in burn-in.
+
+| Rule | What the engine computes | Evidence / observation |
+|---|---|---|
+| DLP-007 | Distinct files read in 10 minutes at or above the minimum level (100 by default) | n1 / observed |
+| DLP-013 | Files read in 10 minutes at or above the minimum level (200), adaptive baseline | n1 / observed |
+| DLP-014 | First read of a CONFIDENTIEL share by a user with at least 7 days of history | n1 / observed |
+| DLP-015 | Files downloaded or synchronized from SharePoint/OneDrive in 15 minutes (500), adaptive baseline | n3 / observed |
+| DLP-016 | Organization or anonymous links created in 60 minutes (10) | n3 / observed |
+| DLP-017 | Share with an external recipient or an anonymous link | n3 / observed |
+| DLP-022 | **Partial**: the download or synchronization stage only (200 files in 360 minutes). The destination and volume stages are not V1 sources, so the chain is a hypothesis and a missing-source penalty applies | n1 / hypothesis |
+| DLP-033 | Files deleted in 15 minutes (100), counted once per file across recycle-bin stages, server and platform | n3 / observed |
+| DLP-034 | At least 50 files downloaded then at least 20 deleted within 240 minutes; `correlated` when a file appears in both stages, `probable` otherwise | n3 / probable or correlated |
+| DLP-035 | Sharing operations (30) or inheritance breaks (20) in 60 minutes | n3 / observed |
+| DLP-036 | Access granted to a guest or an anyone link | n3 / observed |
+
+## Rules not evaluated
+`omni-dlp-engine status` lists them with the reason. None is silently skipped.
+
+| Reason | Rules |
+|---|---|
+| No endpoint source (not a V1 source) | DLP-001, 002, 003, 005, 006, 009, 010, 011, 012, 026, 027, 028 |
+| No network source | DLP-004, 032 |
+| Chain needs the endpoint and network stages | DLP-021, 023, 024, 025, 029, 030 |
+| No Nextcloud source | DLP-018, 019, 020, 031 |
+| No directory source | DLP-037 |
+| Overlaps DLP-007 and DLP-013 | DLP-008 (decision pending) |
+
+## Running it
+```bash
+# Offline sample replay (tests, documentation): nothing is read from the platform, nothing is sent
+omni-dlp-engine replay --fichier sample.jsonl --sortie events.jsonl
+
+# Real data, read only, nothing sent, nothing persisted; only counts are printed
+omni-dlp-engine run --simuler --jours 7 --site-dir /etc/omni-siem/dlp --sortie /root/sim-events.jsonl
+
+# What is evaluated and what is not
+omni-dlp-engine status
+```
+The simulation writes the events it would have produced to the file you name (it contains real names and paths: keep it private and delete it) and prints counts only. Normal operation is `omni-dlp-engine run`, started by `omni-dlp-engine.timer`.
+
+Site files read from `/etc/omni-siem/dlp/`: `dlp.json` (rule states, thresholds, sources, `file_server.hosts`), `classification.json`, `exceptions.json`, optional `identity-links.json` and `hashes.d/*.sha256`. A missing `classification.json` means every file is INTERNE by default, so no CONFIDENTIEL rule can fire: prudent, not silent.
+
+| Setting | Behavior |
+|---|---|
+| Rule state `disabled` | The rule is not evaluated. |
+| `thresholds` overrides | Replace the catalogue default by name. |
+| `severity_max` | `INFO` caps the rule. |
+| Exceptions | `user`, `backup_job`, `host`, `share`, `path_prefix` and `site` are honoured, with their expiry date; other kinds (directory groups, processes, device serials) need data V1 does not have and are counted as unsupported, never silently honoured. |
+| Periods | `suppress` drops the rule events inside the period, `tighten` halves the thresholds. Local times use UTC unless `OMNI_DLP_TZ` names a time zone. |
+| Adaptive threshold | The larger of the catalogue default and the user's baseline (mean plus z standard deviations over the active days of the last 21 days), once at least 7 days of history exist. |
+
+`identity-links.json` (optional): `{"links": {"alias": "key"}, "ambiguous": ["account"], "service_accounts": ["account"]}`. An alias maps a second mail address to the identity key; an ambiguous account lowers the attribution; a service account is `unknown`.
+
+## Confidence and severity in practice
+The engine applies the [confidence model](OMNI-DLP-TECHNICAL-DESIGN.md#confidence-model) as written. With the V1 sources, the sum of the signal points that can be present stays low: a CONFIDENTIEL file (10), the bulk bonus (8), the attribution (4), an anomaly (up to 12) and a proximity (up to 12) give at most about 50 to 65 points, and file-server rules are capped at 40 by their evidence level. In practice every V1 event is `INFO`; `ELEVE` is reachable only by a chain that earns at least 65 points on a CONFIDENTIEL or higher file. Raising it requires the endpoint and network stages, or a decision to recalibrate the points. This is intentional prudence, not a defect.
+
+## Late events and re-correlation
+Microsoft 365 events arrive up to about five hours late. The engine keeps a 13-hour buffer of compact records per user (no names of files, no paths: a short hash identifies a file) and, at each pass, evaluates again every user who received a new record, over the whole buffer. A chain keeps its `dlp_correlation_id`. When the new result differs by at least 5 points, or changes level or severity, a new event is written with `dlp_supersedes` set to the previous event. Earlier events are never edited or deleted; the console shows the latest version.
+
+## Passive guarantee
+- The package imports the standard library only, executes no command, deletes nothing, and sends nothing but HTTP GET `_search` requests to the local search backend and GELF messages to the local dedicated input.
+- The unit denies every address but loopback (`IPAddressDeny=any`) and can write only to `/var/lib/omni-dlp`.
+- [tests/test_dlp_architecture.py](../../tests/test_dlp_architecture.py) and `tests/test_dlp_engine_passivity.py` fail the build if the code references an action, notification or process helper, imports anything outside the standard library, opens a file for writing outside the state module, or uses the network outside the transport module.
+- Every event is validated against the closed event schema before it is sent; an invalid event is dropped and counted.
+
+## Provisioning the Graylog objects
+`tools/omni-dlp-module.py` has the six module commands (`validate`, `plan`, `apply`, `verify`, `rollback`, `uninstall`). `plan`, `verify` and `validate` only read; the others are simulations unless `--apply` is given. It creates, by identifier:
+
+| Object | Settings |
+|---|---|
+| Input | GELF HTTP bound to `127.0.0.1`, dedicated port (12236 by default), **bulk receiving disabled** |
+| Index set | Prefix `dlp`, daily rotation, retention from `dlp.json` (the larger of the raw and derived retentions: one index set cannot purge them separately) |
+| Stream `OMNI integration - DLP` | Rules `event_source == dlp` and the dedicated input, removed from the default stream; `plan` fails if another stream would also capture these messages |
+| Event definitions `DLP - ...` | One per evaluated rule, **burn-in**: `alert` false, no notification, no backlog |
+
+Each identifier is recorded in `/var/lib/omni-dlp/installation.json` (0600) right after its creation.
+
+## Rollback
+`tools/omni-dlp-module.py rollback --apply` removes what the last `apply` created, by recorded identifier; `uninstall --apply` removes everything recorded. Indices are always kept until their retention expires (`delete_indices=false`). The engine itself is stopped by removing `dlp` from `site.modules`, running `modules uninstall dlp` and disabling the timer. State and site files are never deleted by the module.
+
+## Troubleshooting
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Run exits with code 2 | The GELF input does not answer: events wait in the outbox | Check the input state, then the next pass resends them |
+| No rule event on a quiet site | Everything below the minimum level (no `classification.json`), or the thresholds are not reached | Check `omni-dlp-engine status` and the classification file |
+| Count of `device_object` drops is large | Optical-drive probes by system accounts | Expected: they are noise by design |
+| An event appears twice with `dlp_supersedes` | Late re-correlation | Expected: the console shows the latest version |
+| `plan` reports another stream capturing | A stream rule matches `event_source` or the DLP input | Narrow that stream's rule before `apply` |
+
+## Related
+- [OMNI-DLP technical design](OMNI-DLP-TECHNICAL-DESIGN.md)
+- [OMNI-DLP administration](OMNI-DLP-ADMINISTRATION.md)
+- [File-server collection](collection-file-servers.md)
+- [Microsoft 365 collection](collection-microsoft-365.md)
+- [Integration modules](../modules.md)
+
+---
+<p align="center"><a href="../README.md">Documentation hub</a> · <a href="OMNI-DLP-TECHNICAL-DESIGN.md">← OMNI-DLP technical design</a></p>

@@ -218,7 +218,7 @@ def test_apply_upgrade_and_rollback(tmp_path):
     runner = mod.Runner(simulate=True)
     first = mod.apply(MULTISITE, root=root, state_dir=state, apply=True, runner=runner)
     assert ["systemctl", "enable", "--now", "omni-fortidhcp-fetch.timer"] in runner.calls
-    assert mod.plan(MULTISITE, root=root)["modules"][1]["action"] in ("à jour",)
+    assert next(m for m in mod.plan(MULTISITE, root=root)["modules"] if m["id"] == "eset")["action"] in ("à jour",)
     # Mise à niveau : la révision du marqueur diffère de celle du manifeste.
     marker = root / "etc/omni-siem/modules.d/fortigate.enabled"
     data = json.loads(marker.read_text(encoding="utf-8"))
@@ -288,7 +288,7 @@ def test_deploy_engine_skips_files_of_inactive_modules(tmp_path):
     listed, deployer = targets()
     assert "/usr/local/sbin/omni-fortidhcp-fetch" not in listed
     assert "/etc/systemd/system/omni-fortidhcp-fetch.service" not in listed
-    assert {s["module"] for s in deployer.module_skipped} == {"fortigate", "bitdefender", "ninjaone"}
+    assert {s["module"] for s in deployer.module_skipped} == {"fortigate", "bitdefender", "ninjaone", "dlp"}
     # Un fichier déjà présent reste suivi (mis à jour, jamais supprimé) ; un site historique déploie tout.
     present = root / "usr/local/sbin/omni-fortidhcp-fetch"
     present.parent.mkdir(parents=True)
@@ -299,7 +299,7 @@ def test_deploy_engine_skips_files_of_inactive_modules(tmp_path):
     assert "/etc/systemd/system/omni-fortidhcp-fetch.service" in listed
     # Site historique : un module opt-in (bitdefender) n'est jamais posé, avec ou sans fichier de site.
     assert not {t for t in listed if "bitdefender" in t}
-    assert {s["module"] for s in deployer.module_skipped} == {"bitdefender", "ninjaone"}
+    assert {s["module"] for s in deployer.module_skipped} == {"bitdefender", "ninjaone", "dlp"}
     config.unlink()
     listed, deployer = targets()
     assert "/etc/systemd/system/omni-fortidhcp-fetch.service" in listed

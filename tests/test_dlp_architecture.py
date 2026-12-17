@@ -169,7 +169,8 @@ POST_VERB = re.compile(r"\.post\(|method\s*=\s*['\"]POST['\"]|-X\s+POST\b", re.I
 # Real DLP artifacts of the repository (collector, file-server rules, auditd tooling) plus the paths of the
 # planned module: the guard must never scan an empty list.
 DLP_CODE_PATTERNS = ["deploye/sbin/omni-m365-activity", "59-file-audit.sh", "tools/omni-v5-collecte/auditd/*",
-                     "deploye/sbin/omni-dlp-*", "deploye/lib/**/omni_dlp*", "integrations/dlp/**/*", "omni_dlp/**/*.py"]
+                     "deploye/sbin/omni-dlp-*", "deploye/lib/**/omni_dlp*", "integrations/dlp/**/*", "omni_dlp/**/*.py",
+                     "deploye/lib/omni-siem/omni_dlp/**/*.py"]
 def dlp_code_files():
     found = set()
     for pattern in DLP_CODE_PATTERNS:

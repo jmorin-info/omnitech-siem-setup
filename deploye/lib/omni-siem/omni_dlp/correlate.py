@@ -1,0 +1,547 @@
+"""omni-dlp-correlate: rules over per-user state, sliding windows on event time, late re-correlation, confidence.
+
+Per-user buffers hold compact records (no names, no paths: a short hash identifies a file). Every run adds the new
+records and evaluates again every user touched by a new record over the whole buffer, so a late event (the Microsoft 365
+audit lags by up to six hours) re-evaluates every chain that overlaps its event time. A chain keeps its
+`dlp_correlation_id`; when the result changes by at least 5 points or changes level or severity, a new event is written
+with `dlp_supersedes` set to the previous one. Earlier events are never edited or deleted.
+
+Rules evaluated in V1 are the ones the two available sources can compute: file-server audit (4663) and Microsoft 365
+SharePoint/OneDrive activity. See EVALUATED and NOT_EVALUATED.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from collections import deque
+
+from .common import (EVIDENCE_CEILING, LEVEL_RANK, LEVELS, OBSERVATION_CEILING, day_of, iso, uid)
+
+BUFFER_S = 13 * 3600            # longest window (360 min) + late arrival (360 min) + margin
+EPISODE_TTL_S = 2 * 86400
+MATERIAL_POINTS = 5
+LEVEL_POINTS = {0: 0, 1: 3, 2: 10, 3: 15}          # sensitive_access: PUBLIC / INTERNE / CONFIDENTIEL / STRICTEMENT_CONFIDENTIEL
+EXPOSURE_POINTS = {0: 0, 1: 4, 2: 8}               # member / organization link / guest, external or anonymous
+EXTERNAL_TARGETS = {"guest", "anyone_link"}
+
+
+def fid_of(*parts):
+    return hashlib.sha1("|".join(str(p).lower() for p in parts).encode("utf-8")).hexdigest()[:12]
+
+
+def exposure_rank(target_type, external):
+    if external or target_type in EXTERNAL_TARGETS:
+        return 2
+    return 1 if target_type == "org_link" else 0
+
+
+# --------------------------------------------------------------------------- rule table
+# kinds: read (file server read), fdel (file server delete), dl (download), syncdl (sync download), del (platform delete),
+# grant (share, invitation or link created), inh (inheritance broken).
+def _grp_read(r):
+    return 0 if r["k"] == "read" else None
+
+
+def _grp_dl(r):
+    return 0 if r["k"] in ("dl", "syncdl") else None
+
+
+def _grp_link(r):
+    return 0 if r["k"] == "grant" and r.get("lk") else None
+
+
+def _grp_del(r):
+    return 0 if r["k"] in ("del", "fdel") else None
+
+
+def _grp_chain_del(r):
+    return 0 if r["k"] in ("dl", "syncdl") else (1 if r["k"] in ("del", "fdel") else None)
+
+
+def _grp_share(r):
+    return 0 if r["k"] == "grant" else (1 if r["k"] == "inh" else None)
+
+
+def _external_share(r):
+    return r["k"] == "grant" and (r["x"] or r["tt"] == "anyone_link")
+
+
+def _guest_grant(r):
+    return r["k"] == "grant" and (r["tt"] in EXTERNAL_TARGETS or r["x"])
+
+
+EVALUATED = {
+    "DLP-007": dict(mode="slide", group=_grp_read, metric="distinct", thr=["distinct_files"], minlevel="min_classification",
+                    evidence="n1_connection", observation="observed", source="file_server", signal="file_read",
+                    comps=("sensitive", "bulk", "anomaly"), unit="files", note="Distinct files read"),
+    "DLP-013": dict(mode="slide", group=_grp_read, metric="count", thr=["files_read"], minlevel="min_classification",
+                    evidence="n1_connection", observation="observed", source="file_server", signal="file_read",
+                    comps=("sensitive", "bulk", "anomaly"), unit="files", note="Files read"),
+    "DLP-014": dict(mode="novelty", evidence="n1_connection", observation="observed", source="file_server",
+                    signal="share_novelty", comps=("sensitive", "novelty"), unit="share", note="New share for the user"),
+    "DLP-015": dict(mode="slide", group=_grp_dl, metric="count", thr=["files_downloaded"], minlevel="min_classification",
+                    evidence="n3_file_associated", observation="observed", source="sharepoint", signal="file_download",
+                    comps=("sensitive", "bulk", "anomaly"), unit="files", note="Files downloaded or synchronized"),
+    "DLP-016": dict(mode="slide", group=_grp_link, metric="count", thr=["links_created"], minlevel=None,
+                    evidence="n3_file_associated", observation="observed", source="sharepoint", signal="link_created",
+                    comps=("sensitive", "bulk", "exposure", "anomaly"), unit="links", note="Organization or anonymous links created"),
+    "DLP-017": dict(mode="event", select=_external_share, minlevel="min_classification", evidence="n3_file_associated",
+                    observation="observed", source="sharepoint", signal="external_share",
+                    comps=("sensitive", "exposure"), unit="shares", note="External share"),
+    "DLP-022": dict(mode="slide", group=_grp_dl, metric="count", thr=["min_files_downloaded"], minlevel=None,
+                    evidence="n1_connection", observation="hypothesis", source="sharepoint", signal="file_download",
+                    comps=("sensitive", "bulk", "anomaly", "missing_source"), unit="files",
+                    note="Download or synchronization stage only: destination and volume stages are not V1 sources"),
+    "DLP-033": dict(mode="slide", group=_grp_del, metric="distinct", thr=["files_deleted"], minlevel="min_classification",
+                    evidence="n3_file_associated", observation="observed", source="sharepoint", signal="file_delete",
+                    comps=("sensitive", "bulk", "anomaly"), unit="files", note="Files deleted, counted once per file"),
+    "DLP-034": dict(mode="chain", group=_grp_chain_del, metric="distinct", thr=["min_files_downloaded", "files_deleted"],
+                    minlevel=None, evidence="n3_file_associated", observation="probable", source="sharepoint",
+                    signal="chain_order", comps=("sensitive", "bulk", "proximity", "anomaly"), unit="files",
+                    note="Deletion after a mass download"),
+    "DLP-035": dict(mode="slide", group=_grp_share, metric="count", thr=["sharing_operations", "inheritance_breaks"],
+                    minlevel="min_classification", evidence="n3_file_associated", observation="observed", source="sharepoint",
+                    signal="sharing_set", comps=("sensitive", "bulk", "exposure", "anomaly"), unit="operations",
+                    note="Mass sharing or broken inheritance"),
+    "DLP-036": dict(mode="event", select=_guest_grant, minlevel="min_classification", evidence="n3_file_associated",
+                    observation="observed", source="sharepoint", signal="share_granted",
+                    comps=("sensitive", "exposure"), unit="shares", note="Access granted to a guest or an anyone link"),
+}
+
+NOT_EVALUATED = {
+    "no_endpoint_source": ["DLP-001", "DLP-002", "DLP-003", "DLP-005", "DLP-006", "DLP-009", "DLP-010", "DLP-011", "DLP-012",
+                           "DLP-026", "DLP-027", "DLP-028"],
+    "no_network_source": ["DLP-004", "DLP-032"],
+    "needs_endpoint_and_network_stages": ["DLP-021", "DLP-023", "DLP-024", "DLP-025", "DLP-029", "DLP-030"],
+    "no_nextcloud_source": ["DLP-018", "DLP-019", "DLP-020", "DLP-031"],
+    "no_directory_source": ["DLP-037"],
+    "overlaps_dlp_013_and_dlp_007_decision_pending": ["DLP-008"],
+}
+
+
+# --------------------------------------------------------------------------- periods (exceptions.json)
+class Periods:
+    def __init__(self, exceptions=None, tzname=None):
+        self.items = (exceptions or {}).get("periods", [])
+        try:
+            from zoneinfo import ZoneInfo
+            self.tz = ZoneInfo(tzname) if tzname else dt.timezone.utc
+        except Exception:   # zoneinfo or tz database missing: UTC, documented
+            self.tz = dt.timezone.utc
+
+    def mode(self, rule_id, ts):
+        """'suppress', 'tighten' or '' for a rule at an event time."""
+        local = dt.datetime.fromtimestamp(ts, self.tz)
+        for item in self.items:
+            if "*" not in item.get("rules", []) and rule_id not in item.get("rules", []):
+                continue
+            if self._inside(item, ts, local):
+                return item.get("mode", "")
+        return ""
+
+    @staticmethod
+    def _inside(item, ts, local):
+        if item.get("start") or item.get("end"):
+            from .common import parse_ts
+            lo, hi = parse_ts(item.get("start")), parse_ts(item.get("end"))
+            if (lo is not None and ts < lo) or (hi is not None and ts > hi):
+                return False
+        rec = item.get("recurrence")
+        if rec:
+            days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+            if rec.get("days_of_week") and days[local.weekday()] not in rec["days_of_week"]:
+                return False
+            hhmm = local.strftime("%H:%M")
+            if hhmm < rec.get("from_local_time", "00:00") or hhmm > rec.get("to_local_time", "23:59"):
+                return False
+        return bool(rec or item.get("start") or item.get("end"))
+
+
+# --------------------------------------------------------------------------- sliding window
+class Window:
+    """Incremental counters over the records inside the window (O(1) per record)."""
+
+    def __init__(self, group):
+        self.group, self.dq = group, deque()
+        self.ids = [{}, {}]
+        self.n = [0, 0]
+        self.levels = [0, 0, 0, 0]
+        self.basis = {}
+        self.src = {}
+        self.expo = 0
+        self.both = 0
+
+    def add(self, r):
+        g = self.group(r)
+        self.dq.append((r, g))
+        self.levels[r["l"]] += 1
+        self.basis[r["l"]] = r.get("b", "default")
+        self.src[r["s"]] = self.src.get(r["s"], 0) + 1
+        if g is None:
+            return
+        self.n[g] += 1
+        ids = self.ids[g]
+        ids[r["f"]] = ids.get(r["f"], 0) + 1
+        if ids[r["f"]] == 1 and r["f"] in self.ids[1 - g]:
+            self.both += 1
+
+    def drop(self, limit):
+        while self.dq and self.dq[0][0]["t"] < limit:
+            r, g = self.dq.popleft()
+            self.levels[r["l"]] -= 1
+            self.src[r["s"]] -= 1
+            if g is None:
+                continue
+            self.n[g] -= 1
+            ids = self.ids[g]
+            ids[r["f"]] -= 1
+            if ids[r["f"]] == 0:
+                del ids[r["f"]]
+                if r["f"] in self.ids[1 - g]:
+                    self.both -= 1
+
+    def max_level(self):
+        return max((i for i, c in enumerate(self.levels) if c > 0), default=0)
+
+    def exposure(self):
+        return max((exposure_rank(r["tt"], r["x"]) for r, g in self.dq if g is not None), default=0)
+
+    def top_source(self):
+        return max(self.src.items(), key=lambda kv: kv[1])[0] if self.src else ""
+
+    def value(self, g, metric):
+        return len(self.ids[g]) if metric == "distinct" else self.n[g]
+
+
+def clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+class Correlator:
+    """State layout (JSON serializable): buf, ep, base, shares, first, stats are dicts owned by the engine."""
+
+    def __init__(self, settings, classifier=None, state=None, periods=None):
+        self.cfg = settings
+        self.state = state if state is not None else {}
+        for key in ("buf", "ep", "base", "shares", "first"):
+            self.state.setdefault(key, {})
+        self.periods = periods or Periods(settings.exceptions)
+        self.stats = {}
+        self.dirty = set()
+
+    # ------------------------------------------------------------------ helpers
+    def count(self, *path):
+        node = self.stats
+        for part in path[:-1]:
+            node = node.setdefault(part, {})
+        node[path[-1]] = node.get(path[-1], 0) + 1
+
+    def _enabled(self, rule_id):
+        return rule_id in EVALUATED and self.cfg.rule_state(rule_id) != "disabled"
+
+    def _minlevel(self, rule_id, spec):
+        if not spec.get("minlevel"):
+            return 0
+        return LEVEL_RANK.get(str(self.cfg.threshold(rule_id, spec["minlevel"]) or "INTERNE"), 1)
+
+    def _window_s(self, rule_id):
+        return int(((self.cfg.catalogue.get(rule_id) or {}).get("window") or {}).get("size_minutes", 15)) * 60
+
+    # ------------------------------------------------------------------ ingest
+    def ingest(self, ukey, display, attribution, recs):
+        """Add records of one user to the buffer (kept ordered by event time) and mark the user for evaluation."""
+        if not ukey or not recs:
+            return
+        entry = self.state["buf"].setdefault(ukey, {"u": display, "at": attribution, "r": []})
+        entry["u"], entry["at"] = display, attribution
+        entry["r"].extend(recs)
+        entry["r"].sort(key=lambda r: r["t"])
+        self.dirty.add(ukey)
+        for rec in recs:
+            if rec["k"] == "read":
+                self._novelty(ukey, entry, rec)
+
+    def _novelty(self, ukey, entry, rec):
+        """DLP-014: first read of a share by a user with enough history. Findings are queued, evaluated in evaluate()."""
+        rule_id = "DLP-014"
+        if not self._enabled(rule_id) or not rec.get("sh") or "DLP-014" in rec.get("ex", ()):
+            return
+        first = self.state["first"].setdefault(ukey, rec["t"])
+        if rec["t"] < first:
+            self.state["first"][ukey] = first = rec["t"]
+        seen = self.state["shares"].setdefault(ukey, {})
+        lookback = int(self.cfg.threshold(rule_id, "lookback_days") or 21) * 86400
+        share_key = hashlib.sha1(rec["sh"].encode()).hexdigest()[:10]       # a hash: the state holds no path
+        last = seen.get(share_key)
+        novel = last is None or rec["t"] - last > lookback
+        seen[share_key] = max(rec["t"], last or 0)
+        min_hist = self.cfg.adaptive(rule_id)["min_history_days"] * 86400
+        minlevel = LEVEL_RANK.get(str(self.cfg.threshold(rule_id, "min_share_classification") or "CONFIDENTIEL"), 2)
+        if novel and rec["t"] - first >= min_hist and rec["l"] >= minlevel:
+            entry.setdefault("nov", []).append({"t": rec["t"], "d": rec["d"], "l": rec["l"], "b": rec.get("b", "default"),
+                                                "s": rec["s"]})
+
+    # ------------------------------------------------------------------ baseline
+    def _baseline(self, rule_id, ukey, day):
+        adaptive = self.cfg.adaptive(rule_id)
+        if not adaptive["enabled"]:
+            return None
+        days = self.state["base"].get(f"{rule_id}|{ukey}", {})
+        cutoff = dt.datetime.strptime(day, "%Y-%m-%d") - dt.timedelta(days=adaptive["reference_days"])
+        values = [v for d, v in days.items()
+                  if d < day and dt.datetime.strptime(d, "%Y-%m-%d") >= cutoff]
+        if len(values) < adaptive["min_history_days"]:
+            return None
+        mean = sum(values) / len(values)
+        std = (sum((v - mean) ** 2 for v in values) / len(values)) ** 0.5
+        return mean, std, adaptive["z"]
+
+    def _record_peaks(self, rule_id, ukey, peaks):
+        if not peaks:
+            return
+        store = self.state["base"].setdefault(f"{rule_id}|{ukey}", {})
+        for day, peak in peaks.items():
+            store[day] = max(store.get(day, 0), peak)
+        keep = sorted(store)[-(self.cfg.adaptive(rule_id)["reference_days"] + 2):]
+        for day in list(store):
+            if day not in keep:
+                del store[day]
+
+    # ------------------------------------------------------------------ evaluation
+    def evaluate(self, now):
+        """Evaluate every user touched since the last call. Returns the rule events to emit."""
+        events = []
+        for ukey in sorted(self.dirty):
+            entry = self.state["buf"].get(ukey)
+            if not entry:
+                continue
+            for rule_id, spec in EVALUATED.items():
+                if not self._enabled(rule_id):
+                    continue
+                recs = [r for r in entry["r"] if rule_id not in r.get("ex", ()) and not r.get("sv")]
+                if spec["mode"] == "novelty":
+                    findings = [self._novelty_finding(rule_id, spec, n) for n in entry.get("nov", [])]
+                elif spec["mode"] == "event":
+                    findings = self._event_findings(rule_id, spec, ukey, recs)
+                else:
+                    findings = self._window_findings(rule_id, spec, ukey, recs)
+                for finding in findings:
+                    event = self._to_event(rule_id, spec, ukey, entry, finding)
+                    if event:
+                        events.append(event)
+        self.dirty.clear()
+        self._prune(now)
+        events.sort(key=lambda e: (e["timestamp"], e["dlp_rule_id"]))
+        return events
+
+    def _prune(self, now):
+        limit = now - BUFFER_S
+        for ukey in list(self.state["buf"]):
+            entry = self.state["buf"][ukey]
+            entry["r"] = [r for r in entry["r"] if r["t"] >= limit]
+            entry["nov"] = [n for n in entry.get("nov", []) if n["t"] >= limit]
+            if not entry["r"] and not entry["nov"]:
+                del self.state["buf"][ukey]
+        for key in list(self.state["ep"]):
+            self.state["ep"][key] = [e for e in self.state["ep"][key] if e["e"] >= now - EPISODE_TTL_S]
+            if not self.state["ep"][key]:
+                del self.state["ep"][key]
+
+    def _novelty_finding(self, rule_id, spec, nov):
+        return {"s": nov["t"], "e": nov["t"], "m": 1, "n": 1, "lvl": nov["l"], "basis": nov["b"], "src": nov["s"],
+                "expo": 0, "ov": False, "gap": None, "doc": nov["d"], "novelty": True, "z": None, "thr": 1}
+
+    def _event_findings(self, rule_id, spec, ukey, recs):
+        minlevel = self._minlevel(rule_id, spec)
+        out = []
+        for r in recs:
+            if spec["select"](r) and r["l"] >= minlevel:
+                out.append({"s": r["t"], "e": r["t"], "m": 1, "n": 1, "lvl": r["l"], "basis": r.get("b", "default"),
+                            "src": r["s"], "expo": exposure_rank(r["tt"], r["x"]), "ov": False, "gap": None,
+                            "doc": r["d"], "z": None, "thr": 1})
+        return out
+
+    def _thresholds(self, rule_id, spec):
+        values = []
+        for name in spec["thr"]:
+            try:
+                values.append(float(self.cfg.threshold(rule_id, name)))
+            except (TypeError, ValueError):
+                values.append(float("inf"))
+        return values
+
+    def _window_findings(self, rule_id, spec, ukey, recs):
+        minlevel = self._minlevel(rule_id, spec)
+        recs = [r for r in recs if spec["group"](r) is not None and r["l"] >= minlevel]
+        if not recs:
+            return []
+        window = self._window_s(rule_id)
+        base_thr = self._thresholds(rule_id, spec)
+        win = Window(spec["group"])
+        candidates, peaks = [], {}
+        last_dl = None
+        baselines = {}
+        for r in recs:
+            win.drop(r["t"] - window)
+            win.add(r)
+            g = spec["group"](r)
+            if spec["mode"] == "chain" and g == 0:
+                last_dl = r["t"]
+            day = day_of(r["t"])
+            m0 = win.value(0, spec["metric"])
+            peaks[day] = max(peaks.get(day, 0), m0)
+            if day not in baselines:
+                baselines[day] = self._baseline(rule_id, ukey, day)
+            base = baselines[day]
+            factor = 0.5 if self.periods.mode(rule_id, r["t"]) == "tighten" else 1.0
+            thr0 = base_thr[0]
+            if base:
+                thr0 = max(thr0, base[0] + base[2] * base[1])
+            thr0 *= factor
+            if spec["mode"] == "chain":
+                m1 = win.value(1, spec["metric"])
+                hit = m0 >= thr0 and m1 >= base_thr[1] * factor and g == 1
+                metric = m1
+            elif rule_id == "DLP-035":
+                m1 = win.value(1, "count")
+                hit = m0 >= thr0 or m1 >= base_thr[1] * factor
+                metric = max(m0, m1)
+            else:
+                hit, metric = m0 >= thr0, m0
+            if not hit:
+                continue
+            z = None
+            if base:
+                z = (m0 - base[0]) / max(base[1], 1.0)
+            candidates.append({"s": win.dq[0][0]["t"], "e": r["t"], "m": metric, "n": len(win.dq),
+                               "lvl": win.max_level(), "basis": win.basis.get(win.max_level(), "default"),
+                               "src": win.top_source(), "expo": win.exposure() if "exposure" in spec["comps"] else 0, "ov": win.both > 0,
+                               "gap": (r["t"] - last_dl) if (spec["mode"] == "chain" and last_dl is not None) else None,
+                               "doc": r["d"], "z": z, "thr": thr0})
+        self._record_peaks(rule_id, ukey, peaks)
+        return self._clusters(candidates, window)
+
+    @staticmethod
+    def _clusters(candidates, window):
+        out, cur = [], None
+        for cand in candidates:
+            if cur is None or cand["e"] - cur["e"] > window:
+                if cur:
+                    out.append(cur)
+                cur = dict(cand, first=cand)
+                continue
+            peak = cand if cand["m"] > cur["m"] else cur
+            cur = dict(peak, s=cur["s"], first=cur["first"], e=cand["e"], ov=cur["ov"] or cand["ov"],
+                       lvl=max(cur["lvl"], cand["lvl"]), expo=max(cur["expo"], cand["expo"]))
+            cur["doc"] = cur["first"]["doc"]
+        if cur:
+            out.append(cur)
+        for item in out:
+            if item.get("first") and item["first"].get("gap") is not None:
+                item["gap"] = item["first"]["gap"]
+            item.pop("first", None)
+        return out
+
+    # ------------------------------------------------------------------ scoring and emission
+    def score(self, rule_id, spec, finding, attribution):
+        """Confidence model of the design: signal points, penalties, ceilings. Returns (confidence, parts, ceiling)."""
+        parts = {}
+        comps = spec["comps"]
+        lvl = finding["lvl"]
+        if "sensitive" in comps and LEVEL_POINTS[lvl]:
+            parts["sensitive_access"] = LEVEL_POINTS[lvl]
+        if "bulk" in comps:
+            parts["bulk_transfer"] = 8
+        if "exposure" in comps and EXPOSURE_POINTS[finding["expo"]]:
+            parts["target_exposure"] = EXPOSURE_POINTS[finding["expo"]]
+        z = finding.get("z")
+        if "anomaly" in comps and z is not None and z >= 3:
+            parts["anomaly"] = 12 if z >= 5 else 8
+        if "novelty" in comps and finding.get("novelty"):
+            parts["anomaly"] = 8
+        gap = finding.get("gap")
+        if "proximity" in comps and gap is not None:
+            pts = 12 if gap <= 300 else 8 if gap <= 900 else 4 if gap <= 3600 else 0
+            if pts:
+                parts["proximity"] = pts
+        if attribution == "deterministic":
+            parts["attribution"] = 4
+        elif attribution == "ambiguous":
+            parts["attribution"] = -12
+        else:
+            parts["attribution"] = -25
+        if "missing_source" in comps:
+            parts["source_silent"] = -10
+        observation = spec["observation"]
+        if rule_id == "DLP-034" and finding.get("ov"):
+            observation = "correlated"
+        if attribution != "deterministic" and observation in ("observed", "correlated", "probable"):
+            observation = "hypothesis"      # design: ambiguous attribution is a hypothesis, never raised above INFO
+        evidence = spec["evidence"]
+        ceiling = min(EVIDENCE_CEILING[evidence], OBSERVATION_CEILING[observation])
+        raw = sum(parts.values())
+        return clamp(raw, 0, ceiling), parts, ceiling, evidence, observation
+
+    def _to_event(self, rule_id, spec, ukey, entry, finding):
+        mode = self.periods.mode(rule_id, finding["e"])
+        if mode == "suppress":
+            self.count("suppressed", rule_id)
+            return None
+        confidence, parts, ceiling, evidence, observation = self.score(rule_id, spec, finding, entry["at"])
+        parts["ceiling"] = ceiling
+        severity_cap = self.cfg.severity_max(rule_id)
+        severity = "ELEVE" if (confidence >= 65 and finding["lvl"] >= 2 and severity_cap == "ELEVE") else "INFO"
+        window = self._window_s(rule_id)
+        if spec["mode"] in ("event", "novelty"):
+            cid = uid("chain", rule_id, ukey, finding["doc"])
+            pad = 0
+        else:
+            cid = None
+            pad = window
+        eps = self.state["ep"].setdefault(f"{rule_id}|{ukey}", [])
+        episode = None
+        if cid:
+            episode = next((e for e in eps if e["cid"] == cid), None)
+        else:
+            episode = next((e for e in eps if finding["s"] - pad <= e["e"] and finding["e"] + pad >= e["s"]), None)
+            cid = episode["cid"] if episode else uid("chain", rule_id, ukey, round(finding["s"]))
+        version = 1
+        supersedes = None
+        if episode:
+            changed = (abs(confidence - episode["conf"]) >= MATERIAL_POINTS or severity != episode["sev"]
+                       or finding["lvl"] != episode["lvl"])
+            episode["s"], episode["e"] = min(episode["s"], finding["s"]), max(episode["e"], finding["e"])
+            if not changed:
+                self.count("deduplicated", rule_id)
+                return None
+            version = episode["v"] + 1
+            supersedes = episode["id"]
+        event_id = uid("rule", cid, version)
+        record = {"cid": cid, "s": finding["s"], "e": finding["e"], "id": event_id, "conf": confidence, "sev": severity,
+                  "lvl": finding["lvl"], "v": version}
+        if episode:
+            episode.update(record)
+        else:
+            eps.append(record)
+        title = ((self.cfg.catalogue.get(rule_id) or {}).get("title") or rule_id).replace("DLP - ", "", 1)
+        event = {"event_source": "dlp", "timestamp": iso(finding["e"]), "source": "omni-dlp", "user": entry["u"][:128],
+                 "dlp_event_id": event_id, "dlp_rule_id": rule_id,
+                 "dlp_category": (self.cfg.catalogue.get(rule_id) or {}).get("category", "file_access"),
+                 "dlp_severity": severity, "dlp_confidence": int(confidence), "dlp_evidence_level": evidence,
+                 "dlp_observation": observation, "dlp_source": "omni-dlp-correlate",
+                 "dlp_source_type": finding["src"] or spec["source"], "dlp_signal": spec["signal"],
+                 "dlp_identity_key": ukey[:128], "dlp_attribution": entry["at"], "dlp_correlation_id": cid,
+                 "dlp_action": "observed_only", "dlp_file_count": int(finding["m"]),
+                 "dlp_score_breakdown": json.dumps(parts, sort_keys=True, separators=(",", ":")),
+                 "message": f"{title}: {int(finding['m'])} {spec['unit']} (version {version})"[:512]}
+        if supersedes:
+            event["dlp_supersedes"] = supersedes
+        if spec["source"] == "file_server" or finding["src"] == "file_server":
+            event["dlp_source_type"] = "file_server"
+        if finding["lvl"] >= 0:
+            event["dlp_file_classification"] = LEVELS[finding["lvl"]]
+            event["dlp_classification_basis"] = finding["basis"] if finding["basis"] in (
+                "path", "name", "extension", "hash", "default", "none") else "default"
+        self.count("rule_events", rule_id)
+        return event
