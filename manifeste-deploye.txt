@@ -219,6 +219,8 @@
 /usr/local/lib/omni-siem/omni_dlp/classify.py	deploye/lib/omni-siem/omni_dlp/classify.py
 /usr/local/lib/omni-siem/omni_dlp/common.py	deploye/lib/omni-siem/omni_dlp/common.py
 /usr/local/lib/omni-siem/omni_dlp/correlate.py	deploye/lib/omni-siem/omni_dlp/correlate.py
+/usr/local/lib/omni-siem/omni_dlp/correlate_ai.py	deploye/lib/omni-siem/omni_dlp/correlate_ai.py
+/usr/local/lib/omni-siem/omni_dlp/destinations.py	deploye/lib/omni-siem/omni_dlp/destinations.py
 /usr/local/lib/omni-siem/omni_dlp/engine.py	deploye/lib/omni-siem/omni_dlp/engine.py
 /usr/local/lib/omni-siem/omni_dlp/identity.py	deploye/lib/omni-siem/omni_dlp/identity.py
 /usr/local/lib/omni-siem/omni_dlp/normalize.py	deploye/lib/omni-siem/omni_dlp/normalize.py

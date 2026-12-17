@@ -24,7 +24,10 @@ SCHEMA_PATH = Path(os.environ.get("OMNI_DLP_SCHEMA", str(REPO_DIR / "docs/dlp/sc
 OPENSEARCH_URL = os.environ.get("OMNI_DLP_OPENSEARCH", "http://127.0.0.1:9200")
 
 # Read from the platform indices, never from dlp_*: the engine must not feed on its own output.
-SOURCE_INDICES = {"windows_security": "omni-winsec_*", "windows_other": "omni-winother_*", "m365": "omni-m365_*"}
+SOURCE_INDICES = {"windows_security": "omni-winsec_*", "windows_other": "omni-winother_*", "m365": "omni-m365_*",
+                  "network": "omni-fortigate_*", "endpoint": "omni-sysmon_*", "logon": "omni-winsec_*"}
+# Address -> host table kept by the DHCP fetcher (read only). Used to name the host behind a firewall address.
+DHCP_TABLE = Path(os.environ.get("OMNI_DLP_DHCP_TABLE", "/etc/graylog/lookup/dhcp-attribution.csv"))
 
 
 def uid(*parts) -> str:
@@ -77,13 +80,15 @@ def day_of(ts: float) -> str:
 class Settings:
     """Catalogue plus the site files. Absent site files fall back to catalogue defaults (prudent)."""
 
-    def __init__(self, catalogue=None, site=None, classification=None, exceptions=None, links=None, hashes=None):
+    def __init__(self, catalogue=None, site=None, classification=None, exceptions=None, links=None, hashes=None,
+                 destinations=None):
         self.catalogue = {r["id"]: r for r in (catalogue or {}).get("rules", [])}
         self.site = site or {}
         self.classification = classification
         self.exceptions = exceptions or {}
         self.links = links or {}
         self.hashes = hashes or {}
+        self.destinations = destinations or {}       # destinations.json: the external services and their status
 
     @classmethod
     def load(cls, site_dir=None, catalogue_path=None):
@@ -99,7 +104,7 @@ class Settings:
                     continue
         return cls(load_json(catalogue_path or CATALOGUE_PATH, {}), load_json(site_dir / "dlp.json", {}),
                    load_json(site_dir / "classification.json"), load_json(site_dir / "exceptions.json", {}),
-                   load_json(site_dir / "identity-links.json", {}), hashes)
+                   load_json(site_dir / "identity-links.json", {}), hashes, load_json(site_dir / "destinations.json", {}))
 
     def rule_state(self, rule_id):
         spec = self.catalogue.get(rule_id) or {}
@@ -131,6 +136,24 @@ class Settings:
         entry = (self.site.get("sources") or {}).get(source_type)
         return True if entry is None else bool(entry.get("enabled", True))
 
+    def source_opted_in(self, source_type):
+        """Sources added after V1 (network, endpoint) are read only when the site file enables them explicitly."""
+        entry = (self.site.get("sources") or {}).get(source_type)
+        return bool(entry and entry.get("enabled", False))
+
+    def lookback_s(self):
+        """How far back an interactive logon can be matched to a host (identity.interactive_logon_lookback_hours)."""
+        try:
+            hours = int((self.site.get("identity") or {}).get("interactive_logon_lookback_hours", 12))
+        except (TypeError, ValueError):
+            hours = 12
+        return max(1, min(72, hours)) * 3600
+    def threshold_list(self, rule_id, name):
+        """A string_list threshold as a lower-cased list (a bare string becomes a one-item list)."""
+        value = self.threshold(rule_id, name)
+        if value in (None, ""):
+            return []
+        return [str(v).strip().lower() for v in (value if isinstance(value, (list, tuple)) else [value]) if str(v).strip()]
     def file_server_hosts(self):
         hosts = ((self.site.get("sources") or {}).get("file_server") or {}).get("hosts") or []
         return {str(h).strip().lower() for h in hosts if str(h).strip()}

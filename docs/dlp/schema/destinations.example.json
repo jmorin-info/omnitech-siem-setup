@@ -61,7 +61,8 @@
         { "pattern": "files.cloud-a.example", "match": "suffix" },
         { "pattern": "upload.cloud-a.example", "match": "exact", "to_verify": true }
       ],
-      "processes": ["cloud-a-sync.exe"]
+      "processes": ["cloud-a-sync.exe"],
+      "apps": [{ "name": "Cloud-A.Sync", "channel": "app" }]
     },
     {
       "id": "file-sharing-a",

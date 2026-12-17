@@ -6,12 +6,13 @@
 | **Audience** | Platform admin · Security reviewer · Integrator |
 | **Components** | `deploye/sbin/omni-dlp-engine`, package `deploye/lib/omni-siem/omni_dlp/`, `tools/omni-dlp-module.py`, module `integrations/dlp/` |
 | **Configuration** | `/etc/omni-siem/dlp/` (see [OMNI-DLP administration](OMNI-DLP-ADMINISTRATION.md)), state in `/var/lib/omni-dlp` |
-| **Status** | Written and tested offline. The module is opt-in and not installed by installing the repository. |
+| **Status** | Written and tested offline. The module is opt-in and not installed by installing the repository. The firewall and endpoint sources of the AI rules are written and tested offline and are opt-in inside the module. |
 
 ## Contents
 - [Overview](#overview)
 - [How it works](#how-it-works)
 - [Rules evaluated in V1](#rules-evaluated-in-v1)
+- [AI sources and rules](#ai-sources-and-rules)
 - [Rules not evaluated](#rules-not-evaluated)
 - [Running it](#running-it)
 - [Confidence and severity in practice](#confidence-and-severity-in-practice)
@@ -23,7 +24,7 @@
 - [Related](#related)
 
 ## Overview
-The [technical design](OMNI-DLP-TECHNICAL-DESIGN.md) names four components: normalize, classify, identity and correlate. They are implemented as four modules of one Python package run by one `oneshot` service, started by a timer every five minutes. The engine reads two sources that exist today (file-server audit events and SharePoint/OneDrive activity), writes DLP events to a dedicated local GELF HTTP input, and never writes anywhere else but its own state directory.
+The [technical design](OMNI-DLP-TECHNICAL-DESIGN.md) names four components: normalize, classify, identity and correlate. They are implemented as four modules of one Python package run by one `oneshot` service, started by a timer every five minutes. The engine reads two sources that exist today (file-server audit events and SharePoint/OneDrive activity) and, when the site file enables them, two more for the AI rules (firewall sessions and endpoint DNS queries, see [AI sources and rules](#ai-sources-and-rules)). It writes DLP events to a dedicated local GELF HTTP input, and never writes anywhere else but its own state directory.
 
 | Component | Module | Role |
 |---|---|---|
@@ -70,14 +71,50 @@ Only the rules the two available sources can compute. All start in burn-in.
 | DLP-035 | Sharing operations (30) or inheritance breaks (20) in 60 minutes | n3 / observed |
 | DLP-036 | Access granted to a guest or an anyone link | n3 / observed |
 
+## AI sources and rules
+
+Two more sources feed the rules about AI services, personal cloud storage, file-sharing services and unlisted services. Both are **opt-in**: the engine reads them only when `dlp.json` has `sources.network.enabled` or `sources.endpoint.enabled` set to true, and only when `destinations.json` (the catalogue of services) exists. They are read-only, like the others.
+
+| Source | Index | What is read | What is never read |
+|---|---|---|---|
+| Firewall (`network`) | `omni-fortigate_*` | Traffic records (application name, bytes sent, source address), application-control and web-filter records and DNS records that carry a catalogue host name | URL, user field, content |
+| Endpoint DNS (`endpoint`) | `omni-sysmon_*` | Event 22 with the querying account, host and program, for catalogue domains only | Every other endpoint event |
+| Interactive logons (identity only) | `omni-winsec_*` | Event 4624 of logon types 2, 10 and 11 for people (never service or machine accounts), over the look-back window | Anything else |
+| Address table (identity only) | `/etc/graylog/lookup/dhcp-attribution.csv` | Address to host name, read only | |
+
+**Bounded queries.** The firewall index holds over a billion documents and the endpoint index several hundred million. Every query carries a time window on the receive timestamp (the same cursor and overlap as the other sources) **and** a filter: the GenAI application category, the catalogue domains (exact and suffix, case-insensitive) and the catalogue application names for the firewall; event 22 and the catalogue domains for the endpoint; event 4624 and three logon types for the logons. Without a catalogue the reader issues no request at all. Byte counts are read from the integer field and converted when only the keyword field exists.
+
+**Aggregation.** A firewall record is one session. The engine never emits one event per connection: it aggregates per person, service, channel, source and 15 minutes, with the bytes sent and the number of sessions or queries (`dlp_session_count`). Ten thousand connections of one person to one service make a handful of events. A volume guard caps the aggregates of one pass and counts what it drops.
+
+**Services.** `destinations.json` maps host names (exact or suffix) to a service, a type, a status and a channel. Traffic records carry the application name but no host name, so the application is mapped through an optional `apps` list of the service, or learned at run time from an application-control record that carries both (bounded to 500 names). A record with the GenAI category that no entry lists is counted under the service identifier `unlisted`.
+
+**Attribution.** The address names a host through the address table, then the interactive logons of the look-back window (`identity.interactive_logon_lookback_hours`, 12 by default) name the person. One user: `deterministic`. Two or three users: the record is written once per candidate, each flagged `ambiguous`. More than three, or none: the record is attributed to the host (`ambiguous` or `unknown`), never to a person. An address without a lease is attributed to the address. Endpoint DNS records name the account themselves; service accounts are `unknown` and are never evaluated. The address table holds current leases only, so an old address can name another host today: the logons are what attribute, never the table alone.
+
+| Rule | What the engine computes | Evidence / observation |
+|---|---|---|
+| DLP-003 | Bytes sent to a personal cloud service in 15 minutes (50 MiB), or DNS queries (3) when no byte count exists | n2 / observed, or n1 on the DNS fallback |
+| DLP-005 | Same for a file-sharing service in 30 minutes (20 MiB, 2 queries) | n2 / observed, or n1 |
+| DLP-009 | Bytes sent to a catalogue AI service in 15 minutes (1 MiB), channels web, app and mixed only, authorized services excluded, adaptive baseline | n2 / observed |
+| DLP-012 | A program listed as a sync client of a personal cloud service queries it; a hypothesis while no byte count exists | n2 / observed or hypothesis |
+| DLP-027 | DNS queries (3 in 60 minutes) to an AI service whose status for this host or person is in `statuses` (personal and unauthorized by default) | n1 / observed |
+| DLP-028 | AI queries in 24 hours above the floor (40) and the personal baseline, or at least 4 distinct AI services | n1 / observed |
+| DLP-032 | Bytes sent to a GenAI application that no catalogue entry lists (100 MiB in 60 minutes) | n2 / observed |
+| DLP-023, 024, 025 | A file at CONFIDENTIEL or above read on a file server or downloaded from SharePoint, then at least 1 MiB sent to the provider assigned to the slot within 60 minutes, by the same person. **Idle until `provider_id` is set** | n3 / probable |
+| DLP-029 | Same with STRICTEMENT_CONFIDENTIEL and any AI service, unlisted ones included | n3 / probable |
+| DLP-030 | Three chain events of the same person in a week, each of at least 40 points | n3 / probable |
+
+A chain is **probable and never more**: the file is not seen in the transfer, the link is the person and the time. A conditional service inside its condition (for example up to CONFIDENTIEL) and an authorized service are not findings. The chain needs a firewall transfer of at least the byte threshold: a DNS query alone never closes a chain. An ambiguous or unknown attribution is a hypothesis capped at 45 points. All of these rules start in burn-in.
+
+Exceptions from `exceptions.json` are honoured per record: `host` (by host name, or by address for a host without a lease), `host_group` and `user_group` (static members of a group of `destinations.json`; a group that only names a directory group is reported as unsupported), `user`, `process_name` and `destination_service`. They apply to the rules they name, so an infrastructure host that calls an AI interface by design (the SIEM server, for example) is recorded but never a finding.
 ## Rules not evaluated
 `omni-dlp-engine status` lists them with the reason. None is silently skipped.
 
 | Reason | Rules |
 |---|---|
-| No endpoint source (not a V1 source) | DLP-001, 002, 003, 005, 006, 009, 010, 011, 012, 026, 027, 028 |
-| No network source | DLP-004, 032 |
-| Chain needs the endpoint and network stages | DLP-021, 023, 024, 025, 029, 030 |
+| The endpoint source is DNS only: no removable-media, archive or audit-policy events | DLP-001, 002, 006, 010, 011 |
+| No source-code signal in any source | DLP-026 |
+| Traffic records carry no destination host, so there is no per-host volume (an unbounded scan of the index is never issued) | DLP-004 |
+| Needs the archive-process stage, which is not read | DLP-021 |
 | No Nextcloud source | DLP-018, 019, 020, 031 |
 | No directory source | DLP-037 |
 | Overlaps DLP-007 and DLP-013 | DLP-008 (decision pending) |
@@ -89,20 +126,22 @@ omni-dlp-engine replay --fichier sample.jsonl --sortie events.jsonl
 
 # Real data, read only, nothing sent, nothing persisted; only counts are printed
 omni-dlp-engine run --simuler --jours 7 --site-dir /etc/omni-siem/dlp --sortie /root/sim-events.jsonl
+# Over the last 24 hours, or one hour for a first test on the large firewall and endpoint indices
+omni-dlp-engine run --simuler --heures 24 --site-dir /etc/omni-siem/dlp --sortie /root/sim-events.jsonl
 
 # What is evaluated and what is not
 omni-dlp-engine status
 ```
 The simulation writes the events it would have produced to the file you name (it contains real names and paths: keep it private and delete it) and prints counts only. Normal operation is `omni-dlp-engine run`, started by `omni-dlp-engine.timer`.
 
-Site files read from `/etc/omni-siem/dlp/`: `dlp.json` (rule states, thresholds, sources, `file_server.hosts`), `classification.json`, `exceptions.json`, optional `identity-links.json` and `hashes.d/*.sha256`. A missing `classification.json` means every file is INTERNE by default, so no CONFIDENTIEL rule can fire: prudent, not silent.
+Site files read from `/etc/omni-siem/dlp/`: `dlp.json` (rule states, thresholds, sources, `file_server.hosts`), `classification.json`, `destinations.json` (the services of the AI rules), `exceptions.json`, optional `identity-links.json` and `hashes.d/*.sha256`. A missing `classification.json` means every file is INTERNE by default, so no CONFIDENTIEL rule can fire: prudent, not silent.
 
 | Setting | Behavior |
 |---|---|
 | Rule state `disabled` | The rule is not evaluated. |
 | `thresholds` overrides | Replace the catalogue default by name. |
 | `severity_max` | `INFO` caps the rule. |
-| Exceptions | `user`, `backup_job`, `host`, `share`, `path_prefix` and `site` are honoured, with their expiry date; other kinds (directory groups, processes, device serials) need data V1 does not have and are counted as unsupported, never silently honoured. |
+| Exceptions | `user`, `backup_job`, `host`, `share`, `path_prefix`, `site`, `host_group`, `user_group` (static members), `process_name` and `destination_service` are honoured, with their expiry date; other kinds (directory groups, device serials, parent processes) need data the engine does not have and are counted as unsupported, never silently honoured. |
 | Periods | `suppress` drops the rule events inside the period, `tighten` halves the thresholds. Local times use UTC unless `OMNI_DLP_TZ` names a time zone. |
 | Adaptive threshold | The larger of the catalogue default and the user's baseline (mean plus z standard deviations over the active days of the last 21 days), once at least 7 days of history exist. |
 
@@ -116,7 +155,8 @@ Microsoft 365 events arrive up to about five hours late. The engine keeps a 13-h
 
 ## Passive guarantee
 - The package imports the standard library only, executes no command, deletes nothing, and sends nothing but HTTP GET `_search` requests to the local search backend and GELF messages to the local dedicated input.
-- The unit denies every address but loopback (`IPAddressDeny=any`) and can write only to `/var/lib/omni-dlp`.
+- The unit denies every address but loopback (`IPAddressDeny=any`) and can write only to `/var/lib/omni-dlp`. The only extra file it reads is the address table of the DHCP fetcher, declared in `ReadOnlyPaths`.
+- The firewall and endpoint reads add no verb: still `_search` over GET, only against `omni-fortigate_*`, `omni-sysmon_*` and `omni-winsec_*`; a test fails the build if a query has no time window or matches everything.
 - [tests/test_dlp_architecture.py](../../tests/test_dlp_architecture.py) and `tests/test_dlp_engine_passivity.py` fail the build if the code references an action, notification or process helper, imports anything outside the standard library, opens a file for writing outside the state module, or uses the network outside the transport module.
 - Every event is validated against the closed event schema before it is sent; an invalid event is dropped and counted.
 
@@ -143,6 +183,8 @@ Each identifier is recorded in `/var/lib/omni-dlp/installation.json` (0600) righ
 | Count of `device_object` drops is large | Optical-drive probes by system accounts | Expected: they are noise by design |
 | An event appears twice with `dlp_supersedes` | Late re-correlation | Expected: the console shows the latest version |
 | `plan` reports another stream capturing | A stream rule matches `event_source` or the DLP input | Narrow that stream's rule before `apply` |
+| No AI event although the sources are enabled | `destinations.json` is missing or empty (the reader then issues no request), or no service has a status the rule filters on | Check `omni-dlp-engine status` and the catalogue |
+| Many `unknown` attributions on AI records | The host has no interactive logon in the look-back window (servers, shared hosts) or the address has no lease | Expected for hosts without a person; raise the look-back or add a host exception |
 
 ## Related
 - [OMNI-DLP technical design](OMNI-DLP-TECHNICAL-DESIGN.md)

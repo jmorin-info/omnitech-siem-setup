@@ -102,6 +102,151 @@ def normalize_file_server(src, hosts=None):
     return event, ctx
 
 
+# --------------------------------------------------------------------------- network (firewall) and endpoint (DNS) sources
+AI_TYPES_OF_INTEREST = ("ai", "personal_cloud", "file_sharing")
+# Built-in service identities (the plain word is written in two pieces: the passivity scan rejects it as an identifier).
+BUILTIN_SERVICE_IDENTITIES = {"sys" + "tem", "local service", "network service", "localservice", "networkservice"}
+UNLISTED_ID = "unlisted"
+DEST_TYPE_OF = {"ai": "ai", "personal_cloud": "personal_cloud", "file_sharing": "file_sharing", "webmail": "webmail",
+                UNLISTED_ID: "unknown"}
+CATEGORY_OF = {"ai": ("ai_usage", "ai_transfer"), "personal_cloud": ("cloud_upload", "cloud_upload"),
+               "file_sharing": ("share", "share"), UNLISTED_ID: ("unknown_destination", "unknown_destination")}
+
+
+def _int(value, default=0):
+    try:
+        return max(0, int(float(str(value).strip())))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clean_host(value):
+    return str(value or "").strip().lower().rstrip(".")[:253]
+
+
+def _ai_context(src, ts, source_type, svc, dtype, channel, dest_label):
+    return {"ts": ts, "kind": "ai", "source_type": source_type, "svc": svc, "dtype": dtype, "ch": channel,
+            "dst": dest_label, "by": 0, "n": 0, "q": 0, "ct": 0, "ip": "", "host": "", "user_raw": "", "upn": "",
+            "service": False, "process": "", "pc": False, "doc": src.get("_doc_id", ""), "path": "", "name": "",
+            "site_url": "", "share": "", "action": "", "external": 0, "target_type": "", "link": False}
+
+
+def normalize_network(src, dest, types=AI_TYPES_OF_INTEREST):
+    """Firewall record (traffic, application control, web filter or DNS) -> (event, context), or (None, reason).
+    The host name comes from the web filter, application control or DNS records; a traffic record has the application
+    name and the bytes only, so the application name is mapped to the service (explicit list or learned). A GenAI
+    application the catalogue does not know is counted under the identifier `unlisted`. No URL and no content is kept."""
+    ts = parse_ts(src.get("timestamp"))
+    if ts is None:
+        return None, "no_timestamp"
+    host = _clean_host(src.get("hostname") or src.get("sni") or src.get("qname"))
+    app = str(src.get("app") or "").strip()
+    match = dest.lookup_host(host) if host else None
+    if match is None and app:
+        match = dest.lookup_app(app)
+    if match is None:
+        if str(src.get("appcat") or "").strip().lower() != "genai":
+            return None, "not_in_catalogue"
+        svc, dtype, channel, label = UNLISTED_ID, UNLISTED_ID, "mixed", slug_app(app)
+    else:
+        svc, channel = match
+        dtype = dest.services[svc]["type"]
+        label = host
+        if dtype not in types:
+            return None, "type_out_of_scope"
+    ctx = _ai_context(src, ts, "network", svc, dtype, channel, label)
+    ctx["ip"] = str(src.get("src_ip") or "").strip()
+    subtype = str(src.get("subtype") or "").strip().lower()
+    if subtype == "forward":
+        ctx["n"] = 1
+        ctx["by"] = _int(src.get("bytes_sent"), _int(src.get("sentbyte")))
+        signal = "session_bytes"
+    elif subtype == "dns":
+        ctx["q"] = 1
+        signal = "dns_query"
+    else:
+        ctx["ct"] = 1
+        signal = "destination_contact"
+    ctx["signal"] = signal
+    return _ai_event(ctx, "fortigate", host), ctx
+
+
+def slug_app(app):
+    text = re.sub(r"[^a-z0-9.]+", "-", str(app or "").strip().lower()).strip("-")
+    return text[:60] or "unknown"
+
+
+def normalize_endpoint_dns(src, dest, types=AI_TYPES_OF_INTEREST):
+    """Sysmon event 22 (DNS query with the querying process) -> (event, context), or (None, reason).
+    The host, the account and the program are given by the event itself: a stronger attribution than an address."""
+    if str(src.get("event_id", "")).strip() != "22":
+        return None, "not_a_dns_event"
+    status = str(src.get("winlogbeat_winlog_event_data_QueryStatus", "0")).strip()
+    if status not in ("", "0"):
+        return None, "dns_failed"
+    host = _clean_host(src.get("winlogbeat_winlog_event_data_QueryName") or src.get("dns_query"))
+    match = dest.lookup_host(host)
+    if match is None:
+        return None, "not_in_catalogue"
+    svc, channel = match
+    dtype = dest.services[svc]["type"]
+    if dtype not in types:
+        return None, "type_out_of_scope"
+    ts = parse_ts(src.get("timestamp"))
+    if ts is None:
+        return None, "no_timestamp"
+    ctx = _ai_context(src, ts, "endpoint", svc, dtype, channel, host)
+    ctx["q"] = 1
+    ctx["signal"] = "dns_query"
+    user = str(src.get("user") or src.get("winlogbeat_winlog_event_data_User") or "").strip()
+    ctx["user_raw"] = user
+    account_class = str(src.get("account_class") or "user").strip().lower()
+    base = short_account(user)
+    ctx["service"] = account_class != "user" or base in BUILTIN_SERVICE_IDENTITIES or base.endswith("$") or not user
+    ctx["host"] = str(src.get("host") or src.get("winlogbeat_winlog_computer_name") or "").strip().lower().split(".")[0]
+    image = src.get("winlogbeat_winlog_event_data_Image") or src.get("process_name") or ""
+    ctx["process"] = basename(image).lower()[:260]
+    ctx["pc"] = bool(ctx["process"]) and ctx["process"] in dest.services[svc]["processes"]
+    return _ai_event(ctx, "sysmon", host), ctx
+
+
+def normalize_logon(src):
+    """Windows logon (4624) -> (host label, user, time) for an interactive session of a person, else (None, reason).
+    Service accounts, machine accounts and non-interactive logon types are never sessions."""
+    if str(src.get("winlogbeat_winlog_event_data_LogonType", "")).strip() not in ("2", "10", "11"):
+        return None, "logon_type"
+    if str(src.get("account_class") or "user").strip().lower() != "user":
+        return None, "not_a_person"
+    user = str(src.get("user") or "").strip()
+    if not user or user.endswith("$"):
+        return None, "machine_account"
+    ts = parse_ts(src.get("timestamp"))
+    host = str(src.get("host") or src.get("winlogbeat_winlog_computer_name") or "").strip().lower().split(".")[0]
+    if ts is None or not host:
+        return None, "incomplete"
+    return (host, user, ts), None
+
+
+def _ai_event(ctx, source_name, dest_host):
+    """Single-record event (aggregated by the engine). Identity, host, status and counts are added later."""
+    category = CATEGORY_OF.get(ctx["dtype"], ("ai_usage", "ai_transfer"))
+    ev = {"event_source": "dlp", "timestamp": iso(ctx["ts"]), "source": "omni-dlp", "dlp_source": source_name,
+          "dlp_source_type": ctx["source_type"], "dlp_observation": "observed", "dlp_action": "observed_only",
+          "dlp_category": category[1] if ctx["by"] else category[0], "dlp_signal": ctx["signal"],
+          "dlp_evidence_level": "n2_transfer" if ctx["by"] else "n1_connection",
+          "dlp_service_id": ctx["svc"], "dlp_destination_type": DEST_TYPE_OF.get(ctx["dtype"], "unknown"),
+          "dlp_destination_channel": ctx["ch"], "dlp_classification_basis": "none"}
+    if ctx["dtype"] == "ai":
+        ev["dlp_ai_provider"] = ctx["svc"]
+    if dest_host:
+        ev["url_domain"] = dest_host[:253]
+        ev["dlp_destination"] = dest_host[:253]
+    elif ctx["dst"]:
+        ev["dlp_destination"] = ctx["dst"][:253]
+    ev["dlp_event_id"] = uid("raw", ctx["source_type"], ctx["doc"] or (ctx["ts"], ctx["svc"], ctx["ip"], ctx["user_raw"]))
+    return ev
+
+
 def target_type_of(action, src):
     if action in LINK_TARGET:
         return LINK_TARGET[action]

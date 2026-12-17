@@ -17,8 +17,10 @@ import json
 from collections import deque
 
 from .common import (EVIDENCE_CEILING, LEVEL_RANK, LEVELS, OBSERVATION_CEILING, day_of, iso, uid)
+from .correlate_ai import AI_EVALUATED, CHAIN_LOG_TTL_S, CHAIN_RULES, ai_findings
 
 BUFFER_S = 13 * 3600            # longest window (360 min) + late arrival (360 min) + margin
+BUFFER_AI_S = 26 * 3600         # AI records are compact aggregates: the 24-hour rule needs a day and a late margin
 EPISODE_TTL_S = 2 * 86400
 MATERIAL_POINTS = 5
 LEVEL_POINTS = {0: 0, 1: 3, 2: 10, 3: 15}          # sensitive_access: PUBLIC / INTERNE / CONFIDENTIEL / STRICTEMENT_CONFIDENTIEL
@@ -109,11 +111,13 @@ EVALUATED = {
                     comps=("sensitive", "exposure"), unit="shares", note="Access granted to a guest or an anyone link"),
 }
 
+# The AI, personal-cloud, file-sharing and unlisted-service rules come from correlate_ai (network and endpoint DNS sources).
+EVALUATED.update(AI_EVALUATED)
 NOT_EVALUATED = {
-    "no_endpoint_source": ["DLP-001", "DLP-002", "DLP-003", "DLP-005", "DLP-006", "DLP-009", "DLP-010", "DLP-011", "DLP-012",
-                           "DLP-026", "DLP-027", "DLP-028"],
-    "no_network_source": ["DLP-004", "DLP-032"],
-    "needs_endpoint_and_network_stages": ["DLP-021", "DLP-023", "DLP-024", "DLP-025", "DLP-029", "DLP-030"],
+    "endpoint_source_is_dns_only_no_usb_archive_or_audit_events": ["DLP-001", "DLP-002", "DLP-006", "DLP-010", "DLP-011"],
+    "no_source_code_signal_in_any_source": ["DLP-026"],
+    "traffic_logs_carry_no_destination_host_so_no_per_host_volume": ["DLP-004"],
+    "needs_the_archive_process_stage_not_read": ["DLP-021"],
     "no_nextcloud_source": ["DLP-018", "DLP-019", "DLP-020", "DLP-031"],
     "no_directory_source": ["DLP-037"],
     "overlaps_dlp_013_and_dlp_007_decision_pending": ["DLP-008"],
@@ -224,7 +228,7 @@ class Correlator:
     def __init__(self, settings, classifier=None, state=None, periods=None):
         self.cfg = settings
         self.state = state if state is not None else {}
-        for key in ("buf", "ep", "base", "shares", "first"):
+        for key in ("buf", "ep", "base", "shares", "first", "chainlog"):
             self.state.setdefault(key, {})
         self.periods = periods or Periods(settings.exceptions)
         self.stats = {}
@@ -253,8 +257,10 @@ class Correlator:
         """Add records of one user to the buffer (kept ordered by event time) and mark the user for evaluation."""
         if not ukey or not recs:
             return
-        entry = self.state["buf"].setdefault(ukey, {"u": display, "at": attribution, "r": []})
-        entry["u"], entry["at"] = display, attribution
+        entry = self.state["buf"].setdefault(ukey, {"u": display, "at": attribution or "unknown", "r": []})
+        entry["u"] = display
+        if attribution:          # AI records carry their own attribution and must not change the one of the file sources
+            entry["at"] = attribution
         entry["r"].extend(recs)
         entry["r"].sort(key=lambda r: r["t"])
         self.dirty.add(ukey)
@@ -320,7 +326,9 @@ class Correlator:
                 if not self._enabled(rule_id):
                     continue
                 recs = [r for r in entry["r"] if rule_id not in r.get("ex", ()) and not r.get("sv")]
-                if spec["mode"] == "novelty":
+                if spec["mode"] == "ai":
+                    findings = ai_findings(self, rule_id, spec, ukey, recs)
+                elif spec["mode"] == "novelty":
                     findings = [self._novelty_finding(rule_id, spec, n) for n in entry.get("nov", [])]
                 elif spec["mode"] == "event":
                     findings = self._event_findings(rule_id, spec, ukey, recs)
@@ -337,9 +345,14 @@ class Correlator:
 
     def _prune(self, now):
         limit = now - BUFFER_S
+        limit_ai = now - BUFFER_AI_S
+        for ukey in list(self.state["chainlog"]):
+            self.state["chainlog"][ukey] = [e for e in self.state["chainlog"][ukey] if e["t"] >= now - CHAIN_LOG_TTL_S]
+            if not self.state["chainlog"][ukey]:
+                del self.state["chainlog"][ukey]
         for ukey in list(self.state["buf"]):
             entry = self.state["buf"][ukey]
-            entry["r"] = [r for r in entry["r"] if r["t"] >= limit]
+            entry["r"] = [r for r in entry["r"] if r["t"] >= (limit_ai if r["k"] == "ai" else limit)]
             entry["nov"] = [n for n in entry.get("nov", []) if n["t"] >= limit]
             if not entry["r"] and not entry["nov"]:
                 del self.state["buf"][ukey]
@@ -465,20 +478,34 @@ class Correlator:
             pts = 12 if gap <= 300 else 8 if gap <= 900 else 4 if gap <= 3600 else 0
             if pts:
                 parts["proximity"] = pts
+        if "contact" in comps:
+            parts["destination_contact"] = 8
+        if "volume" in comps and finding.get("vol"):
+            ratio = finding["vol"]
+            if ratio >= 10:
+                parts["outbound_volume"] = 20
+            elif ratio >= 1:
+                parts["outbound_volume"] = 15
+        if "policy" in comps and finding.get("pol"):
+            parts["destination_policy"] = finding["pol"]
+        if "scope" in comps and finding.get("mixed"):
+            parts["account_scope_mixed"] = -8
+        if "stage" in comps and finding.get("stages", 0) > 2:
+            parts["chain_stage"] = 4 * min(2, finding["stages"] - 2)
         if attribution == "deterministic":
             parts["attribution"] = 4
         elif attribution == "ambiguous":
             parts["attribution"] = -12
         else:
             parts["attribution"] = -25
-        if "missing_source" in comps:
+        if "missing_source" in comps or finding.get("silent"):
             parts["source_silent"] = -10
-        observation = spec["observation"]
+        observation = finding.get("obs") or spec["observation"]
         if rule_id == "DLP-034" and finding.get("ov"):
             observation = "correlated"
         if attribution != "deterministic" and observation in ("observed", "correlated", "probable"):
             observation = "hypothesis"      # design: ambiguous attribution is a hypothesis, never raised above INFO
-        evidence = spec["evidence"]
+        evidence = finding.get("ev") or spec["evidence"]
         ceiling = min(EVIDENCE_CEILING[evidence], OBSERVATION_CEILING[observation])
         raw = sum(parts.values())
         return clamp(raw, 0, ceiling), parts, ceiling, evidence, observation
@@ -488,7 +515,8 @@ class Correlator:
         if mode == "suppress":
             self.count("suppressed", rule_id)
             return None
-        confidence, parts, ceiling, evidence, observation = self.score(rule_id, spec, finding, entry["at"])
+        attribution = finding.get("att") or entry["at"]
+        confidence, parts, ceiling, evidence, observation = self.score(rule_id, spec, finding, attribution)
         parts["ceiling"] = ceiling
         severity_cap = self.cfg.severity_max(rule_id)
         severity = "ELEVE" if (confidence >= 65 and finding["lvl"] >= 2 and severity_cap == "ELEVE") else "INFO"
@@ -531,10 +559,24 @@ class Correlator:
                  "dlp_severity": severity, "dlp_confidence": int(confidence), "dlp_evidence_level": evidence,
                  "dlp_observation": observation, "dlp_source": "omni-dlp-correlate",
                  "dlp_source_type": finding["src"] or spec["source"], "dlp_signal": spec["signal"],
-                 "dlp_identity_key": ukey[:128], "dlp_attribution": entry["at"], "dlp_correlation_id": cid,
+                 "dlp_identity_key": ukey[:128], "dlp_attribution": attribution, "dlp_correlation_id": cid,
                  "dlp_action": "observed_only", "dlp_file_count": int(finding["m"]),
                  "dlp_score_breakdown": json.dumps(parts, sort_keys=True, separators=(",", ":")),
                  "message": f"{title}: {int(finding['m'])} {spec['unit']} (version {version})"[:512]}
+        if spec["mode"] == "ai":
+            # AI rules count bytes, sessions or queries, not files: the destination describes the finding instead.
+            event.pop("dlp_file_count")
+            event.update(finding.get("extra") or {})
+            event["message"] = f"{title}: {finding.get('msg') or spec['note']} (version {version})"[:512]
+            if rule_id in CHAIN_RULES:
+                event["dlp_file_count"] = int(finding["m"])
+                log = self.state["chainlog"].setdefault(ukey, [])
+                row = next((e for e in log if e["cid"] == cid), None)
+                if row is None:
+                    log.append({"cid": cid, "t": finding["e"], "c": int(confidence), "l": finding["lvl"],
+                                "b": finding["basis"], "a": attribution})
+                else:
+                    row.update(t=max(row["t"], finding["e"]), c=int(confidence), l=max(row["l"], finding["lvl"]), a=attribution)
         if supersedes:
             event["dlp_supersedes"] = supersedes
         if spec["source"] == "file_server" or finding["src"] == "file_server":
