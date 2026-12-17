@@ -229,25 +229,22 @@ def is_external(addr):
     return low.rsplit("@", 1)[1] not in INTERNAL
 class GelfDown(Exception):
     """Plusieurs echecs GELF consecutifs : Graylog injoignable, on arrete sans marquer le blob comme vu."""
-_conn = None
 def gelf(fields):
-    """Une seule connexion HTTP reutilisee (keep-alive) ; une reconnexion si elle a ete fermee."""
-    global _conn
+    """Une connexion HTTP PAR MESSAGE (Connection: close), comme la version d'origine.
+    Ne pas reutiliser la connexion : l'input GELF HTTP de Graylog en reception par lots
+    (enable_bulk_receiving) accumule les corps successifs d'une meme connexion dans une seule trame ;
+    au-dela de max_chunk_size (64 Ko) il coupe la connexion et jette le tout, apres avoir deja repondu 202
+    a chaque requete. Constate le 17/12/2026 : 0 message indexe sur 624 envoyes avec le keep-alive."""
     data = json.dumps({k: v for k, v in fields.items() if v is not None}).encode()
     u = urllib.parse.urlparse(GELF)
-    for attempt in (0, 1):
-        try:
-            if _conn is None:
-                cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-                _conn = cls(u.netloc, timeout=10)
-            _conn.request("POST", u.path or "/", body=data, headers={"Content-Type": "application/json"})
-            r = _conn.getresponse(); r.read()
-            break
-        except Exception:
-            try: _conn.close()
-            except Exception: pass
-            _conn = None
-            if attempt: raise
+    cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    conn = cls(u.netloc, timeout=10)
+    try:
+        conn.request("POST", u.path or "/", body=data,
+                     headers={"Content-Type": "application/json", "Connection": "close"})
+        r = conn.getresponse(); r.read()
+    finally:
+        conn.close()
     if r.status >= 300: raise RuntimeError(f"HTTP {r.status}")
 
 def params(ev):

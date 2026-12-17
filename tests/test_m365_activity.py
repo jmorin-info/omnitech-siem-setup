@@ -277,7 +277,7 @@ def test_collecteur_sans_client_d_ecriture_hors_abonnement(act):
     source = SCRIPT.read_text(encoding="utf-8")
     # POST autorise : signature de req(), demarrage d'abonnement (existant) et envoi GELF ; rien d'autre.
     for line in (l for l in source.splitlines() if '"POST"' in l):
-        assert any(k in line for k in ('method == "POST"', "subscriptions/start", "_conn.request(")), line
+        assert any(k in line for k in ('method == "POST"', "subscriptions/start", "conn.request(")), line
     for interdit in ("PUT", "DELETE", "PATCH"):
         assert f'"{interdit}"' not in source
 def test_copie_embarquee_dans_l_installeur_identique(act):
@@ -343,3 +343,45 @@ def test_etat_tronque_les_plus_anciens_identifiants(act):
     st = {"seen": [f"id{i}" for i in range(5100)]}
     act.save_state(st)
     assert st["seen"][0] == "id100" and st["seen"][-1] == "id5099" and len(st["seen"]) == 5000
+
+
+def test_gelf_une_connexion_par_message_fermee(act, monkeypatch):
+    """Regression du 17/12/2026 : avec une connexion reutilisee, l'input GELF HTTP en reception par lots
+    concatene les corps jusqu'a 64 Ko puis jette tout. Chaque message doit avoir sa connexion, fermee."""
+    import http.server
+    import threading
+    vus = []
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # le serveur accepterait le keep-alive : c'est au client de fermer
+        def do_POST(self):
+            corps = self.rfile.read(int(self.headers["Content-Length"]))
+            vus.append((self.client_address[1], self.headers.get("Connection"), json.loads(corps)["short_message"]))
+            self.send_response(202); self.send_header("Content-Length", "0"); self.end_headers()
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(act, "GELF", f"http://127.0.0.1:{srv.server_address[1]}/gelf")
+        assert act.send_events([_file_event() for _ in range(3)]) == 3
+    finally:
+        srv.shutdown(); srv.server_close()
+    assert len(vus) == 3
+    assert len({port for port, _, _ in vus}) == 3, "connexion reutilisee"
+    assert all((c or "").lower() == "close" for _, c, _ in vus)
+
+def test_gelf_statut_http_en_erreur_leve(act, monkeypatch):
+    import http.server
+    import threading
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(400); self.send_header("Content-Length", "0"); self.end_headers()
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(act, "GELF", f"http://127.0.0.1:{srv.server_address[1]}/gelf")
+        with pytest.raises(RuntimeError):
+            act.gelf(act.build_message(_file_event()))
+    finally:
+        srv.shutdown(); srv.server_close()
