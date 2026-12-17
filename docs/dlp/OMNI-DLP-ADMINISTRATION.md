@@ -15,6 +15,7 @@
 - [How it works](#how-it-works)
 - [Configuration](#configuration)
 - [Operating it](#operating-it)
+- [SOC console page](#soc-console-page)
 - [Roles](#roles)
 - [Retention](#retention)
 - [Troubleshooting](#troubleshooting)
@@ -260,6 +261,31 @@ The catalogue defaults are cautious estimates informed by a one-week measurement
 2. Restart the DLP services (**planned**; the module reads files at start).
 3. To stop DLP processing entirely, set `state` to `disabled` for the rules, or remove the module marker (**planned**). No data is lost; retention purges only on schedule.
 
+## SOC console page
+The **DLP** page of the [SOC console](../soc-console.md) (Investigation group, deep link `#p=dlp`) shows what the DLP layer observes. It is a page of the existing console, not a separate application: same session, same roles, same service worker. It is **observation only**: it has no block, isolate, delete, disable or response button, no link to the response engine or to the one-click mail actions, and it never calls the external judge. Every route is a read (`GET /m/api/dlp/...`); the only thing the console writes is the consultation journal described below.
+
+| View | Content | Who |
+|---|---|---|
+| Overview | Readiness ("where do we stand": sources, rules in burn-in, site files), events per day, most triggered rules, evidence levels, observation types. | Any signed-in console account (aggregates only, no account or host name). |
+| Artificial intelligence | AI services contacted (distinct accounts, contacts, catalogue status), channel (people or programs), services to decide, sequences toward an AI. | Same. |
+| Storage and sharing | File servers, SharePoint, OneDrive, Nextcloud: last 7 days against the 21-day site normal, external shares, group changes. | Same. |
+| Investigation | Look-up by account, by file (path or hash) or by sequence identifier, with a tab per kind of activity and the score breakdown of a sequence. | Analyst role (and the `DLP_ANALYSTS` list when set), with a reason. |
+| Settings | Read-only: rule catalogue and state, site files and their validity, destinations to decide, classification, exceptions with expiry, cross-checks, integrity of the consultation journal. | Analyst role (and `DLP_ANALYSTS` when set); the journal itself is visible to console administrators. |
+
+**Empty and failure states.** Without a `dlp_` index the page says *No DLP data yet: collection is not enabled* and shows only the readiness card (rule catalogue, source states, site files present). An index without events says so. A failed or partial search is shown as *unavailable*, never as zero.
+
+**Named look-ups.** The investigation view needs the analyst role, a reason of at least 10 characters and a subject. The subject and the reason travel in request headers (`X-DLP-Subject`, `X-DLP-Motif`, URL-encoded), never in the URL, so they stay out of web server logs. Each successful look-up is appended to a SHA-256 chained, append-only journal, `dlp-consult.jsonl`, in the console administration directory (mode 0640): time, account, role, client address, kind, subject, reason, number of rows. The entry is written **before** the data is returned; if the journal cannot be written the look-up is refused and no row is shown. This journal is separate from the administration audit and is never copied to the general log index. At most 30 look-ups per account per 5 minutes. Only the closed field list of the event schema is returned: never message text, URL, file content or prompts.
+
+**Isolation.** The page reads only `DLP_INDEX` (default `dlp_*`). The index is deliberately absent from `SOC_LOG_INDICES`, so the console's global search cannot reach it. The service worker never keeps DLP responses offline.
+
+| Setting (`/etc/default/omni-mobile`) | Default | Meaning |
+|---|---|---|
+| `DLP_INDEX` | `dlp_*` | Index pattern read by the page; must start with `dlp_`. |
+| `DLP_SITE_DIR` | `/etc/omni-siem/dlp` | Site files read for the Settings view (read only). |
+| `DLP_CATALOGUE` | `<repository>/docs/dlp/rules-catalogue.json` | Rule catalogue read for titles and availability. |
+| `DLP_ANALYSTS` | empty | Comma-separated accounts allowed in the named views. Empty means every account with the analyst or administrator console role. Directory groups are not used in this version. |
+
+**What is needed before data appears.** The `dlp` module (stream and `dlp_` index set), the normalize, classify, identity and correlate components, the Microsoft 365 collector and the file-server audit rules described in the collection guides, and the site files. Until then the readiness card is the only content.
 ## Roles
 
 | Role | Can | Cannot |
@@ -268,7 +294,7 @@ The catalogue defaults are cautious estimates informed by a one-week measurement
 | Admin | Everything an analyst can, plus change the site files through the guarded administration action. | Raise a severity ceiling; enable any action (none exists). High-impact changes (retention, privacy, excluded groups, rule state) require a second administrator when listed in `roles.second_admin_required_for`. |
 | Privacy officer (read access to the audit log, outside the console) | Verify the chain of the consultation audit log; review the retention settings. | Change rules. |
 
-Role membership comes from directory groups, never from local accounts.
+Role membership comes from directory groups, never from local accounts. In the console page of this version the named views use the console roles plus the optional `DLP_ANALYSTS` list (see [SOC console page](#soc-console-page)); directory groups remain the target.
 
 ## Retention
 

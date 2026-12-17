@@ -12,6 +12,7 @@ Seven work streams delivered together: platform, detections, dashboards, SOC con
 compatibility, and repository with documentation.
 
 ### Added
+- **DLP page in the SOC console** (read only): `GET /m/api/dlp/{status,overview,ai,storage,admin,investigate,consultations}`, page `mobile/soc/app-dlp.js` with five views (overview, artificial intelligence, storage and sharing, investigation, settings), explicit empty state while the `dlp_` index does not exist, named look-ups restricted to the analyst role with a mandatory reason and a chained consultation journal (`dlp-consult.jsonl`, fail-closed, never copied to the general index), no action of any kind. Documentation: `docs/dlp/OMNI-DLP-ADMINISTRATION.md`.
 - **OMNI-DLP architecture** (design only, nothing deployed): reference design for a detection-only data-leakage layer (evidence levels N1 to N4, confidence model, passive guarantee, ISO 27001 A.8.12 mapping), the rule catalogue DLP-001 to DLP-037 (deletion, sharing and rights included) and JSON Schemas for the catalogue, the event, the destination catalogue, classification, exceptions and site configuration, with offline tests. Documentation: `docs/dlp/OMNI-DLP-TECHNICAL-DESIGN.md`, `docs/dlp/OMNI-DLP-ADMINISTRATION.md`.
 - **Response and interactions** (`omni-v5-reponse` 2.0, simulation only): eight playbooks on three levels (verify,
   reversible containment, strong containment) linked to the oms-xdr rules, one-click approval from the console with
