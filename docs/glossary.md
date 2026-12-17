@@ -172,6 +172,16 @@ an automatic rollback if any step or health check fails. See [Updating](updating
 <a id="blocklist"></a>**Blocklist**: the list of hostile public addresses maintained by `omni-soar` and read by the
 firewalls, with expiry, exclusions and a size limit.
 
+<a id="dlp"></a>**DLP**: Data Loss (or Leakage) Prevention. In Omni SIEM, OMNI-DLP is a detection-only layer: it observes movements of classified data and never blocks. See [OMNI-DLP technical design](dlp/OMNI-DLP-TECHNICAL-DESIGN.md).
+
+<a id="evidence-level"></a>**Evidence level (N1 to N4)**: how strong the proof of a data movement is: N1 connection, N2 transfer volume, N3 file associated, N4 content observed (not reachable without TLS inspection).
+
+<a id="sni"></a>**SNI**: Server Name Indication, the host name a client sends in the TLS handshake. A firewall using certificate inspection sees it, but not the URL or the content.
+
+<a id="sacl"></a>**SACL**: System Access Control List, the part of a Windows security descriptor that defines which accesses to a file are audited.
+
+<a id="dpia"></a>**DPIA**: Data Protection Impact Assessment, the GDPR analysis required before large-scale monitoring of employees.
+
 ## Identity and directory
 
 <a id="ad"></a>**AD**: Active Directory, the Microsoft directory service for Windows domains.

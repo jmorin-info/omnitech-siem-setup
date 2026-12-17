@@ -4,7 +4,7 @@
 
 <p align="center">
   <img alt="Documentation" src="https://img.shields.io/badge/docs-English-00E5A0?style=flat-square&labelColor=0A0F1C">
-  <img alt="Pages" src="https://img.shields.io/badge/guides-21-22D3EE?style=flat-square&labelColor=0A0F1C">
+  <img alt="Pages" src="https://img.shields.io/badge/guides-23-22D3EE?style=flat-square&labelColor=0A0F1C">
   <img alt="Diagrams" src="https://img.shields.io/badge/diagrams-Mermaid-A78BFA?style=flat-square&labelColor=0A0F1C">
 </p>
 
@@ -18,6 +18,7 @@
 | Work alerts as an analyst | [SOC console](soc-console.md) → [Triage and alerting](triage-and-alerting.md) → [Dashboards](dashboards.md) → [Attack paths](attack-paths.md) |
 | Tune detections | [Detections](detections.md) → [Threat intelligence](threat-intelligence.md) → [Triage and alerting](triage-and-alerting.md) |
 | Respond to an incident | [Response and SOAR](response-and-soar.md) → [SOC interactions](soc-interactions.md) |
+| Monitor data leakage (detection only) | [OMNI-DLP technical design](dlp/OMNI-DLP-TECHNICAL-DESIGN.md) → [OMNI-DLP administration](dlp/OMNI-DLP-ADMINISTRATION.md) |
 | Contribute | [Contributing](../CONTRIBUTING.md) → [Testing](testing.md) → [Architecture](architecture.md#repository-layout) |
 
 ## All guides
@@ -63,6 +64,13 @@
 | 15 | [Attack paths](attack-paths.md) | Attack-path engine, reading the map, remediation | SOC analyst · AD admin |
 | 16 | [Response and SOAR](response-and-soar.md) | Graduated response, blocklist, safeguards, simulation to live | SOC analyst · Network admin |
 | 17 | [SOC interactions](soc-interactions.md) | User confirmation, user reporting, feedback loops | SOC analyst |
+
+### Data-leakage monitoring
+
+| # | Guide | What it covers | Audience |
+|---|---|---|---|
+| 22 | [OMNI-DLP technical design](dlp/OMNI-DLP-TECHNICAL-DESIGN.md) | Detection-only architecture, evidence levels, confidence model, rule catalogue, passive guarantee, ISO 27001 mapping | Security reviewer · Integrator · Privacy officer |
+| 23 | [OMNI-DLP administration](dlp/OMNI-DLP-ADMINISTRATION.md) | Site files, destination catalogue, classification, exceptions, thresholds, roles, retention, rollback | Platform admin · Integrator |
 
 ### Reference
 

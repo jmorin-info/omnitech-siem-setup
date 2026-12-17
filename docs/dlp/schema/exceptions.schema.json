@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/omni-siem/dlp/exceptions.schema.json",
+  "title": "OMNI-DLP exceptions and periods",
+  "description": "Site file /etc/omni-siem/dlp/exceptions.json. Every exception has a reason, an owner and an expiry date: there is no permanent exception. Periods describe recurring windows (maintenance, migrations) during which listed rules are suppressed or tightened.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "exceptions"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": { "const": 1 },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "rules", "kind", "value", "reason", "owner", "expires"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+          "rules": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^(\\*|DLP-0(0[1-9]|[12][0-9]|3[0-7]))$" }
+          },
+          "kind": {
+            "enum": ["user", "user_group", "host", "host_group", "process_name", "destination_service", "path_prefix",
+                     "share", "device_serial", "site", "backup_job", "parent_process", "target_domain"]
+          },
+          "value": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 10 },
+          "owner": { "type": "string", "minLength": 2 },
+          "expires": { "type": "string", "format": "date" }
+        }
+      }
+    },
+    "periods": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "rules", "mode"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+          "label": { "type": "string" },
+          "rules": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "mode": { "enum": ["suppress", "tighten"], "description": "suppress hides matching events from the views; tighten halves the thresholds (for example outside business hours)." },
+          "start": { "type": "string", "format": "date-time" },
+          "end": { "type": "string", "format": "date-time" },
+          "recurrence": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "days_of_week": { "type": "array", "items": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } },
+              "from_local_time": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" },
+              "to_local_time": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
