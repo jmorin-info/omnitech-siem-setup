@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/omni-siem/dlp/rules-catalogue.schema.json",
+  "title": "OMNI-DLP rule catalogue",
+  "description": "Versioned catalogue of detection rules DLP-001 to DLP-037. Data file only: nothing in the platform executes it as code. Severity is limited to INFO and ELEVE, and no rule can declare an action.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["catalogue_version", "classification_levels", "rules"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "catalogue_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "description": { "type": "string" },
+    "classification_levels": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "enum": ["PUBLIC", "INTERNE", "CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"] }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": { "$ref": "#/$defs/rule" }
+    }
+  },
+  "$defs": {
+    "sourceType": {
+      "enum": ["endpoint", "file_server", "sharepoint", "onedrive", "nextcloud", "network", "m365_co\u0070ilot", "directory"]
+    },
+    "evidenceLevel": {
+      "enum": ["n1_connection", "n2_transfer", "n3_file_associated", "n4_content_observed"]
+    },
+    "exceptionKind": {
+      "enum": ["user", "user_group", "host", "host_group", "process_name", "destination_service", "path_prefix",
+               "share", "time_window", "device_serial", "site", "backup_job", "parent_process", "target_domain"]
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "category", "description", "sources_required", "signals", "window", "thresholds",
+                   "adaptive_threshold", "exceptions", "max_evidence_level", "max_observation", "severity", "mitre",
+                   "availability", "availability_note", "delivery", "default_state"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^DLP-0(0[1-9]|[12][0-9]|3[0-7])$" },
+        "title": { "type": "string", "pattern": "^DLP - .{8,}$" },
+        "category": {
+          "enum": ["usb", "file_access", "archive", "download", "sync", "share", "cloud_upload", "ai_usage",
+                   "ai_transfer", "tamper", "unknown_destination", "delete", "permission_change"]
+        },
+        "description": { "type": "string", "minLength": 20 },
+        "sources_required": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/sourceType" } },
+        "signals": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "source_type", "scoring", "event_hint"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "source_type": { "$ref": "#/$defs/sourceType" },
+              "scoring": {
+                "enum": ["trigger", "sensitive_access", "bulk_transfer", "archive", "destination_contact",
+                         "outbound_volume", "proximity", "attribution", "size_match", "anomaly",
+                         "destination_policy", "chain_stage", "target_exposure"]
+              },
+              "event_hint": { "type": "string" }
+            }
+          }
+        },
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "size_minutes", "late_recorrelation_minutes"],
+          "properties": {
+            "kind": { "enum": ["event", "sliding", "chain"] },
+            "size_minutes": { "type": "integer", "minimum": 1, "maximum": 20160 },
+            "late_recorrelation_minutes": { "type": "integer", "minimum": 0, "maximum": 720 }
+          }
+        },
+        "thresholds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type", "default", "unit", "description"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "type": { "enum": ["integer", "number", "boolean", "string", "string_list", "classification"] },
+              "default": {},
+              "unit": { "type": "string" },
+              "description": { "type": "string" }
+            }
+          }
+        },
+        "adaptive_threshold": {
+          "type": "object",
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "mandatory": { "type": "boolean", "description": "True when an absolute threshold is meaningless on its own (very high base volume): the rule must not be activated without enough per-user history." },
+            "method": { "const": "zscore" },
+            "reference_days": { "type": "integer", "minimum": 7, "maximum": 90 },
+            "min_history_days": { "type": "integer", "minimum": 1 },
+            "z_threshold": { "type": "number", "minimum": 2 },
+            "metric": { "type": "string" },
+            "note": { "type": "string" }
+          },
+          "if": { "properties": { "enabled": { "const": true } } },
+          "then": { "required": ["method", "reference_days", "min_history_days", "z_threshold", "metric"] }
+        },
+        "exceptions": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/exceptionKind" } },
+        "max_evidence_level": { "$ref": "#/$defs/evidenceLevel" },
+        "max_observation": { "enum": ["observed", "correlated", "probable", "hypothesis"] },
+        "severity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default", "max"],
+          "properties": {
+            "default": { "enum": ["INFO", "ELEVE"] },
+            "max": { "enum": ["INFO", "ELEVE"] }
+          }
+        },
+        "mitre": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^T\\d{4}(\\.\\d{3})?$" } },
+        "availability": { "enum": ["now", "after-collection-change", "needs-extension", "not-feasible-v1"] },
+        "availability_note": { "type": "string" },
+        "delivery": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": ["endpoint-tuning", "storage-collection", "m365-extension", "nextcloud-access",
+                     "correlation-engine", "ai-catalogue", "browser-extension"]
+          }
+        },
+        "default_state": { "enum": ["burn_in", "disabled"] },
+        "catalogue_slot": { "enum": ["A", "B", "C"] },
+        "parameter_of": { "const": "provider_id" }
+      }
+    }
+  }
+}

@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/omni-siem/dlp/destinations.schema.json",
+  "title": "OMNI-DLP destination catalogue",
+  "description": "Site-owned list of external services (AI, personal cloud storage, file sharing, webmail) with a status per service and optional overrides per group, host or user. The repository ships a generic example only; the real list lives in the site configuration.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "defaults", "services"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": { "const": 1 },
+    "comment": { "type": "string" },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unlisted_status"],
+      "properties": {
+        "unlisted_status": {
+          "enum": ["unknown"],
+          "description": "Status of a destination that matches no service. Always unknown: a new service is never authorized by default."
+        },
+        "min_dns_queries_to_report_unlisted": { "type": "integer", "minimum": 1, "default": 5 }
+      }
+    },
+    "groups": {
+      "type": "object",
+      "description": "Named sets of users or hosts used by per-service policy overrides.",
+      "additionalProperties": { "$ref": "#/$defs/group" }
+    },
+    "services": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/service" }
+    }
+  },
+  "$defs": {
+    "status": { "enum": ["authorized", "conditional", "personal", "unauthorized", "unknown"] },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["user", "host"] },
+        "directory_group": { "type": "string", "description": "Name of a directory group resolved by the identity component (read only)." },
+        "members": { "type": "array", "items": { "type": "string" }, "description": "Static members, used when no directory group is named." },
+        "description": { "type": "string" }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pattern", "match"],
+      "properties": {
+        "pattern": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" },
+        "match": { "enum": ["exact", "suffix"], "description": "suffix also matches every sub-domain." },
+        "channel": {
+          "enum": ["web_ui", "api", "app", "mixed"],
+          "default": "web_ui",
+          "description": "web_ui is an interface used by a person; api is programmatic access, typically sanctioned automation; app is a desktop or mobile client. Detections can count channels separately."
+        },
+        "to_verify": { "type": "boolean", "description": "True when the domain was proposed from general knowledge and still has to be confirmed." },
+        "note": { "type": "string" }
+      }
+    },
+    "override": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "status"],
+      "properties": {
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "id"],
+          "properties": {
+            "type": { "enum": ["group", "host", "user"] },
+            "id": { "type": "string" }
+          }
+        },
+        "status": { "$ref": "#/$defs/status" },
+        "reason": { "type": "string" },
+        "expires": { "type": "string", "format": "date" }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "type", "status", "domains"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+        "label": { "type": "string" },
+        "type": { "enum": ["ai", "personal_cloud", "file_sharing", "webmail"] },
+        "status": { "$ref": "#/$defs/status" },
+        "account_scope": {
+          "enum": ["personal_only", "business_only", "mixed", "unknown"],
+          "description": "mixed means the same domain serves personal and corporate accounts, so the account type is not deducible."
+        },
+        "domains": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/domain" } },
+        "processes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Process names of a desktop or sync client of the service (used by DLP-012)."
+        },
+        "conditions": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Meaning of the conditional status.",
+          "properties": {
+            "max_classification": { "enum": ["PUBLIC", "INTERNE", "CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"] },
+            "note": { "type": "string" }
+          }
+        },
+        "overrides": { "type": "array", "items": { "$ref": "#/$defs/override" } },
+        "note": { "type": "string" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "conditional" } }, "required": ["status"] },
+          "then": { "required": ["conditions"] }
+        }
+      ]
+    }
+  }
+}
