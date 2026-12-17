@@ -247,6 +247,9 @@ class Engine:
             ctx["host"] = host
             people = self.sessions.candidates(host, ctx["ts"]) if host else []
             host_key = ("host:" + host) if host else ("ip:" + ctx["ip"] if ctx["ip"] else "")
+            reason = ("no_lease" if not host else "no_logon_in_window" if not people else "one_user" if len(people) == 1
+                      else "few_users" if len(people) <= AMBIGUOUS_MAX else "many_users")
+            self.bump("network_attribution_reason", reason)
             if len(people) == 1:
                 targets = [(people[0], "deterministic")]
             elif 1 < len(people) <= AMBIGUOUS_MAX:
