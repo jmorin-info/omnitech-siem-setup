@@ -94,12 +94,18 @@ end
 EOF
 
 # Access kind of a 4663 (the AccessList carries one code per right): read data, delete, change permissions.
+# 17/12/2026 (demande jmorin) : AccessList arrive soit en codes (%%4416, %%1537, %%1539), soit en libelles
+# rendus par le poste ("ReadData (or ListDirectory)", "Lecture données (ou liste de répertoire)", "DELETE",
+# "WRITE_DAC"). Les droits standard DELETE et WRITE_DAC gardent leur nom en anglais sur un Windows francais ;
+# ils sont compares en respectant la casse pour ne pas confondre DELETE avec "DeleteChild".
 ensure_rule "omni-file-12-access-read" <<EOF
 rule "omni-file-12-access-read"
 when
   to_string(\$message.event_source) == "windows_security"
   AND to_long(\$message.event_id, 0) == 4663
-  AND contains(to_string(\$message.${WD}_AccessList), "%%4416", true)
+  AND ( contains(to_string(\$message.${WD}_AccessList), "%%4416", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "ReadData", false)
+     OR contains(to_string(\$message.${WD}_AccessList), "Lecture données", true) )
 then
   set_field("file_access_read", true);
 end
@@ -109,7 +115,8 @@ rule "omni-file-12-access-delete"
 when
   to_string(\$message.event_source) == "windows_security"
   AND to_long(\$message.event_id, 0) == 4663
-  AND contains(to_string(\$message.${WD}_AccessList), "%%1537", true)
+  AND ( contains(to_string(\$message.${WD}_AccessList), "%%1537", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "DELETE", false) )
 then
   set_field("file_access_delete", true);
 end
@@ -119,7 +126,8 @@ rule "omni-file-12-access-acl"
 when
   to_string(\$message.event_source) == "windows_security"
   AND to_long(\$message.event_id, 0) == 4663
-  AND contains(to_string(\$message.${WD}_AccessList), "%%1539", true)
+  AND ( contains(to_string(\$message.${WD}_AccessList), "%%1539", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "WRITE_DAC", false) )
 then
   set_field("file_access_acl", true);
 end
@@ -151,6 +159,7 @@ when
   AND ( to_long(\$message.event_id, 0) == 4663 OR to_long(\$message.event_id, 0) == 4660 )
   AND NOT ends_with(to_string(\$message.user), "\$")
   AND ( contains(to_string(\$message.${WD}_AccessList), "%%1537", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "DELETE", false)
      OR to_long(\$message.event_id, 0) == 4660 )
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "C:\\\\Windows", true)
   AND NOT ( regex("(?i)^\\\\\\\\Device\\\\\\\\HarddiskVolume[0-9]+\\\\\\\\", to_string(\$message.${WD}_ObjectName)).matches == true )

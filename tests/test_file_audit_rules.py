@@ -36,44 +36,58 @@ def unescape(text: str) -> str:
     return text.replace("\\\\", "\\")
 
 
-def evaluate(rule: str, message: dict) -> bool:
-    """Evaluate the `when` clause of a rule made only of AND-ed simple predicates."""
-    when = re.search(r"\nwhen\n(.*?)\nthen\n", rule, re.S).group(1)
+def _strip_strings(text: str) -> str:
+    return re.sub(r'"(?:[^"\\]|\\.)*"', '""', text)
+def _clauses(when: str) -> list:
+    """Top-level AND-ed clauses; a parenthesised group spread over several lines is kept as one clause."""
+    out, buf, depth = [], "", 0
     for raw in when.split("\n"):
-        clause = re.sub(r"^\s*(AND\s+)?", "", raw).strip()
+        line = raw.strip()
+        if not buf:
+            line = re.sub(r"^AND\s+", "", line)
+        buf = (buf + " " + line).strip()
+        bare = _strip_strings(line)
+        depth += bare.count("(") - bare.count(")")
+        if depth == 0:
+            out.append(buf)
+            buf = ""
+    assert not buf, f"unbalanced clause: {buf}"
+    return out
+def _predicate(clause: str, message: dict) -> bool:
+    """One simple predicate, or a parenthesised OR of simple predicates."""
+    clause = clause.strip()
+    group = re.fullmatch(r"\(\s*(.*?)\s*\)", clause, re.S)
+    if group and re.search(r"\sOR\s", _strip_strings(group.group(1))):
+        return any(_predicate(part, message) for part in re.split(r"\s+OR\s+", group.group(1)))
+    rx = re.fullmatch(r'\(? ?regex\("((?:[^"\\]|\\.)*)", to_string\(\$message\.(\w+)\)\)\.matches == true ?\)?', clause)
+    if rx:
+        pattern, field = rx.groups()
+        return re.search(unescape(pattern), str(message.get(field, ""))) is not None
+    m = re.fullmatch(r'(contains|starts_with|ends_with)\((lowercase\()?to_string\(\$message\.(\w+)\)\)?, '
+                     r'"((?:[^"\\]|\\.)*)"(?:, (true|false))?\)', clause)
+    if m:
+        fn, lower, field, needle, ignore = m.groups()
+        value = str(message.get(field, ""))
+        needle = unescape(needle)
+        if lower or ignore == "true":
+            value, needle = value.lower(), needle.lower()
+        return {"contains": needle in value, "starts_with": value.startswith(needle),
+                "ends_with": value.endswith(needle)}[fn]
+    m = re.fullmatch(r'to_string\(\$message\.(\w+)\) == "(.*)"', clause)
+    if m:
+        return str(message.get(m.group(1), "")) == m.group(2)
+    m = re.fullmatch(r'to_long\(\$message\.(\w+), 0\) (==|>=|<=) (\d+)', clause)
+    assert m, f"unsupported clause: {clause}"
+    left, right = int(message.get(m.group(1), 0)), int(m.group(3))
+    return {"==": left == right, ">=": left >= right, "<=": left <= right}[m.group(2)]
+def evaluate(rule: str, message: dict) -> bool:
+    """Evaluate the `when` clause of a rule: AND-ed simple predicates, NOT, and parenthesised OR groups."""
+    when = re.search(r"\nwhen\n(.*?)\nthen\n", rule, re.S).group(1)
+    for clause in _clauses(when):
         negate = clause.startswith("NOT ")
-        clause = clause[4:] if negate else clause
-        rx = re.fullmatch(r'\(? ?regex\("((?:[^"\\]|\\.)*)", to_string\(\$message\.(\w+)\)\)\.matches == true ?\)?', clause)
-        if rx:
-            pattern, field = rx.groups()
-            result = re.search(unescape(pattern), str(message.get(field, ""))) is not None
-            if result == negate:
-                return False
-            continue
-        m = re.fullmatch(r'(contains|starts_with|ends_with)\((lowercase\()?to_string\(\$message\.(\w+)\)\)?, '
-                         r'"((?:[^"\\]|\\.)*)"(?:, (true|false))?\)', clause)
-        if m:
-            fn, lower, field, needle, ignore = m.groups()
-            value = str(message.get(field, ""))
-            needle = unescape(needle)
-            if lower or ignore == "true":
-                value, needle = value.lower(), needle.lower()
-            result = {"contains": needle in value, "starts_with": value.startswith(needle),
-                      "ends_with": value.endswith(needle)}[fn]
-        else:
-            m = re.fullmatch(r'to_string\(\$message\.(\w+)\) == "(.*)"', clause)
-            if m:
-                result = str(message.get(m.group(1), "")) == m.group(2)
-            else:
-                m = re.fullmatch(r'to_long\(\$message\.(\w+), 0\) (==|>=|<=) (\d+)', clause)
-                assert m, f"unsupported clause: {clause}"
-                left, right = int(message.get(m.group(1), 0)), int(m.group(3))
-                result = {"==": left == right, ">=": left >= right, "<=": left <= right}[m.group(2)]
-        if result == negate:
+        if _predicate(clause[4:] if negate else clause, message) == negate:
             return False
     return True
-
-
 def event(obj, user="alice", proc=r"C:\Windows\explorer.exe", eid=4663, **extra):
     return {"event_source": "windows_security", "event_id": eid, "user": user,
             f"{WD}_ObjectName": obj, f"{WD}_ProcessName": proc, **extra}
@@ -165,3 +179,28 @@ def test_permission_change_4670_is_normalised_for_users_only():
 
 def test_script_syntax():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+# 17/12/2026 : AccessList as rendered in production, codes or labels (French and English Windows).
+@pytest.mark.parametrize("rule, value", [
+    ("omni-file-12-access-read", "Lecture données (ou liste de répertoire)"),
+    ("omni-file-12-access-read", "ReadData (or ListDirectory)"),
+    ("omni-file-12-access-delete", "DELETE"),
+    ("omni-file-12-access-acl", "WRITE_DAC"),
+    ("omni-file-12-access-acl", "READ_CONTROL\n\t\t\t\tWRITE_DAC")])
+def test_access_kind_rules_accept_rendered_labels(rule, value):
+    assert evaluate(RULES[rule], event(r"S:\Finance\a.xlsx", **{f"{WD}_AccessList": value}))
+@pytest.mark.parametrize("value", ["DeleteChild", "Écriture données (ou ajout fichier)", "%%4417", ""])
+def test_delete_and_acl_labels_do_not_match_other_rights(value):
+    msg = event(r"S:\Finance\a.xlsx", **{f"{WD}_AccessList": value})
+    for rule in ("omni-file-12-access-delete", "omni-file-12-access-acl", "omni-file-12-delete"):
+        assert not evaluate(RULES[rule], msg), (rule, value)
+def test_delete_rule_counts_rendered_delete_label_and_4660():
+    rule = RULES["omni-file-12-delete"]
+    assert evaluate(rule, event(r"S:\Finance\a.xlsx", **{f"{WD}_AccessList": "DELETE"}))
+    assert evaluate(rule, event(r"S:\Finance\a.xlsx", **{f"{WD}_AccessList": "%%1537"}))
+    assert evaluate(rule, {"event_source": "windows_security", "event_id": 4660, "user": "alice"})
+    assert not evaluate(rule, event(r"S:\Finance\a.xlsx", user="fs01$", **{f"{WD}_AccessList": "DELETE"}))
+    assert not evaluate(rule, event(r"C:\Windows\Temp\a.tmp", **{f"{WD}_AccessList": "DELETE"}))
+def test_mass_delete_alert_threshold_is_60():
+    source = (SCRIPT.parent / "13-graylog-alerts.sh").read_text(encoding="utf-8")
+    block = source[source.index('"OMNI - Suppressions massives de fichiers (ransomware?)"'):]
+    assert "$(count_ge 60)" in block.split("ensure_event", 1)[0]
