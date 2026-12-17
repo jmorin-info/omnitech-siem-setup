@@ -17,6 +17,9 @@
        est agrandi jusqu'a la taille cible, jamais reduit.
     2. Sysmon (signature Microsoft verifiee), configuration appliquee
        seulement si elle a change.
+    2b. Journaux locaux : le journal Sysmon est porte a -SysmonLogMB (tampon
+       quand le SIEM est injoignable, jamais reduit) ; le journal
+       DriverFrameworks-UserMode (peripheriques USB et MTP) est active et dimensionne.
     3. Winlogbeat (signature Elastic verifiee) : jamais de retour a une version
        plus ancienne ; nouvelle configuration validee AVANT d'etre posee, ancienne
        configuration conservee (.precedent) ; redemarrage seulement si quelque
@@ -49,6 +52,8 @@ param(
   [string]$WinlogbeatVersion = "__WINLOGBEAT_VERSION__",
   [string]$InstallDir        = "C:\Program Files\Winlogbeat",
   [int]   $SecurityLogMB     = 2048,
+  [int]   $SysmonLogMB       = 256,
+  [int]   $DeviceLogMB       = 16,
   [switch]$SkipAudit,
   [switch]$Simulation,
   [string]$KitPath           = "",
@@ -280,6 +285,46 @@ try {
   }
 } catch { $Report["Sysmon"] = "KO $($_.Exception.Message)" }
 
+# ============================ 2b. JOURNAUX LOCAUX =============================
+# Tampon local : tant que le SIEM est injoignable (portable hors VPN, VPN en tunnel
+# partage), les evenements restent dans le journal Windows ; Winlogbeat reprend a
+# son signet. Un journal circulaire trop petit ecrase les plus anciens avant l'envoi.
+# Les tailles sont augmentees, jamais reduites (une GPO ou un administrateur a pu
+# fixer plus grand). DriverFrameworks-UserMode est desactive par defaut : active ici.
+try {
+  $LogPlan = @(
+    @{ Name = "Microsoft-Windows-Sysmon/Operational";                         MB = $SysmonLogMB; Enable = $false },
+    @{ Name = "Microsoft-Windows-DriverFrameworks-UserMode/Operational";      MB = $DeviceLogMB; Enable = $true  },
+    @{ Name = "Microsoft-Windows-Partition/Diagnostic";                       MB = $DeviceLogMB; Enable = $false }
+  )
+  $LogTodo = @()
+  $LogDone = @()
+  foreach ($c in $LogPlan) {
+    $lg = Get-WinEvent -ListLog $c.Name -ErrorAction SilentlyContinue
+    if (-not $lg) { continue }
+    $want = [int64]$c.MB * 1MB
+    $needSize = ($lg.MaximumSizeInBytes -lt $want)
+    $needEnable = ($c.Enable -and -not $lg.IsEnabled)
+    if ($needSize) { $LogTodo += ("{0} -> {1} Mo" -f $c.Name.Split("/")[0].Replace("Microsoft-Windows-", ""), $c.MB) }
+    if ($needEnable) { $LogTodo += ("{0} active" -f $c.Name.Split("/")[0].Replace("Microsoft-Windows-", "")) }
+    if ($Simulation) { continue }
+    if ($needSize) {
+      & wevtutil.exe sl $c.Name /ms:$want 2>&1 | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "wevtutil sl $($c.Name) /ms KO ($LASTEXITCODE)" }
+    }
+    if ($needEnable) {
+      & wevtutil.exe sl $c.Name /e:true 2>&1 | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "wevtutil sl $($c.Name) /e KO ($LASTEXITCODE)" }
+    }
+  }
+  if ($Simulation) {
+    if ($LogTodo.Count) { $Report["Journaux"] = "OK serait modifie : " + ($LogTodo -join ", ") }
+    else { $Report["Journaux"] = "OK tailles et canaux deja conformes" }
+  } else {
+    if ($LogTodo.Count) { $Report["Journaux"] = "OK modifie : " + ($LogTodo -join ", ") }
+    else { $Report["Journaux"] = "OK tailles et canaux deja conformes" }
+  }
+} catch { $Report["Journaux"] = "KO $($_.Exception.Message)" }
 # ============================ 3. WINLOGBEAT ===================================
 $NeedRestart = $false
 $BeatExe = Join-Path $InstallDir "winlogbeat.exe"

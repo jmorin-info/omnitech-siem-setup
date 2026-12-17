@@ -17,7 +17,7 @@ parameters it takes.
 
 | File | Purpose | Runs on | Parameters |
 |---|---|---|---|
-| `Install-OmniSiem-NinjaOne.ps1` | Core idempotent installer: checksum manifest, optional root CA, local audit policy (not on domain controllers), Sysmon, Winlogbeat, health check, daily `OMNI-Inventory` task (02:00). Also served as `agent.ps1`. Exit 0 or 1 | Any Windows host, as SYSTEM (RMM) or through `kit/install.ps1` | `-BaseUrl`, `-WinlogbeatVersion`, `-InstallDir` (`C:\Program Files\Winlogbeat`), `-SecurityLogMB` (`2048`), `-SkipAudit`, `-Simulation`, `-KitPath`, `-StagingDir` |
+| `Install-OmniSiem-NinjaOne.ps1` | Core idempotent installer: checksum manifest, optional root CA, local audit policy (not on domain controllers), Sysmon, Winlogbeat, health check, daily `OMNI-Inventory` task (02:00). Also served as `agent.ps1`. Exit 0 or 1 | Any Windows host, as SYSTEM (RMM) or through `kit/install.ps1` | `-BaseUrl`, `-WinlogbeatVersion`, `-InstallDir` (`C:\Program Files\Winlogbeat`), `-SecurityLogMB` (`2048`), `-SysmonLogMB` (`256`), `-DeviceLogMB` (`16`), `-SkipAudit`, `-Simulation`, `-KitPath`, `-StagingDir` |
 | `winlogbeat.yml` | Winlogbeat configuration: channels, event ID ranges, Beats TLS output to `<SIEM_FQDN>:5044` with full verification, site tag. Markers `__SIEM_FQDN__`, `__SITE_NAME__`, `__BEATS_CA_FILE__` | Endpoints (copied by the installer) | None; never copy the unrendered file to hosts |
 | `sysmonconfig-*.xml` | Sysmon configuration (filtering is done here; Winlogbeat ships the whole Sysmon channel) | Endpoints | None |
 | `audit-baseline.csv` | Advanced audit policy baseline in `auditpol /backup` format (one line per subcategory) | Read by the installer and by `Deploy-AuditGPO.ps1` | None |

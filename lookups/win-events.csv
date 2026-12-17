@@ -69,3 +69,4 @@ event_id,action,category
 4779,session_deconnectee,authentification
 4870,certificat_revoque,pki
 4882,securite_ca_modifiee,pki
+6416,peripherique_externe_reconnu,peripherique_amovible
