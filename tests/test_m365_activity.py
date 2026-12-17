@@ -196,6 +196,73 @@ def test_famille_du_client_distingue_synchro_navigateur_automate(act):
     assert act.build_message(_file_event(UserAgent=None))["_m365_client_kind"] is None
 
 
+def test_partages_tous_types_conservent_le_destinataire_sans_drapeau_externe(act):
+    ops = ["SharingSet", "SharingInheritanceBroken", "SharingRevoked", "AddedToGroup", "RemovedFromSecureLink",
+           "AccessRequestCreated", "SecureLinkUsed", "CompanyLinkUsed"]
+    for operation in ops:
+        ev = _file_event(operation, TargetUserOrGroupName="bob@example.com", TargetUserOrGroupType="Member",
+                         UniqueSharingId="share-0001", SharingType="Edit", SourceRelativeUrl="sites/finance/Docs")
+        msg = act.build_message(ev)
+        assert msg["_m365_activity_class"] == "share", operation
+        assert msg["_m365_target_name"] == "bob@example.com" and msg["_m365_target_type"] == "Member"
+        assert msg["_m365_target_external"] == 0
+        assert msg["_m365_sharing_id"] == "share-0001" and msg["_m365_permission"] == "Edit"
+        assert msg["_m365_relative_url"] == "sites/finance/Docs" and msg["_m365_file_name"] == "plan.xlsx"
+        assert "_external_share" not in msg and "_share_target" not in msg
+
+
+def test_destinataire_externe_decrit_sans_creer_d_alerte(act):
+    msg = act.build_message(_file_event("SharingSet", TargetUserOrGroupName="carol@partner.example.net", TargetUserOrGroupType="Guest"))
+    assert msg["_m365_target_external"] == 1
+    assert "_external_share" not in msg  # SharingSet n'etait pas dans la liste de detection historique
+    groupe = act.build_message(_file_event("AddedToGroup", TargetUserOrGroupName="Finance Members", TargetUserOrGroupType="SharePointGroup"))
+    assert groupe["_m365_target_external"] is None and groupe["_m365_target_type"] == "SharePointGroup"
+
+
+def test_utilisation_de_lien_porte_l_utilisateur_qui_l_utilise(act):
+    msg = act.build_message(_file_event("SecureLinkUsed", UserId="dave@example.com"))
+    assert msg["_user"] == "dave" and msg["_upn"] == "dave@example.com"
+
+
+def test_suppressions_fichiers_et_dossiers(act):
+    for operation in ("FileRecycled", "FileDeletedFirstStageRecycleBin", "FileVersionsAllDeleted", "FolderRecycled", "FolderDeleted"):
+        for workload in ("OneDrive", "SharePoint"):
+            ev = _file_event(operation, workload=workload, SourceRelativeUrl="sites/finance/Docs")
+            msg = act.build_message(ev)
+            assert msg["_m365_activity_class"] == "delete", operation
+            assert msg["_m365_file_name"] == "plan.xlsx" and msg["_m365_site_url"].startswith("https://example.com/")
+            assert msg["_m365_relative_url"] == "sites/finance/Docs"
+            assert msg["_user"] == "alice" and msg["_object"].endswith("plan.xlsx")
+
+
+def test_chemin_relatif_reserve_aux_partages_et_suppressions(act):
+    for operation in ("FileDownloaded", "FileAccessed", "FileSyncUploadedFull"):
+        msg = act.build_message(_file_event(operation, SourceRelativeUrl="sites/finance/Docs", UniqueSharingId="x", SharingType="Edit"))
+        assert "_m365_relative_url" not in msg and "_m365_sharing_id" not in msg and "_m365_permission" not in msg
+
+
+def test_elements_de_messagerie_minimises(act):
+    ev = {"Id": "x", "CreationTime": "2026-12-01T10:00:00", "Workload": "Exchange", "Operation": "HardDelete",
+          "UserId": "alice@example.com", "ClientIP": "203.0.113.7", "ObjectId": "\\Inbox\\Projet confidentiel",
+          "Folder": {"Path": "\\Inbox\\Secret"},
+          "AffectedItems": [{"Subject": "sujet-fictif-confidentiel", "ParentFolder": {"Path": "\\Inbox"}, "InternetMessageId": "<id1@example.com>"},
+                            {"Subject": "autre-sujet-fictif"}]}
+    for operation in ("HardDelete", "SoftDelete", "MoveToDeletedItems"):
+        msg = act.build_message({**ev, "Operation": operation})
+        assert msg["_m365_activity_class"] == "mail_delete" and msg["_m365_item_count"] == 2
+        assert msg["_user"] == "alice" and msg["_event_action"] == operation
+        assert msg.get("_object") is None
+        brut = json.dumps(msg)
+        for secret in ("sujet-fictif", "autre-sujet", "Secret", "Projet confidentiel", "id1@example.com"):
+            assert secret not in brut
+    assert act.build_message({**ev, "Operation": "New-InboxRule"}).get("_object") == ev["ObjectId"]  # autres operations inchangees
+
+
+def test_appareil_et_plateforme_pour_la_liaison_d_identite(act):
+    msg = act.build_message(_file_event(Platform="WinDesktop"))
+    assert msg["_m365_platform"] == "WinDesktop" and msg["_m365_device_name"] == "ws-fin-042"
+    assert msg["_m365_managed_device"] == 1 and msg["_upn"] == "alice@example.com"
+
 def test_message_serialisable_gelf(act):
     for ev in (_file_event(), _ai_event(act)):
         msg = {k: v for k, v in act.build_message(ev).items() if v is not None}

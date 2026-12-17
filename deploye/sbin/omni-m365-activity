@@ -36,13 +36,27 @@ ACTIVITY_CLASS = {
     "AnonymousLinkCreated": "share", "AnonymousLinkUsed": "share",
     "SecureLinkCreated": "share", "SecureLinkUsed": "share", "AddedToSecureLink": "share",
     "CompanyLinkCreated": "share", "CompanyLinkUsed": "share",
+    "SharingInheritanceBroken": "share", "SharingRevoked": "share", "SharingInvitationRevoked": "share",
+    "AddedToGroup": "share", "RemovedFromGroup": "share", "RemovedFromSecureLink": "share",
+    "AccessRequestCreated": "share", "AnonymousLinkRemoved": "share", "CompanyLinkRemoved": "share",
+    "SecureLinkRemoved": "share",
+    "FileDeleted": "delete", "FileRecycled": "delete", "FileDeletedFirstStageRecycleBin": "delete",
+    "FileDeletedSecondStageRecycleBin": "delete", "FileVersionsAllDeleted": "delete",
+    "FolderDeleted": "delete", "FolderRecycled": "delete", "FolderDeletedFirstStageRecycleBin": "delete",
+    "FolderDeletedSecondStageRecycleBin": "delete",
+    "HardDelete": "mail_delete", "SoftDelete": "mail_delete", "MoveToDeletedItems": "mail_delete",
     AI_OPERATION: "ai_interaction",
 }
+# Classes pour lesquelles le chemin relatif et l'identifiant de partage sont conserves (faible volume).
+DETAIL_CLASSES = ("share", "delete")
+# Elements de messagerie : minimisation, seulement compte + operation + nombre d'elements.
+MAIL_ITEM_CLASS = "mail_delete"
 # Portee du lien : etiquette distincte, JAMAIS un partage externe (pas de _external_share).
 LINK_SCOPE = {
     "AnonymousLinkCreated": "anonymous", "AnonymousLinkUsed": "anonymous",
     "SecureLinkCreated": "specific_people", "SecureLinkUsed": "specific_people", "AddedToSecureLink": "specific_people",
     "CompanyLinkCreated": "organization", "CompanyLinkUsed": "organization",
+    "CompanyLinkRemoved": "organization", "AnonymousLinkRemoved": "anonymous", "SecureLinkRemoved": "specific_people",
 }
 # Garde finale : aucun champ dont le nom evoque un contenu ne part vers Graylog.
 FORBIDDEN_KEY = re.compile(r"(?:^|_)(?:prompts?|responses?|answers?|transcripts?|body|contents?|texts?)(?:_|$)", re.I)
@@ -148,6 +162,25 @@ def client_kind(ev):
     if "mozilla/" in ua: return "browser"
     return "other"
 
+def target_external(name):
+    """1 / 0 si le destinataire est une adresse hors domaines internes ; None sinon. Descriptif seulement :
+    ne pose AUCUN drapeau de detection (voir _external_share pour l'alerte historique)."""
+    if not name or "@" not in str(name): return None
+    return 1 if is_external(str(name)) else 0
+
+def detail_context(ev):
+    """Partages et suppressions (SharePoint / OneDrive) : chemin relatif, identifiant de partage, droit accorde."""
+    if ev.get("Workload") not in FILE_WORKLOADS or ACTIVITY_CLASS.get(ev.get("Operation")) not in DETAIL_CLASSES:
+        return {}
+    perm = None
+    for key in ("SharingType", "Permission", "PermissionType", "Role"):
+        perm = perm or clip(ev.get(key), 60)
+    return {
+        "_m365_relative_url": clip(ev.get("SourceRelativeUrl"), 500),
+        "_m365_sharing_id": clip(ev.get("UniqueSharingId"), 60),
+        "_m365_permission": perm,
+    }
+
 def file_context(ev):
     """Contexte SharePoint / OneDrive : champs m365_* non sensibles (metadonnees)."""
     if ev.get("Workload") not in FILE_WORKLOADS: return {}
@@ -160,12 +193,14 @@ def file_context(ev):
         "_m365_file_name": name,
         "_m365_file_ext": ext.lower() if ext else None,
         "_m365_user_agent": clip(ev.get("UserAgent"), 160),
+        "_m365_platform": clip(ev.get("Platform"), 30),
         "_m365_client_kind": client_kind(ev),
         "_m365_app_name": clip(ev.get("ApplicationDisplayName"), 120),
         "_m365_app_id": clip(ev.get("ApplicationId"), 60),
         "_m365_event_source": clip(ev.get("EventSource"), 40),
         "_m365_target_type": clip(ev.get("TargetUserOrGroupType"), 40),
         "_m365_target_name": clip(ev.get("TargetUserOrGroupName"), 200),
+        "_m365_target_external": target_external(ev.get("TargetUserOrGroupName")),
         "_m365_managed_device": (1 if managed in (True, "True", "true", 1) else 0) if managed is not None else None,
         "_m365_device_name": clip(ev.get("DeviceDisplayName"), 120),
     }
@@ -210,6 +245,12 @@ def build_message(ev):
     if cls:
         msg["_m365_activity_class"] = cls
     msg.update(file_context(ev))
+    msg.update(detail_context(ev))
+    if cls == MAIL_ITEM_CLASS:
+        # minimisation : ni objet, ni dossier, ni sujet ; compte, operation et nombre d'elements seulement
+        msg["_object"] = None
+        n = ev.get("AffectedItems")
+        msg["_m365_item_count"] = len(n) if isinstance(n, list) and n else None
     if op == AI_OPERATION:
         msg.update(assistant_context(ev))
     msg.update(enrich(ev))
