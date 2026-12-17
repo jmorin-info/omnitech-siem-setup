@@ -8,15 +8,19 @@
  * - Mise à jour : la nouvelle version attend ; la page propose « Recharger » (message skip-waiting).
  */
 "use strict";
-const VERSION = "soc-v17-2026120701";
+const VERSION = "soc-v18-2026121701";
 const SHELL_CACHE = "soc-shell-" + VERSION;
 const DATA_CACHE = "soc-data-v1";
+// Bibliothèques et textures lourdes (~3 Mo) : cache propre, PAS purgé quand VERSION change.
+// À renommer (soc-libs-v2) uniquement si l'un de ces fichiers est remplacé.
+const LIBS_CACHE = "soc-libs-v1";
+const LIB_RE = /^\/soc\/(?:globe\.gl\.min\.js|cytoscape\.min\.js|earth-[\w-]+\.(?:jpg|png))$/;
 const CFG_CACHE = "soc-cfg";
 const DATA_MAX_AGE_MS = 24 * 3600 * 1000;
 const SHELL = [
   "/soc/", "/soc/manifest.webmanifest", "/soc/chart.min.js",
-  "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026112302", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026120701", "/soc/app-soar.js?v=2026120701", "/soc/app-v3.js?v=2026120601", "/soc/app-handlers.js?v=2026112601",
-  "/soc/app-professional.css?v=2026120701", "/soc/app-professional.js?v=2026112401", "/soc/app-admin.js?v=2026112302", "/soc/app-interactions.js?v=2026120701", "/soc/app-kpi.js?v=2026120701", "/soc/app-modules.js?v=2026112401", "/soc/app-modules.css?v=2026112401", "/soc/app-site.js?v=2026112801", "/soc/app-cases.js?v=2026120701",
+  "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026112302", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026121701", "/soc/app-soar.js?v=2026120701", "/soc/app-v3.js?v=2026121701", "/soc/app-handlers.js?v=2026112601",
+  "/soc/app-professional.css?v=2026121701", "/soc/app-professional.js?v=2026112401", "/soc/app-admin.js?v=2026121701", "/soc/app-interactions.js?v=2026121701", "/soc/app-kpi.js?v=2026120701", "/soc/app-modules.js?v=2026112401", "/soc/app-modules.css?v=2026112401", "/soc/app-site.js?v=2026112801", "/soc/app-cases.js?v=2026120701",
   "/soc/icons/icon-192.png", "/soc/icons/icon-512.png", "/soc/icons/maskable-192.png",
   "/soc/icons/badge-96.png", "/soc/icons/favicon-32.png", "/soc/icons/apple-touch-180.png"
 ];
@@ -103,6 +107,14 @@ self.addEventListener("fetch", (e) => {
   if (u.pathname === "/soc/sw.js") return;
   // fichiers statiques de /soc/ : cache d'abord, puis réseau (et mise en cache)
   e.respondWith((async () => {
+    if (LIB_RE.test(u.pathname)) {
+      const lc = await caches.open(LIBS_CACHE);
+      const lh = await lc.match(req, { ignoreSearch: true });
+      if (lh) return lh;
+      const lr = await fetch(req);
+      if (lr && lr.ok && lr.type === "basic") lc.put(req, lr.clone());
+      return lr;
+    }
     const c = await caches.open(SHELL_CACHE);
     const hit = await c.match(req, { ignoreSearch: !/^\/soc\/app[\w-]*\.(?:js|css)$/.test(u.pathname) });
     if (hit) return hit;

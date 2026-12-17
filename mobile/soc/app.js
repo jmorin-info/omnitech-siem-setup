@@ -29,19 +29,21 @@ const PAL=["#22d3ee","#a78bfa","#fb3b53","#f5a623","#34d399","#3b82f6","#e879f9"
 const TACCOL={"Initial Access":"#fb3b53","Execution":"#f97316","Persistence":"#f5a623","Privilege Escalation":"#eab308","Defense Evasion":"#a78bfa","Credential Access":"#ec4899","Discovery":"#22d3ee","Lateral Movement":"#3b82f6","Collection":"#14b8a6","Command and Control":"#8b5cf6","Exfiltration":"#f43f5e","Impact":"#ef4444"};
 
 // --- i18n (FR/EN) ---------------------------------------------------------
-let LANG=localStorage.getItem("soc_lang")||"fr";
+function socLsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function socLsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+let LANG=socLsGet("soc_lang")||"fr";
 const I18N={
  fr:{
-  soar_t1:"IP bloquées au pare-feu",soar_g1:"liste lue par les FortiGate toutes les 2 min · levée automatique à 24 h",soar_t2:"Demandes depuis la console",soar_g2:"journalisées · traitées en moins d'une minute",soar_t3:"Dernières décisions du SOAR",soar_g3:"blocages, déblocages, exclusions",ops_t1:"Versions du socle",ops_g1:"mises à jour automatiques le dimanche 04:30 · séries épinglées",h_inp:"Collecte par entrée",h_inp_g:"toutes les données reçues · volume · dernier message · champs",adm_only:"Espace réservé aux administrateurs SOC.",nav_kpi:"Indicateurs",nav_soar:"SOAR — blocages",nav_ops:"Exploitation SIEM",cad_pause:"⏸ En pause",nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe ATT&CK",nav_twin:"Chemins d'attaque",twin_loading:"Chargement des chemins d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
+  soar_t1:"IP bloquées au pare-feu",soar_g1:"liste lue par les FortiGate toutes les 2 min · levée automatique à 24 h",soar_t2:"Demandes depuis la console",soar_g2:"journalisées · traitées en moins d'une minute",soar_t3:"Dernières décisions du SOAR",soar_g3:"blocages, déblocages, exclusions",ops_t1:"Versions du socle",ops_g1:"mises à jour automatiques le dimanche 04:30 · séries épinglées",h_inp:"Collecte par entrée",h_inp_g:"toutes les données reçues · volume · dernier message · champs",adm_only:"Espace réservé aux administrateurs SOC.",nav_kpi:"Indicateurs",nav_modules:"Environnement",nav_sec_watch:"Surveillance",nav_sec_analyse:"Analyse",nav_sec_estate:"Parc et infrastructure",nav_sec_ops:"Réponse et exploitation",nav_soar:"SOAR — blocages",nav_ops:"Exploitation SIEM",cad_pause:"⏸ En pause",nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe ATT&CK",nav_twin:"Chemins d'attaque",twin_loading:"Chargement des chemins d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
   cluster_ok:"Console connectée",dens_comfort:"Confort",dens_compact:"Compact",
   al_search:"Recherche et navigation (Ctrl ou Cmd + K)",al_refresh:"Rafraîchir les données",al_density:"Basculer la densité d'affichage",al_help:"Ouvrir l'aide et les raccourcis clavier",al_logout:"Se déconnecter",al_lang:"Changer la langue (FR/EN)",
   t_search:"Recherche (Ctrl/Cmd+K)",t_refresh:"Rafraîchir maintenant",t_help:"Aide et raccourcis (touche ?)",t_logout:"Se déconnecter",t_lang:"Langue : Français — cliquer pour English",
   login_intro:"Centre des opérations de sécurité",login_account:"Compte Graylog",login_password:"Mot de passe",login_signin:"Se connecter",
   card_sentinel:"OMNI Sentinel — Posture proactive",tag_sentinel:"jumeau d'attaque · cliquer",
   card_det24:"Détections (24 h)",tag_perhour:"par heure",card_tactics:"Tactiques ATT&CK",tag_7d:"7 j",card_topdet:"Top détections",card_sources:"Sources",
-  card_mlanom:"Anomalies ML",tag_mlanom:"oms-ml · IsolationForest · cliquer pour la fiche",card_uebarisk:"Risque UEBA",tag_uebarisk:"score comportemental · 24 h",
+  card_mlanom:"Anomalies ML",tag_mlanom:"détection d'anomalies · cliquer pour la fiche",card_uebarisk:"Risque UEBA",tag_uebarisk:"score comportemental · 24 h",
   card_topent:"Top entités à risque",tag_topent:"7 j · risque fusionné · cliquer",card_live:"Flux temps réel",card_geo:"Origines géographiques des sources externes",tag_geo:"7 j · FortiGate GeoIP",
-  card_incidents:"Incidents corrélés (oms-xdr)",card_matrix:"Matrice MITRE ATT&CK",tag_matrix:"couverture × activité (7 j)",card_graph:"Graphe ATT&CK",tag_graph:"entités ↔ techniques ATT&CK (7 j)",
+  card_incidents:"Incidents corrélés",card_matrix:"Matrice MITRE ATT&CK",tag_matrix:"couverture × activité (7 j)",card_graph:"Graphe ATT&CK",tag_graph:"entités ↔ techniques ATT&CK (7 j)",
   card_leaksrc:"Sources de fuite surveillées",tag_leaksrc:"30 j · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Sources de collecte (24 h)",tag_collect:"volume · dernier événement",card_dark:"Hôtes silencieux (go‑dark)",tag_dark:"muets > 26 h · à vérifier",card_posture:"Rapport de posture",
   ph_detsearch:"🔎 Rechercher (tag, entité, technique, message…)",btn_reset:"Réinitialiser",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Centrer une entité…",btn_print:"Imprimer / PDF",ph_palette:"Rechercher / naviguer…  (pages, entités)",
   help_title:"Aide & raccourcis",help_sub:"Console SOC — OMNITECH SECURITY",
@@ -53,16 +55,16 @@ const I18N={
   case_status:"Statut du cas mis à jour.",case_disp:"Disposition enregistrée — le modèle de réduction des faux positifs s'ajustera.",case_assign:"Cas assigné.",case_note:"Note d'investigation ajoutée.",case_def:"Cas mis à jour.",opt_alltac:"Toutes tactiques",opt_allsrc:"Toutes sources",g_minvol:"Volume min.",g_leg_e:"Entité (utilisateur)",g_leg_t:"Technique ATT&CK",g_leg_w:"— épaisseur = volume"
  },
  en:{
-  soar_t1:"IPs blocked at the firewall",soar_g1:"list read by the firewalls every 2 min · automatic release after 24 h",soar_t2:"Requests from the console",soar_g2:"logged · processed in under a minute",soar_t3:"Latest SOAR decisions",soar_g3:"blocks, unblocks, exclusions",ops_t1:"Platform versions",ops_g1:"automatic updates on Sunday 04:30 · pinned series",h_inp:"Collection per input",h_inp_g:"all data received · volume · last message · fields",adm_only:"Reserved for SOC administrators.",nav_kpi:"Indicators",nav_soar:"SOAR — blocks",nav_ops:"SIEM operations",cad_pause:"⏸ Paused",nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"ATT&CK graph",nav_twin:"Attack paths",twin_loading:"Loading attack paths…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
+  soar_t1:"IPs blocked at the firewall",soar_g1:"list read by the firewalls every 2 min · automatic release after 24 h",soar_t2:"Requests from the console",soar_g2:"logged · processed in under a minute",soar_t3:"Latest SOAR decisions",soar_g3:"blocks, unblocks, exclusions",ops_t1:"Platform versions",ops_g1:"automatic updates on Sunday 04:30 · pinned series",h_inp:"Collection per input",h_inp_g:"all data received · volume · last message · fields",adm_only:"Reserved for SOC administrators.",nav_kpi:"Indicators",nav_modules:"Environment",nav_sec_watch:"Monitoring",nav_sec_analyse:"Analysis",nav_sec_estate:"Estate and infrastructure",nav_sec_ops:"Response and operations",nav_soar:"SOAR — blocks",nav_ops:"SIEM operations",cad_pause:"⏸ Paused",nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"ATT&CK graph",nav_twin:"Attack paths",twin_loading:"Loading attack paths…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
   cluster_ok:"Console connected",dens_comfort:"Comfort",dens_compact:"Compact",
   al_search:"Search and navigation (Ctrl or Cmd + K)",al_refresh:"Refresh data",al_density:"Toggle display density",al_help:"Open help and keyboard shortcuts",al_logout:"Sign out",al_lang:"Change language (FR/EN)",
   t_search:"Search (Ctrl/Cmd+K)",t_refresh:"Refresh now",t_help:"Help and shortcuts (press ?)",t_logout:"Sign out",t_lang:"Language: English — click for Français",
   login_intro:"Security operations center",login_account:"Graylog account",login_password:"Password",login_signin:"Sign in",
   card_sentinel:"OMNI Sentinel — Proactive posture",tag_sentinel:"attack twin · click",
   card_det24:"Detections (24h)",tag_perhour:"per hour",card_tactics:"ATT&CK tactics",tag_7d:"7d",card_topdet:"Top detections",card_sources:"Sources",
-  card_mlanom:"ML anomalies",tag_mlanom:"oms-ml · IsolationForest · click for details",card_uebarisk:"UEBA risk",tag_uebarisk:"behavioral score · 24h",
+  card_mlanom:"ML anomalies",tag_mlanom:"anomaly detection · click for details",card_uebarisk:"UEBA risk",tag_uebarisk:"behavioral score · 24h",
   card_topent:"Top risk entities",tag_topent:"7d · fused risk · click",card_live:"Live feed",card_geo:"External source geography",tag_geo:"7d · FortiGate GeoIP",
-  card_incidents:"Correlated incidents (oms-xdr)",card_matrix:"MITRE ATT&CK matrix",tag_matrix:"coverage × activity (7d)",card_graph:"ATT&CK graph",tag_graph:"entities ↔ ATT&CK techniques (7d)",
+  card_incidents:"Correlated incidents",card_matrix:"MITRE ATT&CK matrix",tag_matrix:"coverage × activity (7d)",card_graph:"ATT&CK graph",tag_graph:"entities ↔ ATT&CK techniques (7d)",
   card_leaksrc:"Monitored leak sources",tag_leaksrc:"30d · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Collection sources (24h)",tag_collect:"volume · last event",card_dark:"Silent hosts (go‑dark)",tag_dark:"silent > 26h · to check",card_posture:"Posture report",
   ph_detsearch:"🔎 Search (tag, entity, technique, message…)",btn_reset:"Reset",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Focus an entity…",btn_print:"Print / PDF",ph_palette:"Search / navigate…  (pages, entities)",
   help_title:"Help & shortcuts",help_sub:"SOC console — OMNITECH SECURITY",
@@ -82,18 +84,21 @@ function applyI18n(){
   document.querySelectorAll("[data-i18n-t]").forEach(e=>e.setAttribute("title",t(e.getAttribute("data-i18n-t"))));
 }
 function updateLangBtn(){const b=$("#langLab");if(b)b.textContent=(LANG==="fr"?"EN":"FR");const g=$("#langBtn");if(g)g.setAttribute("title",t("t_lang"));}
-function setLang(l){LANG=l;localStorage.setItem("soc_lang",l);document.documentElement.lang=l;applyI18n();
+function setLang(l){LANG=l;socLsSet("soc_lang",l);document.documentElement.lang=l;applyI18n();
   const cur=((document.querySelector("#nav a.on")||{}).dataset||{}).p||"overview";
   const tt=$("#ptitle");if(tt)tt.textContent=(titles[LANG]||titles.fr)[cur];setDesc(cur);
   const hb=$("#helpBody");if(hb){hb.dataset.built="";hb.innerHTML="";if(typeof buildHelp==="function"&&$("#help")&&$("#help").classList.contains("on"))buildHelp();}
   if(typeof loadAll==="function")loadAll();updateLangBtn();}
 
 // auth
-function login(e){e.preventDefault();
+function login(e){e.preventDefault();if(login.busy)return;login.busy=1;const EN=LANG==="en",er=$("#lerr"),fb=e.target&&e.target.querySelector?e.target.querySelector("button"):null;if(fb)fb.disabled=true;if(er)er.textContent="";
   fetch(API+"/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({username:u.value,password:p.value})})
-   .then(r=>r.ok?start():$("#lerr").textContent=(LANG==="en"?"Invalid credentials":"Identifiants invalides")).catch(()=>$("#lerr").textContent=(LANG==="en"?"Network error":"Erreur réseau"));}
-function logout(){fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload());}
+   .then(r=>{if(r.ok)return start();
+    er.textContent=r.status===429?(EN?"Too many attempts. Wait a few minutes before trying again.":"Trop de tentatives. Attendez quelques minutes avant de réessayer."):r.status>=500?(EN?"The service is unavailable. Try again shortly.":"Service momentanément indisponible. Réessayez dans un instant."):(EN?"Invalid credentials":"Identifiants invalides");})
+   .catch(()=>{er.textContent=EN?"Network error":"Erreur réseau";}).finally(()=>{login.busy=0;if(fb)fb.disabled=false;});}
+function logout(){fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload(),()=>{
+  toastWarn(LANG==="en"?"Sign-out could not be confirmed: the session may still be open. On a shared computer, close the browser.":"Déconnexion non confirmée : la session peut rester ouverte. Sur un poste partagé, fermez le navigateur.",{ttl:6000});setTimeout(()=>location.reload(),6000);});}
 function start(){$("#login").style.display="none";$("#app").style.display="grid";
   document.documentElement.lang=LANG;applyI18n();updateLangBtn();
   const tt=$("#ptitle");if(tt)tt.textContent=(titles[LANG]||titles.fr).overview;setDesc("overview");
@@ -106,8 +111,10 @@ const titles={
   en:{modules:"Environment modules",kpi:"SOC indicators",admin:"SOC administration",soar:"SOAR — Firewall blocks",ops:"SIEM operations",overview:"Overview",incidents:"Incidents",detections:"Detections",entities:"Entity search",attack:"MITRE ATT&CK",graph:"ATT&CK graph",twin:"Attack paths — exposure",ems:"Endpoint — FortiClient EMS",network:"Network & Infra — Aruba / Linux / DNS",deploy:"Deployment / Agents",globe:"World map — Live flows",leaks:"Leaks & Dark Web",health:"Health & Collection",report:"Report",playbooks:"Response playbooks"}};
 const PDESC={
  fr:{
+  modules:"<b>Votre environnement</b> — les modules (sources de journaux, intégrations) adaptés à votre installation, avec leur état.",
+  kpi:"<b>Indicateurs du SOC</b> — délais de prise en charge et de clôture, volumes et tendances, pour suivre l'efficacité de la surveillance.",
   overview:"<b>Posture en un coup d'œil</b> — indicateurs clés, activité des dernières 24 h, tactiques ATT&CK et flux d'événements en temps réel. Chaque indicateur est cliquable.",
-  incidents:"<b>File de cas corrélés (oms-xdr)</b> — chaque incident regroupe plusieurs détections en kill-chain. Cliquez pour le traiter : statut, assignation, notes d'investigation.",
+  incidents:"<b>File des incidents corrélés</b> — chaque incident regroupe plusieurs détections en kill-chain. Cliquez pour le traiter : statut, assignation, notes d'investigation.",
   detections:"<b>Toutes les détections taguées (24 h)</b> — filtrez par tactique ATT&CK ou par source ; cliquez une ligne pour la fiche complète de l'entité concernée.",
   attack:"<b>Matrice MITRE ATT&CK</b> — chaque cellule est une technique que vous détectez, colorée selon le volume d'activité réel. Le rouge signale une forte activité à investiguer.",
   graph:"<b>Graphe ATT&CK</b> — relie les utilisateurs aux techniques qu'ils ont déclenchées. Taille du nœud = volume, couleur = tactique. Cliquez un nœud bleu pour la fiche entité.",
@@ -123,8 +130,10 @@ const PDESC={
   entities:"<b>Recherche d'entités</b> — cherchez n'importe quel compte ou machine et ouvrez son <b>dossier 360°</b> : identité unifiée (comptes liés), authentifications, logons, détections, chronologie et guides d'action. Ou parcourez les plus actifs."
  },
  en:{
+  modules:"<b>Your environment</b> — the modules (log sources, integrations) matching your installation, with their status.",
+  kpi:"<b>SOC indicators</b> — handling and closing times, volumes and trends, to follow how well monitoring performs.",
   overview:"<b>Posture at a glance</b> — key indicators, last-24h activity, ATT&CK tactics and a real-time event feed. Every indicator is clickable.",
-  incidents:"<b>Correlated case queue (oms-xdr)</b> — each incident groups several detections into a kill-chain. Click to handle it: status, assignment, investigation notes.",
+  incidents:"<b>Correlated incident queue</b> — each incident groups several detections into a kill-chain. Click to handle it: status, assignment, investigation notes.",
   detections:"<b>All tagged detections (24h)</b> — filter by ATT&CK tactic or by source; click a row for the full entity profile.",
   attack:"<b>MITRE ATT&CK matrix</b> — each cell is a technique you detect, colored by real activity volume. Red flags high activity to investigate.",
   graph:"<b>ATT&CK graph</b> — links users to the techniques they triggered. Node size = volume, color = tactic. Click a blue node for the entity profile.",
@@ -143,13 +152,26 @@ const PDESC={
 function pageFail(sel,page){return e=>{if(e==="auth"){location.reload();return;}
   const w=$(sel);if(!w||typeof window.socErrBox!=="function")return;
   w.innerHTML='<div class="card">'+window.socErrBox(LANG==="en"?"Data unavailable":"Données indisponibles","goNav('"+page+"')")+'</div>';};}
+function loadFail(what){return e=>{if(e==="auth"){location.reload();return;}
+  toastErr((LANG==="en"?"Could not load the ":"Impossible de charger le ")+what+(LANG==="en"?". Open the page again to retry.":". Rouvrez la page pour réessayer."));};}
+// Texte lisible pour une erreur de l'API (statut HTTP + code renvoyé) ; le détail technique reste dans le journal serveur
+function socErrText(status,code){const EN=LANG==="en";const c=String(code||"");
+  if(status===401)return EN?"session expired":"session expirée";
+  if(status===403||c==="forbidden")return EN?"your role does not allow this action":"votre rôle ne permet pas cette action";
+  if(status===429||c==="rate_limited")return EN?"too many requests, wait a moment":"trop de demandes, patientez un instant";
+  if(status===404||c==="not found")return EN?"item not found":"élément introuvable";
+  if(c==="search_unavailable"||c==="kpi_unavailable")return EN?"data source unavailable":"source de données indisponible";
+  if(status>=500)return EN?"server error, try again later":"erreur du serveur, réessayez plus tard";
+  if(status===400)return EN?"invalid request":"requête invalide";
+  return EN?"unexpected error":"erreur inattendue";}
+window.socErrText=socErrText;
 function setDesc(pg){if($("#pdesc"))$("#pdesc").innerHTML=(PDESC[LANG]||PDESC.fr)[pg]||"";}
 document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   document.querySelectorAll("#nav a").forEach(x=>x.classList.toggle("on",x===a));
-  const pg=a.dataset.p; document.querySelectorAll(".page").forEach(s=>s.classList.toggle("on",s.id==="p-"+pg));
+  const pg=a.dataset.p; document.querySelectorAll(".page").forEach(s=>s.classList.toggle("on",s.id==="p-"+pg));globeRun();
   $("#ptitle").textContent=(titles[LANG]||titles.fr)[pg];setDesc(pg);
-  if(pg==="graph"){loadScript("/soc/cytoscape.min.js").then(()=>j("/graph")).then(g=>{renderGraph(g);gPopulate();setTimeout(applyGraphFilter,80);}).catch(()=>{});}
-  if(pg==="report"){j("/report").then(r=>renderReport(r)).catch(()=>{});}
+  if(pg==="graph"){loadScript("/soc/cytoscape.min.js").then(()=>j("/graph")).then(g=>{renderGraph(g);gPopulate();setTimeout(applyGraphFilter,80);}).catch(loadFail(LANG==="en"?"ATT&CK graph":"graphe ATT&CK"));}
+  if(pg==="report"){j("/report").then(r=>renderReport(r)).catch(loadFail(LANG==="en"?"report":"rapport"));}
   if(pg==="playbooks"){var s=$("#pbSearch");renderPlaybooks(s?s.value:"");}
   if(pg==="entities"){loadEntities();}
   if(pg==="twin"){j("/attack-graph").then(d=>renderTwin(d)).catch(pageFail("#twinWrap","twin"));}
@@ -158,7 +180,7 @@ document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   if(pg==="deploy"){j("/deploy").then(d=>renderDeploy(d)).catch(pageFail("#depWrap","deploy"));}
   if(pg==="soar"&&window.loadSoar){loadSoar();}
   if(pg==="ops"&&window.loadOps){loadOps();}
-  if(pg==="globe"){const gw=$("#globeCanvas");if(gw&&!window.Globe)gw.innerHTML='<div class="muted" style="position:absolute;inset:0;display:grid;place-items:center">Chargement de la carte 3D…</div>';
+  if(pg==="globe"){const gw=$("#globeCanvas");if(gw&&!window.Globe)gw.innerHTML='<div class="muted" style="position:absolute;inset:0;display:grid;place-items:center">'+(LANG==="en"?"Loading the 3D map…":"Chargement de la carte 3D…")+'</div>';
     loadGlobe();}});
 document.querySelectorAll("#nav a").forEach((a,i)=>{if(i<9)a.title=(LANG==="en"?"Shortcut ":"Raccourci ")+(i+1);});
 function renderEms(d){const w=$("#emsWrap");if(!w)return;d=d||{};const EN=LANG==="en";
@@ -317,12 +339,17 @@ function renderGlobe(d){d=d||{};const el=$("#globeCanvas");if(!el||!window.Globe
     const _fit=()=>{const s=el.parentElement;if(s&&GLOBE){GLOBE.width(s.clientWidth).height(s.clientHeight);}};
     _fit();setTimeout(_fit,200);setTimeout(_fit,700);
     GLOBE.pointOfView({lat:OMS.lat,lng:OMS.lng,altitude:2.4},0);
-    if(GLOBE.controls){const c=GLOBE.controls();c.autoRotate=true;c.autoRotateSpeed=.36;c.enableDamping=true;c.minDistance=200;c.maxDistance=600;}
+    if(GLOBE.controls){const c=GLOBE.controls();c.autoRotate=!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches);c.autoRotateSpeed=.36;c.enableDamping=true;c.minDistance=200;c.maxDistance=600;}
     window.addEventListener("resize",_fit);
   }
   GLOBE._oms=OMS;
   GLOBE.ringsData([]);
-  globeApply();globeRail(d,EN);}
+  globeApply();globeRail(d,EN);globeRun();}
+// Le rendu 3D ne tourne que si la page Carte est affichée et l'onglet visible (batterie, GPU)
+function globeRun(){try{if(!GLOBE||!GLOBE.pauseAnimation)return;const a=document.querySelector("#nav a.on");
+  if(!document.hidden&&a&&a.dataset.p==="globe"){const s=$("#globeCanvas");const p=s&&s.parentElement;if(p&&p.clientWidth)GLOBE.width(p.clientWidth).height(p.clientHeight);GLOBE.resumeAnimation();}
+  else GLOBE.pauseAnimation();}catch(e){}}
+document.addEventListener("visibilitychange",globeRun);
 let GLOBE_DAY=false;
 function globeToggleDay(){if(!GLOBE)return;GLOBE_DAY=!GLOBE_DAY;
   GLOBE.globeImageUrl(GLOBE_DAY?'/soc/earth-blue-marble.jpg':'/soc/earth-night.jpg');
@@ -372,12 +399,21 @@ function renderPlaybooks(q){const body=$("#pbBody");if(!body)return;
 // charts
 function socT(fr,en){return LANG==="en"?en:fr;}
 /* chart.min.js (~200 Ko) n'est plus bloquant dans <head> : chargé à la première courbe (loadScript, app-loader.js). */
-function chartDefaults(){if(window.Chart&&!chartDefaults.done){chartDefaults.done=1;Chart.defaults.color="#7c8aa6";Chart.defaults.font.family="Segoe UI";Chart.defaults.borderColor="rgba(255,255,255,.05)";}}
+function socLight(){return document.documentElement.getAttribute("data-theme")==="light";}
+function socCss(n,f){try{return(getComputedStyle(document.documentElement).getPropertyValue(n)||"").trim()||f;}catch(e){return f;}}
+// Couleurs des graphiques : relues du thème actif (clair : texte --mut, grille sombre légère)
+function chartDefaults(){if(!window.Chart)return;if(!chartDefaults.done){chartDefaults.done=1;Chart.defaults.font.family="Segoe UI";}
+  Chart.defaults.color=socLight()?socCss("--mut","#55627a"):"#7c8aa6";Chart.defaults.borderColor=socLight()?"rgba(23,32,46,.14)":"rgba(255,255,255,.05)";}
 chartDefaults();
 const charts={};
+try{new MutationObserver(()=>{chartDefaults();Object.keys(charts).forEach(k=>{try{charts[k].update("none");}catch(e){}});}).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});}catch(e){}
 function mk(id,cfg){if(!$("#"+id))return;
   if(!window.Chart){if(typeof loadScript==="function")loadScript("/soc/chart.min.js").then(function(){chartDefaults();if(window.Chart)mk(id,cfg);},function(){});return;}
-  if(charts[id])charts[id].destroy();charts[id]=new Chart($("#"+id),cfg);}
+  chartDefaults();
+  // Actualisation silencieuse : même type de graphique sur le même canvas -> mise à jour des données, sans recréation ni animation
+  const old=charts[id],cv=$("#"+id);
+  if(old&&old.canvas===cv&&old.config&&old.config.type===cfg.type){old.data=cfg.data;old.options=cfg.options;old.update("none");return;}
+  if(old)old.destroy();charts[id]=new Chart(cv,cfg);}
 const noLeg={plugins:{legend:{display:false}}};
 
 async function loadAll(opts){
@@ -496,7 +532,7 @@ function renderRisk(d){d=d||{};
   document.querySelectorAll(".data-unavailable").forEach(el=>el.classList.remove("data-unavailable"));
   const M={CRITIQUE:["red","Compromission probable — action immédiate"],ELEVE:["amb","Activité critique en cours"],SURVEILLE:["blu","Signaux à surveiller"],NOMINAL:["grn","Aucune menace active"]};
   const m=M[d.threat_level]||M.NOMINAL;const threat=$("#threat");
-  if(threat){threat.className="threat "+m[0];const EL={CRITIQUE:"CRITICAL",ELEVE:"HIGH",SURVEILLE:"WATCH",NOMINAL:"NOMINAL"},ES={CRITIQUE:"Probable compromise — act now",ELEVE:"Critical activity in progress",SURVEILLE:"Signals to watch",NOMINAL:"No active threat"};$("#tlabel").textContent=LANG==="en"?(EL[d.threat_level]||d.threat_level):(d.threat_level||"NOMINAL");$("#tsub").textContent=LANG==="en"?"Threat level · "+(ES[d.threat_level]||""):"Niveau de menace · "+m[1];
+  if(threat){threat.className="threat "+m[0];const EL={CRITIQUE:"CRITICAL",ELEVE:"HIGH",SURVEILLE:"WATCH",NOMINAL:"NOMINAL"},ES={CRITIQUE:"Probable compromise — act now",ELEVE:"Critical activity in progress",SURVEILLE:"Signals to watch",NOMINAL:"No active threat"};$("#tlabel").textContent=LANG==="en"?(EL[d.threat_level]||d.threat_level):({CRITIQUE:"CRITIQUE",ELEVE:"ÉLEVÉ",SURVEILLE:"SURVEILLÉ",NOMINAL:"NOMINAL"}[d.threat_level]||d.threat_level||"NOMINAL");$("#tsub").textContent=LANG==="en"?"Threat level · "+(ES[d.threat_level]||""):"Niveau de menace · "+m[1];
     // Pas de doublon des KPI (deja dans la rangee canonique) : on pointe l'entite prioritaire.
     const te=(d.top_entities||[])[0];
     $("#tstats").innerHTML=te?`<div style="font-size:12px;color:var(--mut);align-self:center;white-space:nowrap">${(LANG==="en")?"Priority watch":"À surveiller"} · <b style="color:var(--fg)" class="mono">${esc(((te.k||"")+"").split("\\").pop())}</b></div>`:"";}
@@ -523,7 +559,7 @@ function renderGeo(d){d=d||{};const cs=d.countries||[];const max=cs.length?cs[0]
 function renderKpis(k){k=k||{};
   const E=LANG==="en";
   $("#kpis").innerHTML=[
-    ["red",ic("warning"),E?"Critical incidents (7 d)":"Incidents critiques (7 j)",k.incidents_critiques_7j,E?"correlated by oms-xdr":"corrélés oms-xdr","incidents"],
+    ["red",ic("warning"),E?"Critical incidents (7 d)":"Incidents critiques (7 j)",k.incidents_critiques_7j,E?"correlated by the SIEM":"corrélés par le SIEM","incidents"],
     ["amb",ic("target"),E?"Hosts at risk (UEBA)":"Hôtes à risque (UEBA)",k.hotes_risque_ueba,E?"score ≥ 80":"score ≥ 80","graph"],
     ["cy",ic("antenna"),E?"Detected events (24 h)":"Événements détectés (24 h)",k.alertes_24h,E?"tagged detections":"détections taguées","detections"],
     ["vio",ic("shield"),E?"Exposed KEV CVEs":"CVE KEV exposées",k.kev_exposees,E?"CISA catalog":"catalogue CISA","detections"],
@@ -532,13 +568,13 @@ function renderKpis(k){k=k||{};
     <div class="val mono">${v===null?"—":(v??0).toLocaleString("fr")}</div><div class="sub">${v===null?(LANG==="en"?"not configured on this site":"non configuré sur ce site"):s}</div></div>`).join("");
 }
 function renderTs(s){s=s||[];const lab=s.map(x=>new Date(x.t).getHours()+"h"),d=s.map(x=>x.n);
-  mk("cTs",{type:"line",data:{labels:lab,datasets:[{data:d,borderColor:"#22d3ee",borderWidth:2,
+  mk("cTs",{type:"line",data:{labels:lab,datasets:[{data:d,borderColor:()=>socCss("--cy","#22d3ee"),borderWidth:2,
     fill:true,tension:.35,pointRadius:0,backgroundColor:c=>{const g=c.chart.ctx.createLinearGradient(0,0,0,240);
       g.addColorStop(0,"rgba(34,211,238,.35)");g.addColorStop(1,"rgba(34,211,238,0)");return g;}}]},
     options:{...noLeg,maintainAspectRatio:false,scales:{x:{grid:{display:false}},y:{beginAtZero:true}}}});
 }
 function donut(id,data){const d=data||[];mk(id,{type:"doughnut",
-  data:{labels:d.map(x=>nice(x.k)),datasets:[{data:d.map(x=>x.n),backgroundColor:PAL,borderColor:"#0d1424",borderWidth:2}]},
+  data:{labels:d.map(x=>nice(x.k)),datasets:[{data:d.map(x=>x.n),backgroundColor:PAL,borderColor:()=>socLight()?"#ffffff":"#0d1424",borderWidth:2}]},
   options:{maintainAspectRatio:false,cutout:"62%",plugins:{legend:{position:"right",labels:{boxWidth:10,font:{size:11}}}}}});}
 function renderTac(d){donut("cTac",d);}
 function renderSrc(d){donut("cSrc",d);}
@@ -570,7 +606,7 @@ function twFallbackGraph(pp){
   return {nodes:Object.values(nodes),edges:Object.values(edges),columns:maxc+1};
 }
 function twT(){const EN=LANG==="en";return EN?{
-  una:"Attack paths unavailable",hint:"run 89-attack-graph.sh, then the daily oms-graph timer.",
+  una:"Attack paths unavailable",hint:"the attack-path analysis runs once a day; if this message persists, ask the SIEM administrator to run it.",
   title:"Attack paths",gen:"generated",win:"window",
   k1:"Footholds reaching Tier 0",k2:"Tiering violations",k3:"Distinct routes",k4:"Shortest path",hops:"hops",
   gtitle:"Attack-path map",gsub:"foothold → harvested identity → relay → crown jewel",all:"All targets",
@@ -587,7 +623,7 @@ function twT(){const EN=LANG==="en";return EN?{
   reco:"Recommended decoy placement (feeds the deception layer)",toplace:"TO PLACE",cov:"already covered",on:"on",near:"near",
   sim:"Simulate response",dos:"360° dossier",members:"Members",fix:"Remediation",
   blast:"Blast radius — if compromised, hosts reachable",reach:"hosts",jewels:"jewels",none:"No jewel reachable from a foothold — good news."}:{
-  una:"Chemins d'attaque indisponibles",hint:"lancer 89-attack-graph.sh, puis le timer quotidien oms-graph.",
+  una:"Chemins d'attaque indisponibles",hint:"l'analyse des chemins d'attaque s'exécute une fois par jour ; si ce message persiste, demandez à l'administrateur du SIEM de la relancer.",
   title:"Chemins d'attaque",gen:"généré",win:"fenêtre",
   k1:"Postes pouvant atteindre le Tier 0",k2:"Violations de tiering",k3:"Routes distinctes",k4:"Chemin le plus court",hops:"sauts",
   gtitle:"Carte des chemins d'attaque",gsub:"poste → identité moissonnée → relais → joyau",all:"Toutes les cibles",
@@ -819,12 +855,14 @@ function buildGraphView(view){
     ],layout:GCFG});
   cy.on('tap','node[type="entity"]',e=>openEntity(e.target.data('full'),e.target.data('label')));
 }
+var ENT_TOK=0;
 function openEntity(full,label,size){
-  size=size||20;ENT_CUR={full:full,label:label};ENT_SIZE=size;
+  size=size||20;ENT_CUR={full:full,label:label};ENT_SIZE=size;const tok=++ENT_TOK;
   // Ouverture IMMEDIATE avec placeholder (evite l'attente + l'affichage de donnees perimees)
   $("#emc").innerHTML='<div class="grip"></div><p class="muted" style="padding:28px 0;text-align:center">'+((LANG==="en")?"Loading dossier ":"Chargement du dossier ")+esc(label||"")+'…</p>';
   $("#emodal").classList.add("on");
   j("/entity?u="+encodeURIComponent(full||label)+"&size="+size).then(d=>{
+    if(tok!==ENT_TOK)return; // une ouverture plus récente a pris la place : réponse périmée ignorée
     const techs=(d.techniques||[]).map(t=>`<span class="pchip">${esc(t.k)} · ${t.n}</span>`).join(" ")||'<span class="muted">—</span>';
     const tacs=(d.tactics||[]).map(t=>`<span class="pchip tac">${esc(t.k)}</span>`).join(" ");
     const evs=(d.events||[]).map(e=>`<div class="erow"><span class="ts">${ago(e.ts)}</span> <b>${nice(e.tag)}</b> <em>${esc(e.tech||"")}</em><div class="emsg">${esc((e.msg||"").slice(0,150))}</div></div>`).join("")||'<div class="muted">'+t("empty_event")+'</div>';
@@ -846,7 +884,7 @@ function openEntity(full,label,size){
     $("#emodal").classList.add("on");
     loadInvestigation(full||label);loadTimeline(full||label);loadExposure(full||label);loadEntityEms(full||label);loadEntityNetwork(full||label);
   }).catch(e=>{if(e==="auth"){location.reload();return;}
-    const m=$("#emc");if(m&&$("#emodal").classList.contains("on")&&ENT_CUR&&ENT_CUR.full===full)m.innerHTML='<div class="grip"></div>'+(window.socErrBox?socErrBox(LANG==="en"?"Dossier unavailable":"Dossier indisponible","entRetry()"):"");});
+    if(tok!==ENT_TOK)return;const m=$("#emc");if(m&&$("#emodal").classList.contains("on")&&ENT_CUR&&ENT_CUR.full===full)m.innerHTML='<div class="grip"></div>'+(window.socErrBox?socErrBox(LANG==="en"?"Dossier unavailable":"Dossier indisponible","entRetry()"):"");});
 }
 function entRetry(){if(ENT_CUR)openEntity(ENT_CUR.full,ENT_CUR.label,ENT_SIZE);}
 function loadEntityNetwork(u){const w=$("#netEntWrap");if(!w)return;w.innerHTML="";
@@ -1028,7 +1066,7 @@ var TOAST_META={
 };
 function toastHost(){
   var h=document.getElementById("toasts");
-  if(!h){h=document.createElement("div");h.id="toasts";h.setAttribute("aria-live","polite");document.body.appendChild(h);}
+  if(!h){h=document.createElement("div");h.id="toasts";h.setAttribute("aria-live","polite");h.setAttribute("aria-atomic","false");document.body.appendChild(h);}
   return h;
 }
 function toastClose(el){
@@ -1042,9 +1080,9 @@ function toast(msg,type,opts){
   var m=TOAST_META[type]||TOAST_META.info;
   var host=toastHost();
   while(host.children.length>=5)toastClose(host.firstChild);
-  var ttl=opts.sticky?0:(opts.ttl||4200);
+  var ttl=opts.sticky?0:(opts.ttl||(type==="err"?8000:4200));
   var el=document.createElement("div");
-  el.className="toast t-"+m.ac;
+  el.className="toast t-"+m.ac;if(type==="err")el.setAttribute("role","alert");
   el.innerHTML='<div class="ti">'+m.ic+'</div>'
     +'<div class="tb"><div class="tt">'+esc(opts.title||m.title)+'</div>'
     +'<div class="tm">'+esc(msg||"")+'</div></div>'
@@ -1213,7 +1251,7 @@ function setCadence(v){
   applyCadence();
 }
 function startRefresh(){
-  if(!UPD_T){UPD_T=setInterval(tickUpd,1000);}
+  if(!UPD_T){UPD_T=setInterval(function(){if(!document.hidden)tickUpd();},1000);}
   applyCadence();
 }
 // === AXE D — Aide & ergonomie (panneau d'aide + bascule de densité) ========
@@ -1427,11 +1465,14 @@ function renderDetRows(){
       <div id="dg${i}" class="gwrap" style="display:none">${guidanceBlock(x.tag)}</div></div>`;}).join(""):'<div class="empty">'+t("empty_det")+'</div>';}
 function markFP(i){var EN=LANG==="en";var x=DETV[i];if(!x||!x.entity){toastInfo(EN?"No entity to mute.":"Pas d'entité.");return;}
   var who=((x.entity||"")+"").split("\\").pop();var det=nice(x.tag||"")||(EN?"this detection":"cette détection");
-  if(!confirm((EN?'Mark false positive: "':'Marquer faux positif : « ')+det+(EN?'" on ':' » sur ')+who+" ?\n"+(EN?"Only THIS detection's mail is muted (30 days). Critical / kill-chain alerts are never touched.":"Seul le mail de CETTE détection est mis en sourdine (30 jours). Les critiques / kill-chain ne sont jamais touchés.")))return;
-  fetch(API+"/fp",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({entity:x.entity,tag:x.tag||"",title_sub:""})}).then(r=>r.json()).then(r=>{
-    if(r&&r.ok!==false){toastOk((EN?"False positive recorded · ":"Faux positif enregistré · ")+det+" / "+who,{title:"FP"});}
-    else{toastInfo("FP : "+((r&&r.error)||"?"));}
-  }).catch(function(){toastInfo("FP");});}
+  if(!confirm((EN?'Mark false positive: "':'Marquer faux positif : « ')+det+(EN?'" on ':' » sur ')+who+" ?\n"+(EN?"Only this detection's mail is muted (30 days). Critical / kill-chain alerts are never touched.":"Seul le mail de cette détection est mis en sourdine (30 jours). Les critiques / kill-chain ne sont jamais touchés.")))return;
+  if(markFP.busy)return;markFP.busy=1;const FPT=EN?"False positive":"Faux positif";
+  fetch(API+"/fp",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({entity:x.entity,tag:x.tag||"",title_sub:""})}).then(r=>{
+    if(r.status===401){location.reload();throw "auth";}
+    return r.json().catch(()=>({})).then(d=>({ok:r.ok,status:r.status,d:d||{}}));}).then(x2=>{
+    if(x2.ok&&x2.d.ok!==false){toastOk((EN?"Recorded · ":"Enregistré · ")+det+" / "+who,{title:FPT});}
+    else{toastErr((EN?"Not recorded: ":"Non enregistré : ")+socErrText(x2.status,x2.d.error),{title:FPT});}
+  }).catch(function(e){if(e==="auth")return;toastErr(EN?"Not recorded: the server could not be reached. Try again.":"Non enregistré : le serveur est injoignable. Réessayez.",{title:FPT});}).finally(function(){markFP.busy=0;});}
 function applyDetSearch(){detQ=(($("#detSearch")||{}).value||"").toLowerCase().trim();renderDetRows();}
 function exportDetections(){const rows=DETV.length?DETV:DETI;if(!rows.length){toastInfo("Aucune détection à exporter pour ce filtre.");return;}const cols=["ts","sev","score","tag","tech","tactic","source","entity","msg"];
   const csv=[cols.join(",")].concat(rows.map(r=>cols.map(k=>'"'+((r[k]==null?"":r[k])+"").replace(/"/g,'""')+'"').join(","))).join("\n");
@@ -1503,7 +1544,7 @@ const chipCls=c=>c==="high"?"h":c==="medium"?"m":c==="low"?"l":"";
 const ST={new:["Nouveau","m"],in_progress:["En cours","h"],closed:["Clos","l"]};
 let CASES=[];
 function renderCases(list){CASES=list||[];const el=$("#incFeed");
-  if(!CASES.length){el.innerHTML='<div class="empty">Aucun incident corrélé ✅</div>';return;}
+  if(!CASES.length){el.innerHTML='<div class="empty">Aucun incident à traiter</div>';return;}
   el.innerHTML=CASES.map((x,i)=>{const c=sevClass(x.severity);const s=ST[x.status]||ST.new;
     return `<div class="inc sev-${c}" data-onclick="openCase(${i})"><div class="top">
       <span class="chip ${chipCls(c)}">${esc((x.severity||'?').toUpperCase())}</span>
@@ -1554,7 +1595,7 @@ function renderAlerts(list){list=list||[];$("#alFeed").innerHTML=list.length?lis
     <span class="ttl">${esc(a.title)}</span><span class="ts">${ago(a.ts)}</span></div>
     ${ctx?`<div class="meta" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${ctx}</div>`:""}</div>`;}).join(""):'<div class="empty">RAS</div>';}
 
-setInterval(()=>{$("#clock")&&($("#clock").textContent=new Date().toLocaleTimeString("fr"))},1000);
+setInterval(()=>{if(!document.hidden&&$("#clock"))$("#clock").textContent=new Date().toLocaleTimeString("fr")},1000);
 document.documentElement.lang=LANG;applyI18n();updateLangBtn();
 j("/me").then(d=>{if(d.user)start();}).catch(()=>{});
 /* ===================== ACCESSIBILITE & CLAVIER (P3) ===================== */

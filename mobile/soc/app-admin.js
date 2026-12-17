@@ -60,6 +60,13 @@
   }
   function ref(obj) { ADM.refs.push(obj); return ADM.refs.length - 1; }
 
+  // Code technique de l'API -> phrase lisible (le code brut reste dans le journal serveur)
+  function errText(m) {
+    m = String(m || "");
+    var s = /^HTTP (\d+)$/.exec(m);
+    var code = s ? "" : m;
+    return window.socErrText ? window.socErrText(s ? +s[1] : 0, code) : m;
+  }
   function get(path) {
     return fetch("/m/api" + path, { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) {
@@ -168,7 +175,7 @@
         updPoll({ in_progress: true });
         return;
       }
-      if (body && ADM.tab === tab) body.innerHTML = '<div class="card"><p class="muted">Données indisponibles : ' + h(e.message) + "</p></div>";
+      if (body && ADM.tab === tab) body.innerHTML = '<div class="card"><p class="muted">Données indisponibles : ' + h(errText(e.message)) + "</p></div>";
     });
     if (tab !== "requests") get(TAB_API.requests).then(function (d) { ADM.data.requests = d; var t = q(".adm-tabs"); if (t) t.outerHTML = tabs(); }).catch(function () {});
   }
