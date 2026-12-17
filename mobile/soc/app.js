@@ -47,7 +47,7 @@ const I18N={
   card_leaksrc:"Sources de fuite surveillées",tag_leaksrc:"30 j · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Sources de collecte (24 h)",tag_collect:"volume · dernier événement",card_dark:"Hôtes silencieux (go‑dark)",tag_dark:"muets > 26 h · à vérifier",card_posture:"Rapport de posture",
   ph_detsearch:"🔎 Rechercher (tag, entité, technique, message…)",btn_reset:"Réinitialiser",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Centrer une entité…",btn_print:"Imprimer / PDF",ph_palette:"Rechercher / naviguer…  (pages, entités)",
   help_title:"Aide & raccourcis",help_sub:"Console SOC — OMNITECH SECURITY",
-  empty_waiting:"En attente d'événements…",empty_ml:"Aucune anomalie ML récente",empty_ueba:"Aucun score UEBA récent",empty_geo:"Aucune donnée géo",empty_event:"Aucun événement",
+  empty_waiting:"En attente d'événements…",live_retry:"Flux interrompu, nouvelle tentative…",age_old:"indicateurs vieux de {n} min",empty_ml:"Aucune anomalie ML récente",empty_ueba:"Aucun score UEBA récent",empty_geo:"Aucune donnée géo",empty_event:"Aucun événement",
   ent_tactics:"Tactiques",ent_techniques:"Techniques ATT&CK",ent_events:"Événements récents",ent_detn:"détections (7 j)",load_more:"Charger plus",events_shown:"événements affichés",id_unified:"Identité unifiée — {n} comptes liés (vue agrégée) :",
   inv_title:"Investigation — provenance & cartographie",inv_authmap:"Cartographie des sources d'authentification",inv_timeline:"Chronologie — réussis / échecs",inv_ips:"IP sources",inv_ips_hint:"— une réussite depuis l'étranger = à investiguer",inv_codes:"Codes de statut",inv_prov:"Provenance des détections",inv_presence:"Présence par source",inv_analyzing:"Analyse en cours…",inv_none:"Aucune donnée d'investigation pour cette entité",inv_winauth:"Authentification Windows (logons 4624/4625)",inv_logontypes:"Types de logon",inv_failreasons:"Motifs d'échec",k_logons:"logons",pal_evts:"évts",
   rep_title:"OMNITECH SECURITY — Rapport de posture SOC",rep_gen:"Généré le",rep_plat:"plateforme SIEM/XDR (Graylog + oms-xdr)",rep_k_inc:"Incidents critiques (7 j)",rep_k_det:"Détections (24 h)",rep_k_tech:"Techniques ATT&CK",rep_k_evt:"Événements (24 h)",rep_cov:"Couverture MITRE ATT&CK",rep_cov1:"techniques sur",rep_cov2:"tactiques couvertes. État du cluster de collecte :",rep_posture:"Posture opérationnelle",rep_robots:"Auto-supervision des robots d'analyse :",rep_oper:"opérationnels",rep_down:"en panne",rep_collect:"Couverture de collecte :",rep_sil1:"hôte(s) silencieux sur",rep_sil2:"attendus",rep_silh:"Hôtes muets :",rep_risk:"Entités à risque — scoring ML & UEBA",rep_mlanom:"Anomalies ML (IsolationForest)",rep_uebar:"Risque comportemental UEBA",rep_h_ent:"Entité",rep_h_score:"Score",rep_h_reason:"Motif principal",rep_h_factor:"Facteur",rep_topdet:"Top détections (7 jours)",rep_h_det:"Détection",rep_h_vol:"Volume",rep_recinc:"Incidents corrélés récents",rep_h_sev:"Sévérité",rep_h_title:"Titre",rep_noinc:"Aucun incident corrélé",rep_collsrc:"Sources de collecte (24 h)",rep_h_src:"Source",rep_foot:"Document généré automatiquement — démarche d'amélioration continue (ISO/IEC 27001:2022, clause 10). Preuve datée et reproductible.",leak_none:"Aucune source active (RansomLook tourne ; HIBP/Dehashed en attente de clés)",esc_ml:"Score ML",esc_ueba:"Score UEBA",risk_fused:"Risque fusionné · ML + UEBA + détections",risk_det:"Détections",risk_corrob:"signaux corroborés",risk_critical:"Critique",risk_high:"Élevé",risk_moderate:"Modéré",risk_low:"Faible",risk_minimal:"Minimal",g_title:"Guide d'action",g_what:"Ce que c'est",g_check:"À vérifier",g_remed:"Remédiation",g_correct:"Correction durable",g_none:"Pas de guide pour cette détection.",g_hint:"cliquer pour le guide d'action",g_show:"Guide d'action ▸",empty_det:"Aucune détection",
@@ -68,7 +68,7 @@ const I18N={
   card_leaksrc:"Monitored leak sources",tag_leaksrc:"30d · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Collection sources (24h)",tag_collect:"volume · last event",card_dark:"Silent hosts (go‑dark)",tag_dark:"silent > 26h · to check",card_posture:"Posture report",
   ph_detsearch:"🔎 Search (tag, entity, technique, message…)",btn_reset:"Reset",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Focus an entity…",btn_print:"Print / PDF",ph_palette:"Search / navigate…  (pages, entities)",
   help_title:"Help & shortcuts",help_sub:"SOC console — OMNITECH SECURITY",
-  empty_waiting:"Waiting for events…",empty_ml:"No recent ML anomaly",empty_ueba:"No recent UEBA score",empty_geo:"No geo data",empty_event:"No event",
+  empty_waiting:"Waiting for events…",live_retry:"Live feed interrupted, retrying…",age_old:"indicators {n} min old",empty_ml:"No recent ML anomaly",empty_ueba:"No recent UEBA score",empty_geo:"No geo data",empty_event:"No event",
   ent_tactics:"Tactics",ent_techniques:"ATT&CK techniques",ent_events:"Recent events",ent_detn:"detections (7d)",load_more:"Load more",events_shown:"events shown",id_unified:"Unified identity — {n} linked accounts (aggregated view):",
   inv_title:"Investigation — provenance & map",inv_authmap:"Authentication source map",inv_timeline:"Timeline — success / failure",inv_ips:"Source IPs",inv_ips_hint:"— a success from abroad = investigate",inv_codes:"Status codes",inv_prov:"Detection provenance",inv_presence:"Presence by source",inv_analyzing:"Analyzing…",inv_none:"No investigation data for this entity",inv_winauth:"Windows authentication (4624/4625 logons)",inv_logontypes:"Logon types",inv_failreasons:"Failure reasons",k_logons:"logons",pal_evts:"events",
   rep_title:"OMNITECH SECURITY — SOC Posture Report",rep_gen:"Generated on",rep_plat:"SIEM/XDR platform (Graylog + oms-xdr)",rep_k_inc:"Critical incidents (7d)",rep_k_det:"Detections (24h)",rep_k_tech:"ATT&CK techniques",rep_k_evt:"Events (24h)",rep_cov:"MITRE ATT&CK coverage",rep_cov1:"techniques across",rep_cov2:"tactics covered. Collection cluster state:",rep_posture:"Operational posture",rep_robots:"Analysis-robot self-monitoring:",rep_oper:"operational",rep_down:"down",rep_collect:"Collection coverage:",rep_sil1:"silent host(s) of",rep_sil2:"expected",rep_silh:"Silent hosts:",rep_risk:"At-risk entities — ML & UEBA scoring",rep_mlanom:"ML anomalies (IsolationForest)",rep_uebar:"UEBA behavioral risk",rep_h_ent:"Entity",rep_h_score:"Score",rep_h_reason:"Main reason",rep_h_factor:"Factor",rep_topdet:"Top detections (7 days)",rep_h_det:"Detection",rep_h_vol:"Volume",rep_recinc:"Recent correlated incidents",rep_h_sev:"Severity",rep_h_title:"Title",rep_noinc:"No correlated incidents",rep_collsrc:"Collection sources (24h)",rep_h_src:"Source",rep_foot:"Automatically generated document — continual improvement (ISO/IEC 27001:2022, clause 10). Dated, reproducible evidence.",leak_none:"No active source (RansomLook running; HIBP/Dehashed awaiting keys)",esc_ml:"ML score",esc_ueba:"UEBA score",risk_fused:"Fused risk · ML + UEBA + detections",risk_det:"Detections",risk_corrob:"corroborated signals",risk_critical:"Critical",risk_high:"High",risk_moderate:"Moderate",risk_low:"Low",risk_minimal:"Minimal",g_title:"Action guide",g_what:"What it is",g_check:"To check",g_remed:"Remediation",g_correct:"Lasting fix",g_none:"No guidance for this detection.",g_hint:"click for the action guide",g_show:"Action guide ▸",empty_det:"No detection",
@@ -433,6 +433,7 @@ async function loadAll(opts){
     loadDetections();
     const cachedTimes=out.filter(x=>x.ok).map(x=>(x.d&&x.d._socCachedAt)||0).filter(Boolean);
     cachedAt=cachedTimes.length?Math.min(...cachedTimes):0;
+    DATA_AGE=Math.max(0,...out.filter(x=>x.ok&&x.d&&typeof x.d.age_s==="number").map(x=>x.d.age_s));
     const failed=parts.filter((p,i)=>!out[i].ok);
     failed.forEach(p=>{if(p[2])renderUnavailable(p[2]);});
     if($("#p-globe")&&$("#p-globe").classList.contains("on")&&!await loadGlobe())throw new Error("Map refresh failed");
@@ -995,9 +996,17 @@ function renderInvestigation(d){const w=$("#invWrap");if(!w||!d)return;
 function closeEnt(){$("#emodal").classList.remove("on");}
 
 // --- Flux temps réel (SSE) ---
-let liveN=0,liveES=null;
-function startLive(){try{if(liveES)liveES.close();liveES=new EventSource(API+"/stream");
-  liveES.onmessage=e=>{try{addLive(JSON.parse(e.data));}catch(_){}};}catch(_){}}
+let liveN=0,liveES=null,liveTry=0,liveTimer=0;
+const LIVE_DELAYS=[5000,15000,30000];
+// Un EventSource refusé (plafond de flux atteint, nginx coupé) passe en CLOSED et ne se reconnecte pas seul :
+// on le relance nous-mêmes, avec un délai croissant (5 s, 15 s, 30 s), et l'état est visible dans l'étiquette.
+function startLive(){try{if(liveTimer){clearTimeout(liveTimer);liveTimer=0;}if(liveES)liveES.close();liveES=new EventSource(API+"/stream");
+  liveES.onopen=()=>{liveTry=0;const b=$("#liveCount");if(b&&liveN===0)b.textContent="live";};
+  liveES.onmessage=e=>{liveTry=0;try{addLive(JSON.parse(e.data));}catch(_){}};
+  liveES.onerror=()=>{if(!liveES||liveES.readyState!==EventSource.CLOSED)return;
+    const b=$("#liveCount");if(b)b.textContent=t("live_retry");
+    const d=LIVE_DELAYS[Math.min(liveTry,LIVE_DELAYS.length-1)];liveTry++;
+    if(!liveTimer)liveTimer=setTimeout(()=>{liveTimer=0;startLive();},d);};}catch(_){}}
 function addLive(ev){const el=$("#liveFeed");if(!el)return;if(liveN===0)el.innerHTML="";liveN++;
   const c=ev.sev?sevClass(ev.sev):(ev.priority==3?"critical":ev.priority==2?"high":"medium");
   const who=((ev.user||ev.entity||"")+"").split("\\").pop();
@@ -1209,7 +1218,7 @@ function entScoreBanner(d){
   return out;
 }
 /* ===== Polish chargement / rafraichissement (additif) ===== */
-var UPD_AT=0, UPD_T=null, REFRESH_T=null, RELOADING=false, LAST_REFRESH_FAILED=false, QUIET_RELOAD=false, SPIN_T=null;
+var DATA_AGE=0, UPD_AT=0, UPD_T=null, REFRESH_T=null, RELOADING=false, LAST_REFRESH_FAILED=false, QUIET_RELOAD=false, SPIN_T=null;
 function fmtAgoShort(ms){
   var en=LANG==="en";
   if(!ms)return en?"never":"jamais";
@@ -1224,7 +1233,7 @@ function tickUpd(){
   var lbl=el.querySelector(".updtxt");if(!lbl)return;
   if(RELOADING&&!QUIET_RELOAD){lbl.textContent=LANG==="en"?"refreshing…":"actualisation…";return;}
   if(LAST_REFRESH_FAILED){lbl.textContent=LANG==="en"?"Refresh failed · last success: "+fmtAgoShort(UPD_AT):"Actualisation échouée · dernier succès : "+fmtAgoShort(UPD_AT);return;}
-  lbl.textContent=(LANG==="en"?"Updated ":"Mis à jour ")+fmtAgoShort(UPD_AT);
+  lbl.textContent=(LANG==="en"?"Updated ":"Mis à jour ")+fmtAgoShort(UPD_AT)+(DATA_AGE>=90?" · "+t("age_old").replace("{n}",Math.round(DATA_AGE/60)):"");
 }
 function setSpin(on){
   if(SPIN_T){clearTimeout(SPIN_T);SPIN_T=null;}
