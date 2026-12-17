@@ -2,7 +2,7 @@
 """OMNI-DLP engine (detection only). Standard library only.
 
   omni-dlp-engine run                          one pass: read, correlate, send GELF (timer every 5 minutes)
-  omni-dlp-engine run --simuler [--jours 7]    real data, read only, nothing sent, nothing persisted;
+  omni-dlp-engine run --simuler [--jours 7 | --heures 24]   real data, read only, nothing sent, nothing persisted;
                                                events go to a local JSONL file, only counts are printed
   omni-dlp-engine replay --fichier sample.jsonl   offline replay of sample records (tests, documentation)
   omni-dlp-engine status                       rules evaluated, rules not evaluated and why (no data read)
@@ -30,6 +30,7 @@ def main(argv=None):
     run = sub.add_parser("run")
     run.add_argument("--simuler", action="store_true", help="read only, send nothing, persist nothing")
     run.add_argument("--jours", type=int, default=7)
+    run.add_argument("--heures", type=float, default=None, help="simulation window in hours (overrides --jours)")
     run.add_argument("--sortie", default=None, help="JSONL file of the events a simulation would have produced")
     run.add_argument("--site-dir", default=None)
     run.add_argument("--etat", default=None, help="state directory (default /var/lib/omni-dlp)")
@@ -61,7 +62,7 @@ def main(argv=None):
         return 0
     if args.simuler:
         sink = args.sortie or os.path.join(tempfile.gettempdir(), "omni-dlp-simulation.jsonl")
-        engine.simulate(days=args.jours, site_dir=args.site_dir, url=args.opensearch, sink=sink)
+        engine.simulate(days=(args.heures / 24.0) if args.heures else args.jours, site_dir=args.site_dir, url=args.opensearch, sink=sink)
         print(json.dumps({"events_file": "written", "mode": "simulation"}))
         return 0
     return engine.run_once(site_dir=args.site_dir, state_dir=args.etat, url=args.opensearch, gelf_url=args.gelf)

@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .common import SOURCE_INDICES, index_ts, parse_ts
+from .common import DHCP_TABLE, SOURCE_INDICES, index_ts, parse_ts
 
 DEFAULT_GELF_URL = "http://127.0.0.1:12236/gelf"
 FILE_FIELDS = ["timestamp", "gl2_receive_timestamp", "user", "source", "event_id", "event_category", "file_path", "file_share",
@@ -25,6 +25,18 @@ M365_FIELDS = ["timestamp", "gl2_receive_timestamp", "user", "upn", "src_ip", "e
                "m365_target_name", "m365_target_type", "m365_target_external", "m365_sharing_id", "m365_permission",
                "m365_client_kind", "m365_item_count", "external_share"]
 M365_CLASSES = ["file_access", "download", "sync", "share", "delete", "ai_interaction"]
+# Firewall: every query is bounded in time and filtered on the catalogue domains, the catalogue applications or the GenAI
+# category. `sentbyte` is a keyword in the index: `bytes_sent` (integer) is read first and the keyword converted.
+NETWORK_FIELDS = ["timestamp", "gl2_receive_timestamp", "subtype", "app", "appcat", "hostname", "sni", "qname", "src_ip",
+                  "bytes_sent", "sentbyte"]
+NETWORK_HOST_FIELDS = ("hostname", "sni", "qname")
+ENDPOINT_FIELDS = ["timestamp", "gl2_receive_timestamp", "user", "host", "event_id", "account_class", "process_name",
+                   "winlogbeat_winlog_computer_name", "winlogbeat_winlog_event_data_QueryName",
+                   "winlogbeat_winlog_event_data_QueryStatus", "winlogbeat_winlog_event_data_Image",
+                   "winlogbeat_winlog_event_data_User"]
+LOGON_FIELDS = ["timestamp", "gl2_receive_timestamp", "user", "host", "account_class", "winlogbeat_winlog_computer_name",
+                "winlogbeat_winlog_event_data_LogonType"]
+QUERY_TYPES = ("ai", "personal_cloud", "file_sharing")
 
 
 class SearchError(RuntimeError):
@@ -48,8 +60,33 @@ class OpenSearchReader:
             raise SearchError(type(exc).__name__) from None
 
     @staticmethod
-    def query(source, since, until):
+    def domain_clauses(destinations, fields, types=QUERY_TYPES):
+        """Filter clauses on the catalogue domains (exact and suffix), case-insensitive, for the given index fields."""
+        exact, suffix, _ = destinations.terms(types)
+        clauses = []
+        for field in fields:
+            clauses += [{"term": {field: {"value": d, "case_insensitive": True}}} for d in exact + suffix]
+            clauses += [{"wildcard": {field: {"value": "*." + d, "case_insensitive": True}}} for d in suffix]
+        return clauses
+
+    @staticmethod
+    def query(source, since, until, destinations=None):
         window = {"range": {"gl2_receive_timestamp": {"gt": index_ts(since), "lte": index_ts(until)}}}
+        if source == "network":
+            should = ([{"term": {"appcat": {"value": "GenAI", "case_insensitive": True}}}]
+                      + (OpenSearchReader.domain_clauses(destinations, NETWORK_HOST_FIELDS) if destinations else []))
+            apps = destinations.terms(QUERY_TYPES)[2] if destinations else []
+            if apps:
+                should.append({"terms": {"app": apps}})
+            return {"bool": {"filter": [window], "should": should, "minimum_should_match": 1}}
+        if source == "endpoint":
+            should = OpenSearchReader.domain_clauses(destinations, ["winlogbeat_winlog_event_data_QueryName"]) if destinations else []
+            return {"bool": {"filter": [window, {"term": {"event_id": "22"}}], "should": should or [{"match_none": {}}],
+                             "minimum_should_match": 1}}
+        if source == "logon":
+            return {"bool": {"filter": [window, {"term": {"event_id": "4624"}},
+                                        {"terms": {"winlogbeat_winlog_event_data_LogonType": ["2", "10", "11"]}},
+                                        {"term": {"account_class": "user"}}]}}
         if source in ("windows_security", "windows_other"):
             return {"bool": {"filter": [window, {"term": {"event_category": "acces_fichier"}},
                                         {"terms": {"event_id": ["4663", "4660", "4670"]}}],
@@ -60,12 +97,16 @@ class OpenSearchReader:
         return {"bool": {"filter": [window, {"term": {"m365_type": "activity"}},
                                     {"terms": {"m365_activity_class": M365_CLASSES}}]}}
 
-    def fetch(self, source, since, until, page=2000, limit=200000):
-        """Yield source dicts (with `_doc_id` and `_recv`) in receive order."""
-        fields = FILE_FIELDS if source != "m365" else M365_FIELDS
+    def fetch(self, source, since, until, page=2000, limit=200000, destinations=None):
+        """Yield source dicts (with `_doc_id` and `_recv`) in receive order. The firewall and endpoint sources need the
+        destination catalogue: without it nothing is read (an unfiltered scan of those indices is never issued)."""
+        if source in ("network", "endpoint") and (destinations is None or not destinations.services):
+            return
+        fields = {"m365": M365_FIELDS, "network": NETWORK_FIELDS, "endpoint": ENDPOINT_FIELDS,
+                  "logon": LOGON_FIELDS}.get(source, FILE_FIELDS)
         after, total = None, 0
         while total < limit:
-            body = {"size": page, "_source": fields, "query": self.query(source, since, until),
+            body = {"size": page, "_source": fields, "query": self.query(source, since, until, destinations),
                     "sort": [{"gl2_receive_timestamp": "asc"}] + ([{"_id": "asc"}] if self.tiebreak else [])}
             if after:
                 body["search_after"] = after
@@ -86,6 +127,15 @@ class OpenSearchReader:
             if len(hits) < page:
                 return
             after = hits[-1].get("sort")
+
+
+def read_dhcp_table(path=None):
+    """Text of the address -> host lookup table (read only); empty when the file is absent or unreadable."""
+    try:
+        with open(path or DHCP_TABLE, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read(4 * 1024 * 1024)
+    except OSError:
+        return ""
 
 
 class GelfSender:
