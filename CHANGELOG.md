@@ -75,6 +75,7 @@ compatibility, and repository with documentation.
   examples.
 
 ### Fixed
+- Endpoint kit: `windows/winlogbeat.yml` collects the diagnostic channels the endpoint performance and network dashboards expect (boot performance, application crashes, wired/Wi-Fi link and network profile changes, DHCP lease failures).
 - Microsoft 365 detections never fired: audit records arrive 30 to 100 minutes late, after the 15 or 30 minute window had been searched. `87-m365-late-arrival.sh` widens the event-time window and evaluates each record once, by arrival time.
 - Integrity chain: the off-host copy mount now runs outside the unit sandbox (`ExecStartPost=+`); the system call filter had been killing `mount` since the hardening.
 - FortiGate: fixed IP addresses get a host name from a site table (`56-static-hosts.sh`, lookup `omni-static-hosts`), after the DHCP table.
