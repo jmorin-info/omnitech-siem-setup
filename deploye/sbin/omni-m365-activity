@@ -115,6 +115,15 @@ def save_state(st):
     with open(tmp, "w") as f: json.dump(st, f)
     os.replace(tmp, STATE_FILE)
 
+# Microsoft livre un meme enregistrement (meme Id) dans plusieurs blocs de contenu : constate le
+# 18/12/2026, 3 a 4 copies en moyenne, jusqu'a 9. Les blocs deja lus ne suffisent donc pas : chaque Id
+# envoye est garde RECORD_TTL secondes et un Id deja envoye est ignore.
+RECORD_TTL = 48 * 3600
+STATS = {"doublons": 0}
+def prune_records(records, now_ts):
+    """Ids envoyes depuis moins de RECORD_TTL secondes (les plus anciens sont oublies)."""
+    if not isinstance(records, dict): return {}
+    return {k: v for k, v in records.items() if isinstance(v, (int, float)) and now_ts - v < RECORD_TTL}
 def epoch(iso):
     """Horodatage UTC. L'API renvoie CreationTime en UTC SANS suffixe : une date naive est donc UTC
     (pas l'heure locale du serveur, sinon 1 a 2 h de decalage)."""
@@ -323,6 +332,7 @@ def main():
     tok = token()
     ensure_subscriptions(tok)
     st = load_state(); seen = dict.fromkeys(st.get("seen", [])); sent = 0  # dict : ordre d'insertion conserve
+    records = prune_records(st.get("records", {}), datetime.now(timezone.utc).timestamp())
     now = datetime.now(timezone.utc)
     end = now.strftime("%Y-%m-%dT%H:%M:%S")
     try:
@@ -349,26 +359,31 @@ def main():
                         log(f"blob KO: {e}"); continue  # pas marque vu : repris au prochain passage (overlap 30 min)
                     if not isinstance(events, list):
                         log("blob KO: contenu inattendu"); continue
-                    sent += send_events(events)
+                    sent += send_events(events, records)
                     seen[cid] = None  # marque vu seulement apres lecture et envoi
                 url = nxt
             st[ct] = end
     finally:
         st["seen"] = list(seen)
+        st["records"] = records
         save_state(st)
-    log(f"OK - {sent} evenement(s) d'activite envoye(s)")
-def send_events(events):
+    log(f"OK - {sent} evenement(s) d'activite envoye(s), {STATS['doublons']} doublon(s) ignore(s)")
+def send_events(events, records=None):
     """Envoie un blob ; un enregistrement mal forme est ignore (type d'erreur et Id journalises),
     3 echecs GELF consecutifs interrompent tout (GelfDown)."""
     sent = fails = 0
     for ev in events:
         if not isinstance(ev, dict) or not ev.get("CreationTime"): continue
+        rid = ev.get("Id") if records is not None else None
+        if rid and rid in records:
+            STATS["doublons"] += 1; continue
         try:
             msg = build_message(ev)
         except Exception as e:
             log(f"event KO {ev.get('Id')}: {type(e).__name__}"); continue
         try:
             gelf(msg); sent += 1; fails = 0
+            if rid: records[rid] = datetime.now(timezone.utc).timestamp()  # marque seulement apres envoi
         except Exception as e:
             fails += 1; log(f"gelf KO: {e}")
             if fails >= 3: raise GelfDown("Graylog injoignable (3 echecs consecutifs)")
