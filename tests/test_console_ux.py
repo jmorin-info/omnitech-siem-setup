@@ -42,7 +42,7 @@ def test_heavy_libraries_survive_a_shell_version_bump():
 
 
 def test_light_theme_small_text_and_badge_meet_aa():
-    html = read("index.html")
+    html = read("app-base.css")  # the base stylesheet was moved out of index.html (refonte lot 0)
     light = re.search(r"html\[data-theme=light\]\{([^}]*)\}", html).group(1)
     dim = re.search(r"--dim:(#[0-9a-f]{6})", light).group(1)
     for bg in ("#f4f6fa", "#f7f9fc", "#ffffff"):
