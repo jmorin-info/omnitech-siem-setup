@@ -3321,10 +3321,10 @@ APPEARANCE_SUBTITLE_DEFAULT = "OMNITECH SECURITY"
 _APPEARANCE_LOGO_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 # Valeurs d'origine = celles de mobile/soc/app-professional.css (:root et html[data-theme=light]).
 APPEARANCE_DEFAULTS = {
-    "dark": {"pro-accent": "#447ce2", "cy": "#87b4ff", "bg": "#0c1220", "card": "#151f30",
-             "fg": "#eaf0f8", "mut": "#b0bed2", "pro-sidebar": "#101a2c"},
-    "light": {"pro-accent": "#285eb8", "cy": "#2859ad", "bg": "#f1f4f9", "card": "#ffffff",
-              "fg": "#182740", "mut": "#53647b", "pro-sidebar": "#15253f"},
+    "dark": {"pro-accent": "#2f64d0", "cy": "#7aa7ff", "bg": "#0b111d", "card": "#121a29",
+             "fg": "#e8eef7", "mut": "#b6c3d6", "pro-sidebar": "#101a2c"},
+    "light": {"pro-accent": "#1f55c0", "cy": "#1f55c0", "bg": "#f2f5fa", "card": "#ffffff",
+              "fg": "#131e32", "mut": "#46566f", "pro-sidebar": "#15253f"},
 }
 APPEARANCE_LABELS = {
     "pro-accent": "Accent principal (boutons, éléments actifs)", "cy": "Accent du texte (liens, valeurs mises en avant)",
