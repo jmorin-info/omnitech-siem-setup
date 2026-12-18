@@ -1,0 +1,428 @@
+/* OMNI SOC : jetons de design et composants communs (refonte du 18/12/2026, lot 1).
+ *
+ * Ce fichier est chargé AVANT app-base.css et app-professional.css. Il ne définit que des noms NOUVEAUX
+ * (--surface, --text, --sev-*, --chart-*, --sp-*, --fs-*, --r-*, --sh-*, classes .ui-*) : aucun ne peut donc
+ * être écrasé par les anciennes feuilles. Les sept couleurs personnalisables par l'administrateur
+ * (--bg, --card, --fg, --mut, --cy, --pro-accent, --pro-sidebar) restent définies dans le premier bloc
+ * :root et le premier bloc html[data-theme=light] de app-professional.css, car elles doivent rester égales
+ * à APPEARANCE_DEFAULTS de l'API ; ici elles sont reprises par var(), si bien qu'une couleur choisie dans
+ * Administration > Apparence se répercute sur tous les jetons ci-dessous.
+ *
+ * Règles d'emploi : voir Realisation-lot1.md (guide des jetons et des classes). Aucune ressource externe,
+ * aucune police à télécharger, thème par html[data-theme=light|dark] (mécanisme existant).
+ * Seuils d'écran à utiliser partout : 640, 960 et 1280 px.
+ */
+
+/* ===================================================================== */
+/* 1. Jetons communs aux deux thèmes (typographie, espacement, formes)    */
+/* ===================================================================== */
+:root {
+  --font-sans: system-ui, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace;
+  --mono: var(--font-mono);                 /* ancien nom, utilisé sans définition par la feuille de base */
+
+  /* échelle typographique : 12 px est le plancher, 14 px le corps */
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px;
+  --fs-xl: 18px; --fs-2xl: 22px; --fs-3xl: 28px; --fs-kpi: 36px;
+  --fw-regular: 400; --fw-semi: 600; --fw-bold: 700;
+  --lh-tight: 1.25; --lh-body: 1.5; --lh-table: 1.4;
+  --ls-caps: .04em;                          /* seulement pour les étiquettes en capitales de 12 px */
+
+  /* espacement (pas de 4 px) */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-7: 32px; --sp-8: 48px;
+
+  /* rayons */
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-pill: 999px;
+
+  /* hauteur des contrôles : 36 px au poste, 44 px au doigt */
+  --ctl-h: 36px;
+
+  /* plans (au-dessus du contenu) */
+  --z-drawer: 40; --z-tip: 60;
+
+  --focus-ring: 2px solid var(--accent);
+  --focus-offset: 2px;
+}
+@media (pointer: coarse) { :root { --ctl-h: 44px; } }
+
+/* ===================================================================== */
+/* 2. Couleurs sémantiques : thème sombre (défaut)                        */
+/* ===================================================================== */
+:root {
+  /* surfaces et traits (repris des sept clés personnalisables quand elles existent) */
+  --page: var(--bg);
+  --surface: var(--card);
+  --surface-raised: var(--card2);
+  --surface-sunken: #0d1421;                 /* champs de saisie */
+  --border: var(--bd);                       /* séparateur décoratif */
+  --border-strong: #5b6d89;                  /* champs, cases, boutons : 3,3:1 sur la surface */
+  --scrim: rgba(3, 8, 18, .62);
+
+  /* texte : contrastes sur la surface 14,9 / 9,8 / 7,3 */
+  --text: var(--fg);
+  --text-2: var(--mut);
+  --text-3: var(--dim);
+
+  /* accent */
+  --accent: var(--cy);                       /* lien, focus, texte d'accent */
+  --accent-solid: var(--pro-accent);         /* fond d'un bouton plein */
+  --on-accent: #ffffff;                      /* texte sur --accent-solid : 5,45:1 */
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface));
+
+  /* statuts (autres que la gravité) */
+  --ok: #4cd1a0;
+  --warn: #f0c14d;
+
+  /* gravité : cinq niveaux identiques sur toutes les pages. Texte sur la surface / sur la teinte. */
+  --sev-tint: 16%;
+  --sev-critical: #ff7b86;                   /* 6,99 / 5,42 */
+  --sev-high: #ffa64d;                       /* 8,97 / 6,63 */
+  --sev-medium: #8fb6ff;                     /* 8,55 / 6,22 */
+  --sev-low: #4fd0c0;                        /* 9,22 / 6,65 */
+  --sev-info: #8f9bb0;                       /* 6,21 / 4,79 : gris, contour pointillé */
+  --on-sev-solid: #0b111d;                   /* texte sur un fond plein de gravité (6,7 à 10:1) */
+
+  /* palette de graphiques : ordre fixe, étiquette directe obligatoire, « Autres » en gris */
+  --chart-1: #5b9bff; --chart-2: #ffa64d; --chart-3: #3fd6a0; --chart-4: #f0e060; --chart-5: #f2a0d0;
+  --chart-other: #8f9bb0;
+  --chart-grid: var(--border);
+  --chart-axis: var(--text-3);
+
+  /* ombres */
+  --sh-1: 0 1px 2px #0006;
+  --sh-2: 0 8px 24px -8px #0009;
+  --sh-3: 0 24px 64px -16px #000b;
+}
+
+/* ===================================================================== */
+/* 3. Couleurs sémantiques : thème clair                                  */
+/* ===================================================================== */
+html[data-theme=light] {
+  --surface-sunken: #eaeff6;
+  --border-strong: #738299;                  /* 3,9:1 sur la surface */
+  --scrim: rgba(19, 30, 50, .42);
+
+  --on-accent: #ffffff;                      /* 6,73:1 */
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, var(--surface));
+
+  --ok: #0b7a57;
+  --warn: #8a6400;
+
+  --sev-tint: 8%;
+  --sev-critical: #b4232f;                   /* 6,52 / 5,5 */
+  --sev-high: #a85a00;                       /* 5,09 / 4,6 */
+  --sev-medium: #2a55c4;                     /* 6,57 / 5,7 */
+  --sev-low: #0c7a6a;                        /* 5,24 / 4,6 */
+  --sev-info: #566680;                       /* 5,82 / 5,1 */
+  --on-sev-solid: #ffffff;
+
+  --chart-1: #1f5fbf; --chart-2: #c46200; --chart-3: #00806a; --chart-4: #b5427f; --chart-5: #5d6b80;
+  --chart-other: #5d6b80;                    /* au-delà de 4 séries en clair : « Autres » + tableau de données */
+
+  --sh-1: 0 1px 2px #1b2a4414;
+  --sh-2: 0 8px 24px -8px #1b2a4426;
+  --sh-3: 0 24px 64px -16px #1b2a4438;
+}
+
+/* Fonds teintés de gravité, valables pour les deux thèmes (la part de teinte vient de --sev-tint). */
+:root {
+  --sev-critical-bg: color-mix(in srgb, var(--sev-critical) var(--sev-tint), var(--surface));
+  --sev-high-bg:     color-mix(in srgb, var(--sev-high)     var(--sev-tint), var(--surface));
+  --sev-medium-bg:   color-mix(in srgb, var(--sev-medium)   var(--sev-tint), var(--surface));
+  --sev-low-bg:      color-mix(in srgb, var(--sev-low)      var(--sev-tint), var(--surface));
+  --sev-info-bg:     color-mix(in srgb, var(--sev-info)     var(--sev-tint), var(--surface));
+  --ok-bg:   color-mix(in srgb, var(--ok)   var(--sev-tint), var(--surface));
+  --warn-bg: color-mix(in srgb, var(--warn) var(--sev-tint), var(--surface));
+}
+
+/* ===================================================================== */
+/* 4. Utilitaires de texte                                                */
+/* ===================================================================== */
+.ui-mono { font-family: var(--font-mono); }
+.ui-num { font-variant-numeric: tabular-nums; }
+.ui-muted { color: var(--text-2); }
+.ui-nowrap { white-space: nowrap; }
+.ui-path { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; word-break: break-word; }
+.ui-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+
+/* ===================================================================== */
+/* 5. Boutons : principal / neutre / danger                               */
+/* ===================================================================== */
+.ui-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  min-height: var(--ctl-h); padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--surface-raised); color: var(--text);
+  font: var(--fw-semi) var(--fs-sm)/var(--lh-tight) var(--font-sans);
+  text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+.ui-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.ui-btn--primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
+.ui-btn--primary:hover { background: var(--accent-solid); border-color: var(--accent-solid); filter: brightness(1.12); }
+.ui-btn--danger { background: var(--sev-critical); border-color: var(--sev-critical); color: var(--on-sev-solid); }
+.ui-btn--danger:hover { background: var(--sev-critical); border-color: var(--sev-critical); filter: brightness(1.1); }
+.ui-btn--sm { min-height: 30px; padding: 2px var(--sp-2); font-size: var(--fs-xs); }
+.ui-btn--icon { min-width: var(--ctl-h); padding-left: var(--sp-2); padding-right: var(--sp-2); }
+.ui-btn:disabled, .ui-btn[aria-disabled=true] { opacity: .5; cursor: not-allowed; filter: none; pointer-events: none; }
+.ui-btn[aria-busy=true] { cursor: progress; opacity: .8; }
+.ui-btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.ui-btn-row--end { justify-content: flex-end; }
+
+/* champs de saisie : bordure à 3:1 (WCAG 1.4.11) */
+.ui-input, .ui-select, .ui-textarea {
+  width: 100%; min-height: var(--ctl-h); padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--surface-sunken); color: var(--text);
+  font: var(--fw-regular) var(--fs-sm)/var(--lh-body) var(--font-sans);
+}
+.ui-textarea { min-height: 88px; resize: vertical; }
+.ui-input::placeholder, .ui-textarea::placeholder { color: var(--text-3); }
+.ui-input:focus, .ui-select:focus, .ui-textarea:focus { border-color: var(--accent); }
+.ui-input[aria-invalid=true], .ui-select[aria-invalid=true], .ui-textarea[aria-invalid=true] { border-color: var(--sev-critical); }
+
+/* commutateur segmenté (période, vue) : boutons avec aria-pressed */
+.ui-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-sm); overflow: hidden; background: var(--surface-raised); }
+.ui-seg > button {
+  min-height: calc(var(--ctl-h) - 2px); padding: 0 var(--sp-3); border: 0; border-left: 1px solid var(--border);
+  background: transparent; color: var(--text-2); font: var(--fw-semi) var(--fs-sm)/1 var(--font-sans); cursor: pointer;
+}
+.ui-seg > button:first-child { border-left: 0; }
+.ui-seg > button:hover { color: var(--text); background: var(--accent-soft); }
+.ui-seg > button[aria-pressed=true] { background: var(--accent-solid); color: var(--on-accent); }
+
+/* ===================================================================== */
+/* 6. Pastilles de gravité et d'état                                      */
+/* ===================================================================== */
+/* Gravité : jamais la couleur seule. Texte court (CRIT, HAUT, MOY, BAS, INFO) + pictogramme à 4 / 3 / 2 / 1 barres,
+   0 barre pleine et contour pointillé pour « info ». */
+.ui-sev {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 2px var(--sp-2); border: 1px solid; border-radius: var(--r-sm);
+  font: var(--fw-bold) var(--fs-xs)/1.3 var(--font-sans); letter-spacing: var(--ls-caps); text-transform: uppercase; white-space: nowrap;
+  color: var(--sev-critical); background: var(--sev-critical-bg); border-color: color-mix(in srgb, var(--sev-critical) 45%, transparent);
+  --b1: currentColor; --b2: currentColor; --b3: currentColor; --b4: currentColor;
+}
+.ui-sev::before {
+  content: ""; flex: none; width: 11px; height: 10px;
+  background:
+    linear-gradient(var(--b4), var(--b4)) 9px 100% / 2px 10px no-repeat,
+    linear-gradient(var(--b3), var(--b3)) 6px 100% / 2px 8px no-repeat,
+    linear-gradient(var(--b2), var(--b2)) 3px 100% / 2px 6px no-repeat,
+    linear-gradient(var(--b1), var(--b1)) 0 100% / 2px 4px no-repeat;
+}
+.ui-sev--high { color: var(--sev-high); background: var(--sev-high-bg); border-color: color-mix(in srgb, var(--sev-high) 45%, transparent); --b4: color-mix(in srgb, currentColor 28%, transparent); }
+.ui-sev--medium { color: var(--sev-medium); background: var(--sev-medium-bg); border-color: color-mix(in srgb, var(--sev-medium) 45%, transparent); --b3: color-mix(in srgb, currentColor 28%, transparent); --b4: color-mix(in srgb, currentColor 28%, transparent); }
+.ui-sev--low { color: var(--sev-low); background: var(--sev-low-bg); border-color: color-mix(in srgb, var(--sev-low) 45%, transparent); --b2: color-mix(in srgb, currentColor 28%, transparent); --b3: color-mix(in srgb, currentColor 28%, transparent); --b4: color-mix(in srgb, currentColor 28%, transparent); }
+.ui-sev--info {
+  color: var(--sev-info); background: var(--sev-info-bg); border-style: dashed; border-color: var(--sev-info);
+  --b1: color-mix(in srgb, currentColor 28%, transparent); --b2: var(--b1); --b3: var(--b1); --b4: var(--b1);
+}
+.ui-sev--critical { color: var(--sev-critical); }
+
+/* État (pastille ronde + libellé) : ok, avertissement, danger, information, inactif */
+.ui-pill {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 2px var(--sp-2); border: 1px solid var(--border-strong); border-radius: var(--r-pill);
+  background: var(--surface-raised); color: var(--text-2);
+  font: var(--fw-semi) var(--fs-xs)/1.3 var(--font-sans); white-space: nowrap;
+}
+.ui-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.ui-pill--ok     { color: var(--ok);           background: var(--ok-bg);           border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.ui-pill--warn   { color: var(--warn);         background: var(--warn-bg);         border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.ui-pill--danger { color: var(--sev-critical); background: var(--sev-critical-bg); border-color: color-mix(in srgb, var(--sev-critical) 45%, transparent); }
+.ui-pill--info   { color: var(--sev-medium);   background: var(--sev-medium-bg);   border-color: color-mix(in srgb, var(--sev-medium) 45%, transparent); }
+.ui-pill--idle   { color: var(--text-3); }
+.ui-pill--idle::before { background: transparent; border: 2px solid currentColor; }
+
+/* Compteur plein (menu, onglets) : texte --on-sev-solid sur le fond de gravité */
+.ui-count {
+  display: inline-block; min-width: 20px; padding: 0 6px; border-radius: var(--r-pill);
+  background: var(--sev-critical); color: var(--on-sev-solid);
+  font: var(--fw-bold) var(--fs-xs)/20px var(--font-sans); text-align: center; font-variant-numeric: tabular-nums;
+}
+.ui-count--high { background: var(--sev-high); } .ui-count--medium { background: var(--sev-medium); }
+.ui-count--low { background: var(--sev-low); } .ui-count--info { background: var(--sev-info); }
+.ui-count--accent { background: var(--accent-solid); color: var(--on-accent); }
+
+/* Encart d'information (une phrase) : info, avertissement, danger */
+.ui-note {
+  display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border); border-left: 4px solid var(--sev-info); border-radius: var(--r-md);
+  background: var(--surface-raised); color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-body);
+}
+.ui-note--info { border-left-color: var(--sev-medium); }
+.ui-note--warn { border-left-color: var(--warn); background: var(--warn-bg); }
+.ui-note--danger { border-left-color: var(--sev-critical); background: var(--sev-critical-bg); }
+
+/* ===================================================================== */
+/* 7. Info-bulle (survol et focus clavier, sans script)                   */
+/* ===================================================================== */
+/* <span class="ui-tip" tabindex="0" role="img" aria-label="Explication" data-tip="Explication">i</span> */
+.ui-tip {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 18px; height: 18px; border: 1px solid var(--border-strong); border-radius: 50%;
+  color: var(--text-2); font: var(--fw-bold) var(--fs-xs)/1 var(--font-sans); cursor: help; text-transform: none; letter-spacing: 0;
+}
+.ui-tip::after {
+  content: attr(data-tip); position: absolute; z-index: var(--z-tip); bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(280px, 80vw); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-raised); color: var(--text); box-shadow: var(--sh-2);
+  font: var(--fw-regular) var(--fs-sm)/1.4 var(--font-sans); text-align: left; white-space: normal;
+  opacity: 0; visibility: hidden; pointer-events: none;
+}
+.ui-tip:hover::after, .ui-tip:focus-visible::after { opacity: 1; visibility: visible; }
+.ui-tip--end::after { left: auto; right: 0; transform: none; }      /* bord droit de l'écran */
+.ui-tip--start::after { left: 0; transform: none; }                 /* bord gauche de l'écran */
+
+/* ===================================================================== */
+/* 8. Carte (panneau) et carte de chiffre                                 */
+/* ===================================================================== */
+.ui-card { padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--sh-1); min-width: 0; }
+.ui-card__title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin: 0 0 var(--sp-3); font: var(--fw-semi) var(--fs-md)/var(--lh-tight) var(--font-sans); color: var(--text); }
+
+/* Carte de chiffre : libellé exact, valeur, période affichée, info-bulle d'explication, sous-texte */
+.ui-stat {
+  display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; padding: var(--sp-4);
+  border: 1px solid var(--border); border-top: 3px solid var(--ui-accent, var(--border)); border-radius: var(--r-md);
+  background: var(--surface); box-shadow: var(--sh-1);
+}
+.ui-stat--critical { --ui-accent: var(--sev-critical); } .ui-stat--high { --ui-accent: var(--sev-high); }
+.ui-stat--medium { --ui-accent: var(--sev-medium); } .ui-stat--low { --ui-accent: var(--sev-low); }
+.ui-stat--info { --ui-accent: var(--sev-info); } .ui-stat--ok { --ui-accent: var(--ok); } .ui-stat--accent { --ui-accent: var(--accent); }
+.ui-stat__head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.ui-stat__label { flex: 1; min-width: 0; color: var(--text-2); font: var(--fw-semi) var(--fs-sm)/var(--lh-tight) var(--font-sans); overflow-wrap: anywhere; }
+.ui-stat__value { color: var(--text); font: var(--fw-bold) var(--fs-kpi)/1.1 var(--font-sans); font-variant-numeric: tabular-nums; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.ui-stat__unit { margin-left: var(--sp-1); color: var(--text-2); font: var(--fw-semi) var(--fs-sm)/1 var(--font-sans); letter-spacing: 0; }
+.ui-stat__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); color: var(--text-3); font-size: var(--fs-xs); }
+.ui-stat__period { display: inline-flex; padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface-raised); color: var(--text-2); font-weight: var(--fw-semi); }
+.ui-stat__sub { color: var(--text-3); font-size: var(--fs-xs); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.ui-stat--empty .ui-stat__value { color: var(--text-3); }            /* « non mesurable » : valeur atténuée */
+
+/* Grille de cartes sans carte orpheline : les cartes se répartissent sur la ligne et celles de la dernière
+   ligne s'étirent. Largeur minimale d'une carte : --ui-min (défaut 200 px). 5 et 6 cartes se rangent en
+   5 / 3+3 sur grand écran au lieu de 4+1 / 4+2. */
+.ui-grid { --ui-gap: var(--sp-4); display: flex; flex-wrap: wrap; gap: var(--ui-gap); margin-bottom: var(--sp-5); }
+.ui-grid > * { flex: 1 1 var(--ui-min, 200px); min-width: 0; }
+.ui-grid--wide { --ui-min: 300px; }
+@media (min-width: 960px) {
+  .ui-grid:has(> :nth-child(5):last-child) > * { flex-basis: calc((100% - 4 * var(--ui-gap)) / 5); }
+  .ui-grid:has(> :nth-child(6):last-child) > * { flex-basis: calc((100% - 2 * var(--ui-gap)) / 3); }
+  .ui-grid:has(> :nth-child(9):last-child) > * { flex-basis: calc((100% - 2 * var(--ui-gap)) / 3); }
+}
+@media (max-width: 640px) { .ui-grid { --ui-gap: var(--sp-3); } .ui-grid > * { flex-basis: calc((100% - var(--ui-gap)) / 2); } }
+
+/* ===================================================================== */
+/* 9. Tableau : en-tête collant, coupure des chemins, densité             */
+/* ===================================================================== */
+.ui-tablewrap { position: relative; overflow: auto; max-height: var(--ui-table-max, 70vh); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.ui-table {
+  --ui-cell-y: 10px; --ui-cell-x: 12px;                               /* densité normale : ligne de 40 px */
+  width: 100%; border-collapse: separate; border-spacing: 0; color: var(--text);
+  font: var(--fw-regular) var(--fs-sm)/var(--lh-table) var(--font-sans); font-variant-numeric: tabular-nums;
+}
+.ui-table--comfortable { --ui-cell-y: 12px; --ui-cell-x: 16px; }
+.ui-table--compact, body.compact .ui-table { --ui-cell-y: 7px; --ui-cell-x: 12px; }
+.ui-table th {
+  position: sticky; top: 0; z-index: 1; padding: var(--ui-cell-y) var(--ui-cell-x); text-align: left; white-space: nowrap;
+  border-bottom: 1px solid var(--border-strong); background: var(--surface-raised); color: var(--text-2);
+  font-size: var(--fs-xs); font-weight: var(--fw-semi);
+}
+.ui-table td { padding: var(--ui-cell-y) var(--ui-cell-x); vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: break-word; }
+.ui-table tbody tr:last-child td { border-bottom: 0; }
+.ui-table tbody tr:hover td { background: var(--accent-soft); }
+.ui-table tbody tr[tabindex], .ui-table tbody tr[data-open] { cursor: pointer; }
+.ui-table tbody tr[aria-selected=true] td, .ui-table tbody tr.is-selected td { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.ui-table .ui-cell-path { min-width: 14ch; font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; word-break: break-word; }   /* titre complet : attribut title */
+.ui-table .ui-cell-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui-table .ui-cell-time { white-space: nowrap; }
+.ui-table .ui-cell-actions { text-align: right; white-space: nowrap; }
+.ui-table .ui-cell-wrap { min-width: 16ch; }
+.ui-table-caption { margin: 0 0 var(--sp-2); color: var(--text-2); font-size: var(--fs-xs); }      /* « top 50 sur 1 240 », âge des données */
+
+/* sous 640 px : une carte par ligne, libellé de colonne pris dans data-label */
+@media (max-width: 640px) {
+  .ui-table--cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .ui-table--cards, .ui-table--cards tbody, .ui-table--cards tr, .ui-table--cards td { display: block; width: 100%; }
+  .ui-table--cards tbody tr { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); }
+  .ui-table--cards td { display: flex; gap: var(--sp-3); justify-content: space-between; padding: var(--sp-1) 0; border: 0; }
+  .ui-table--cards td::before { content: attr(data-label); flex: 0 0 34%; color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-semi); }
+  .ui-table--cards .ui-cell-num, .ui-table--cards .ui-cell-actions { text-align: left; }
+}
+
+/* ===================================================================== */
+/* 10. Tiroir de détail (une couche à la fois : Échap ferme la plus haute) */
+/* ===================================================================== */
+/* <div class="ui-scrim"></div>
+   <aside class="ui-drawer" role="dialog" aria-modal="true" aria-labelledby="...">
+     <header class="ui-drawer__head"> [bouton Retour] <h2 class="ui-drawer__title">…</h2> [bouton Fermer] </header>
+     <div class="ui-drawer__body"> <section class="ui-drawer__section">…</section> </div>
+     <footer class="ui-drawer__foot">…</footer>
+   </aside>
+   Un second tiroir ouvert par-dessus le premier porte .ui-drawer--nested (et son propre .ui-scrim--nested). */
+.ui-scrim { position: fixed; inset: 0; z-index: var(--z-drawer); background: var(--scrim); }
+.ui-scrim--nested { z-index: calc(var(--z-drawer) + 2); }
+.ui-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: calc(var(--z-drawer) + 1);
+  display: flex; flex-direction: column; width: min(560px, 100vw);
+  border-left: 1px solid var(--border); background: var(--surface); color: var(--text); box-shadow: var(--sh-3);
+  animation: ui-slide-in .2s ease-out;
+}
+.ui-drawer[hidden], .ui-scrim[hidden] { display: none; }
+.ui-drawer--wide { width: min(840px, 100vw); }
+.ui-drawer--nested { z-index: calc(var(--z-drawer) + 3); width: min(520px, 100vw); }
+.ui-drawer__head { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface-raised); }
+.ui-drawer__title { flex: 1; min-width: 0; margin: 0; font: var(--fw-semi) var(--fs-lg)/var(--lh-tight) var(--font-sans); overflow-wrap: anywhere; }
+.ui-drawer__subtitle { margin-top: var(--sp-1); color: var(--text-2); font: var(--fw-regular) var(--fs-sm)/var(--lh-body) var(--font-sans); }
+.ui-drawer__body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--sp-4); }
+.ui-drawer__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface-raised); }
+.ui-drawer__section { margin: 0 0 var(--sp-5); }
+.ui-drawer__section > h3 { margin: 0 0 var(--sp-2); color: var(--text-2); font: var(--fw-semi) var(--fs-xs)/var(--lh-tight) var(--font-sans); letter-spacing: var(--ls-caps); text-transform: uppercase; }
+@keyframes ui-slide-in { from { transform: translateX(24px); opacity: 0; } }
+@media (max-width: 640px) { .ui-drawer, .ui-drawer--wide, .ui-drawer--nested { width: 100vw; border-left: 0; } }
+
+/* paires libellé / valeur et chronologie, utilisées dans le tiroir */
+.ui-kv { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); margin: 0; font-size: var(--fs-sm); line-height: var(--lh-body); }
+.ui-kv dt { color: var(--text-2); font-weight: var(--fw-semi); }
+.ui-kv dd { margin: 0; overflow-wrap: anywhere; }
+.ui-timeline { margin: 0; padding: 0 0 0 var(--sp-4); list-style: none; border-left: 2px solid var(--border); }
+.ui-timeline > li { position: relative; padding: 0 0 var(--sp-3) var(--sp-3); font-size: var(--fs-sm); line-height: var(--lh-body); }
+.ui-timeline > li::before { content: ""; position: absolute; left: -23px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--ui-dot, var(--sev-info)); box-shadow: 0 0 0 3px var(--surface); }
+.ui-timeline > li time { display: block; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+
+/* ===================================================================== */
+/* 11. États : vide, chargement, erreur (deux thèmes)                     */
+/* ===================================================================== */
+/* Le texte « Chargement… » doit rester reconnu par LOAD_RE (app-v3.js) : garde-fou de 30 s. */
+.ui-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); text-align: center;
+  padding: var(--sp-6) var(--sp-4); border: 1px dashed var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface-raised); color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-body);
+}
+.ui-state__title { color: var(--text); font: var(--fw-semi) var(--fs-md)/var(--lh-tight) var(--font-sans); }
+.ui-state__text { max-width: 60ch; overflow-wrap: anywhere; }
+.ui-state__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin-top: var(--sp-1); }
+.ui-state--error { border: 1px solid color-mix(in srgb, var(--sev-critical) 55%, transparent); border-left: 4px solid var(--sev-critical); background: var(--sev-critical-bg); text-align: left; align-items: flex-start; }
+.ui-state--error .ui-state__title { color: var(--sev-critical); }
+.ui-state--loading { border-style: solid; border-color: var(--border); }
+.ui-skel {
+  display: block; width: 100%; min-height: 14px; border-radius: var(--r-sm);
+  background: linear-gradient(100deg, var(--surface-raised) 30%, var(--border) 50%, var(--surface-raised) 70%) 120% 0 / 220% 100%;
+  animation: ui-shimmer 1.4s ease-in-out infinite;
+}
+.ui-skel--line { height: 14px; } .ui-skel--block { height: 96px; } .ui-skel--row { height: 40px; margin-bottom: var(--sp-2); }
+@keyframes ui-shimmer { to { background-position: -120% 0; } }
+
+/* ===================================================================== */
+/* 12. Préférences d'accessibilité                                        */
+/* ===================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  .ui-skel { animation: none; }
+  .ui-drawer { animation: none; }
+}
+@media (forced-colors: active) {
+  .ui-btn, .ui-sev, .ui-pill, .ui-count, .ui-stat, .ui-card, .ui-state, .ui-tip { border: 1px solid CanvasText; }
+  .ui-seg > button[aria-pressed=true] { outline: 2px solid Highlight; }
+}
+@media print { .ui-drawer, .ui-scrim, .ui-tip::after { display: none !important; } }
+
