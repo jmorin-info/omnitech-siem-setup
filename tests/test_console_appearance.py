@@ -311,7 +311,7 @@ def test_theme_module_is_loaded_early_and_cached():
     html = (SOC / "index.html").read_text(encoding="utf-8")
     sw = (SOC / "sw.js").read_text(encoding="utf-8")
     scripts = re.findall(r'<script src="(/soc/[^"]+)"', html)
-    theme = "/soc/app-theme.js?v=2026112302"
+    theme = "/soc/app-theme.js?v=2026121802"
     assert scripts.index(theme) == scripts.index("/soc/app-boot.js?v=2026112101") + 1
     assert f'"{theme}"' in sw
     assert re.search(r'const VERSION = "soc-v\d+-\d+";', sw)
@@ -337,3 +337,68 @@ def test_no_emoji_in_appearance_deliverables():
     for f in (SOC / "app-theme.js", Path(__file__)):
         text = f.read_text(encoding="utf-8")
         assert not emoji.search(text), f
+
+
+# --------------------------------------------------------------- jetons de design (refonte lot 1)
+def _token_blocks():
+    css = (SOC / "app-tokens.css").read_text(encoding="utf-8")
+    dark = {}
+    light = {}
+    for block in re.finditer(r"(?m)^(:root|html\[data-theme=light\])\s*\{(.*?)\n\}", css, re.S):
+        target = dark if block.group(1) == ":root" else light
+        for name, value in re.findall(r"(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*[;\n]", block.group(2)):
+            target[name] = value.lower()
+    light = {**{k: v for k, v in dark.items() if k not in light}, **light}   # le clair hérite du sombre
+    return dark, light
+
+
+def _surfaces(mode):
+    css = (SOC / "app-professional.css").read_text(encoding="utf-8")
+    if mode == "dark":
+        block = re.search(r":root\s*\{(.*?)\}", css, re.S).group(1)
+    else:
+        block = re.search(r"html\[data-theme=light\]\s*\{(.*?)\}", css, re.S).group(1)
+    return {k: v.lower() for k, v in re.findall(r"--(card|bg):(#[0-9a-fA-F]{3,6});", block.replace(" ", ""))}
+
+
+def test_tokens_stylesheet_is_registered_before_the_base_sheets_and_cached():
+    html = (SOC / "index.html").read_text(encoding="utf-8")
+    sw = (SOC / "sw.js").read_text(encoding="utf-8")
+    links = re.findall(r'<link rel="stylesheet" href="(/soc/[^"]+)"', html)
+    tokens = next(x for x in links if x.startswith("/soc/app-tokens.css?v="))
+    assert links.index(tokens) < links.index(next(x for x in links if x.startswith("/soc/app-base.css")))
+    assert f'"{tokens}"' in sw
+
+
+@pytest.mark.parametrize("mode", ["dark", "light"])
+def test_severity_and_status_tokens_are_readable(api, mode):
+    dark, light = _token_blocks()
+    tok = dark if mode == "dark" else light
+    card = _surfaces(mode)["card"].replace("#fff", "#ffffff")
+    for level in ("critical", "high", "medium", "low", "info"):
+        text, solid_on = tok[f"--sev-{level}"], tok["--on-sev-solid"]
+        assert api.contrast_ratio(text, card) >= 4.5, (mode, level, "texte sur la surface")
+        assert api.contrast_ratio(solid_on, text) >= 4.5, (mode, level, "texte sur fond plein")
+    for name in ("--ok", "--warn"):
+        assert api.contrast_ratio(tok[name], card) >= 4.5, (mode, name)
+    assert api.contrast_ratio(tok["--border-strong"], card) >= 3.0           # WCAG 1.4.11 : bordure de champ
+    assert api.contrast_ratio(tok["--on-accent"], api.APPEARANCE_DEFAULTS[mode]["pro-accent"]) >= 4.5
+    for n in range(1, 6):
+        assert api.contrast_ratio(tok[f"--chart-{n}"], card) >= 3.0, (mode, n)      # éléments graphiques : 3:1
+
+
+def test_five_severity_levels_exist_in_both_themes_with_distinct_colors():
+    dark, light = _token_blocks()
+    for tok in (dark, light):
+        colors = [tok[f"--sev-{l}"] for l in ("critical", "high", "medium", "low", "info")]
+        assert len(set(colors)) == 5
+
+
+def test_theme_module_guards_contrast_like_the_server():
+    js = (SOC / "app-theme.js").read_text(encoding="utf-8")
+    assert "MIN_CONTRAST = 4.5" in js
+    pairs = re.search(r"var PAIRS = \[(.*?)\];", js, re.S).group(1)
+    assert pairs.count("[") == 9                                              # mêmes neuf paires que APPEARANCE_PAIRS
+    for key in ('"fg", "bg"', '"mut", "card"', '"cy", "card"', '"#ffffff", "pro-accent"', '"#c0cde1", "pro-sidebar"'):
+        assert key in pairs
+
