@@ -385,3 +385,46 @@ def test_gelf_statut_http_en_erreur_leve(act, monkeypatch):
             act.gelf(act.build_message(_file_event()))
     finally:
         srv.shutdown(); srv.server_close()
+
+
+def test_un_enregistrement_deja_envoye_est_ignore(act, monkeypatch):
+    envoyes, records = [], {}
+    monkeypatch.setattr(act, "gelf", envoyes.append)  # jamais de vrai envoi GELF dans un test
+    ev = _file_event()
+    assert act.send_events([ev, dict(ev)], records) == 1
+    assert act.send_events([dict(ev)], records) == 0
+    assert len(envoyes) == 1 and list(records) == [ev["Id"]] and act.STATS["doublons"] == 2
+
+
+def test_le_meme_enregistrement_dans_deux_blocs_n_est_envoye_qu_une_fois(act, monkeypatch):
+    envoyes = []
+    blocs = iter(["c1", "c2"])
+    def fake_req(tok, url, method="GET"):
+        if "subscriptions/content" in url:
+            return _Resp(json.dumps([{"contentId": next(blocs), "contentUri": "blob://x"}]).encode())
+        return _Resp(json.dumps([_file_event()]).encode())
+    monkeypatch.setattr(act, "token", lambda: "t")
+    monkeypatch.setattr(act, "ensure_subscriptions", lambda tok: None)
+    monkeypatch.setattr(act, "req", fake_req)
+    monkeypatch.setattr(act, "CONTENT_TYPES", ["Audit.SharePoint"])
+    monkeypatch.setattr(act, "gelf", envoyes.append)
+    act.main()
+    act.main()
+    etat = json.load(open(act.STATE_FILE))
+    assert len(envoyes) == 1 and etat["seen"] == ["c1", "c2"] and list(etat["records"]) == [_file_event()["Id"]]
+
+
+def test_un_enregistrement_non_envoye_n_est_pas_memorise(act, monkeypatch):
+    records = {}
+    def down(m): raise OSError("refus")
+    monkeypatch.setattr(act, "gelf", down)
+    with pytest.raises(act.GelfDown):
+        act.send_events([_file_event(Id=f"id-{i}") for i in range(4)], records)
+    assert records == {}
+
+
+def test_les_identifiants_expirent_apres_48_heures(act):
+    now = 1_000_000.0
+    recs = {"recent": now - 3600, "vieux": now - 49 * 3600, "invalide": "x"}
+    assert act.prune_records(recs, now) == {"recent": now - 3600}
+    assert act.prune_records(None, now) == {}
