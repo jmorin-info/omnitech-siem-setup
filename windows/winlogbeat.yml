@@ -54,10 +54,106 @@ winlogbeat.event_logs:
     ignore_older: 72h
 
   # --- System : services, crashs, arrets inattendus --------------------------
+  # 2004 = Resource-Exhaustion-Detector (memoire virtuelle epuisee, 3 plus gros
+  # processus dans le message rendu ; le detail UserData est imbrique et n'est
+  # pas aplati par Winlogbeat -> extraction cote Graylog depuis « message »).
   - name: System
-    event_id: 104, 1074, 6005, 6006, 6008, 7034, 7036, 7040, 7045
+    event_id: 27, 32, 42, 104, 107, 1074, 2004, 6005, 6006, 6008, 7034, 7036, 7040, 7045, 10400
+    ignore_older: 72h
+    # evenements de cartes reseau (voir la fiche du 10/12). 27/32 = pilote de carte
+    # (e1dexpress, e1dnexpress, e2fexpress...) ; 42/107 = veille/reprise (Kernel-Power) ; 10400 = reinitialisation NDIS.
+    # Ces identifiants existent chez d'autres fournisseurs : on les ecarte ici plutot que de les filtrer au niveau du canal.
+    processors:
+      - drop_event:
+          when:
+            or:
+              - and:
+                  - regexp:
+                      winlog.event_id: '^(27|32)$'
+                  - regexp:
+                      winlog.provider_name: '^(Microsoft-Windows-Kernel-Boot|RST Middleware|Microsoft-Windows-Hyper-V-VmSwitch)$'
+              - and:
+                  - regexp:
+                      winlog.event_id: '^(42|107)$'
+                  - not:
+                      equals:
+                        winlog.provider_name: "Microsoft-Windows-Kernel-Power"
+              - and:
+                  - regexp:
+                      winlog.event_id: '^10400$'
+                  - not:
+                      equals:
+                        winlog.provider_name: "Microsoft-Windows-NDIS"
+  # --- Performance : duree de demarrage (100) et coupables (101-110) ---------
+  # Environ 1,6 evenement par poste et par jour (mesure du 08/12/2026, 31 postes).
+  - name: Microsoft-Windows-Diagnostics-Performance/Operational
+    event_id: 100-110
     ignore_older: 72h
 
+  # --- Application : plantages (1000), rapports WER (1001), blocages (1002) ---
+  # Filtre par fournisseur : d'autres sources emettent les memes identifiants.
+  # WER 1001 : seuls BlueScreen et LiveKernelEvent (gel GPU / pilote) sont gardes ;
+  # APPCRASH et AppHang doublonnent 1000/1002, le reste (Store, crashpad...) est
+  # du bruit (jusqu'a 115 evenements par jour sur un poste). EventName est nomme
+  # sous Windows 11 et devient param3 sous Windows 10 (Data sans nom).
+  - name: Application
+    provider:
+      - Application Error
+      - Application Hang
+      - Windows Error Reporting
+    event_id: 1000, 1001, 1002
+    ignore_older: 72h
+    processors:
+      - drop_event:
+          when:
+            and:
+              - equals:
+                  winlog.provider_name: "Windows Error Reporting"
+              - not:
+                  or:
+                    - equals:
+                        winlog.event_data.EventName: "BlueScreen"
+                    - equals:
+                        winlog.event_data.EventName: "LiveKernelEvent"
+                    - equals:
+                        winlog.event_data.param3: "BlueScreen"
+                    - equals:
+                        winlog.event_data.param3: "LiveKernelEvent"
+
+  # --- [Option phase 2] Releve de compteurs Get-OmniPerf.ps1 (ID 9201) ---------
+  # A decommenter seulement si la phase 2 est validee avant la diffusion.
+  # - name: OMNI-Performance
+  #   ignore_older: 2h
+
+  # --- Cartes reseau des postes -------------------
+  # But : retrouver dans Graylog les coupures de liaison (docks USB, cartes Intel I219) sans lire les journaux poste par poste.
+  # Volume mesure le 10/12 sur 45 postes : environ 1 800 evenements par jour (dont 55 % issus de 3 postes en tempete).
+  # 15500/15501 liaison perdue/retablie, 15510/15513 carte ajoutee/retiree (dock debranche), 15514 echec 802.1X.
+  # Les cartes virtuelles (Hyper-V, VPN, VMware...) sont ecartees ici : ce sont des bascules de profil, pas des coupures.
+  # (15503/15505 = debut/succes 802.1X, environ 500 evenements par jour : non collectes.)
+  - name: Microsoft-Windows-Wired-AutoConfig/Operational
+    event_id: 15500, 15501, 15510, 15513, 15514
+    ignore_older: 72h
+    processors:
+      - drop_event:
+          when:
+            regexp:
+              winlog.event_data.InterfaceDescription: '(?i)(Hyper-V|vEthernet|Virtual|TAP-Windows|Sophos TAP|Fortinet|PANGP|Check Point|TheGreenBow|VMware|Tailscale|Juniper|Bluetooth|Wintun|WAN Miniport|Npcap|OpenVPN|VPN|Citrix|Wi-Fi|Wireless)'
+
+  # 10000/10001 = profil reseau connecte/deconnecte (perte du reseau de domaine vue par l'utilisateur)
+  - name: Microsoft-Windows-NetworkProfile/Operational
+    event_id: 10000, 10001
+    ignore_older: 72h
+
+  # Wi-Fi de secours : 8001 connecte, 8003 deconnecte, 8002 echec de connexion, 11006 echec de securite
+  - name: Microsoft-Windows-WLAN-AutoConfig/Operational
+    event_id: 8001, 8002, 8003, 11006
+    ignore_older: 72h
+
+  # Echec de renouvellement de bail (1001-1003) : consequence des coupures
+  - name: Microsoft-Windows-Dhcp-Client/Admin
+    event_id: 1001, 1002, 1003
+    ignore_older: 72h
   # --- RDP : sessions ouvertes/reconnectees (lateralisation) -----------------
   - name: Microsoft-Windows-TerminalServices-LocalSessionManager/Operational
     event_id: 21, 22, 24, 25
