@@ -621,6 +621,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `54-post-purge-repopulate.sh` | Repopulates dashboards after a purge | one-off | yes |
 | `55-vaultwarden.sh` | Vaultwarden source: stream, pipeline, detections | extension | yes |
 | `56-fortidhcp.sh` | IP, MAC and host name from the FortiGate DHCP API | extension | yes |
+| `56-static-hosts.sh` | Host names for fixed IP addresses (lookup `omni-static-hosts`, FortiGate stage 7) | extension | yes |
 | `57-mitre-coverage.sh` | Generates the ATT&CK Navigator layer in the repository | one-off (tool) | yes |
 | `58-identity-correlation.sh` | Canonical `identity` field for all sources | extension | yes |
 | `59-file-audit.sh` | Sensitive file access audit (4663, 5145) | extension | yes |
@@ -655,11 +656,13 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `86-detections-backlog2.sh` | Second ATT&CK backlog batch | extension | yes |
 | `86-services-versioning.sh` | Versions certificate check, renewal and post-boot robots | extension | yes |
 | `87-detection-extra4.sh` | Privilege escalation and lateral movement | extension | yes |
+| `87-m365-late-arrival.sh` | Microsoft 365 detections evaluate records by arrival time (audit delay up to ~2 h) | extension | yes |
 | `88-deception-honeytokens.sh` | [Deception](glossary.md#deception) layer | extension | yes (simulation by default) |
 | `89-attack-graph.sh` | `oms-graph` exposure graph | extension | yes |
 | `90-fortiems.sh` | FortiClient [EMS](glossary.md#ems) syslog TLS 1518 | extension | yes |
 | `91-dns.sh` | Domain controller DNS detections | extension | yes |
 | `92-linux.sh` | Linux syslog 1519 receiver and detections | extension | yes |
+| `92-linux-beats.sh` | Routes Linux hosts shipping journald through Filebeat to the Linux stream (`LINUX_BEATS_HOSTS`) | extension | yes |
 | `93-aruba.sh` | Aruba switch syslog 1520 | extension | yes |
 | `94-entra.sh` | Complementary [Entra ID](glossary.md#entra-id) detections | extension | yes |
 | `95-kit-deploy.sh` | Publishes the enrollment kit under `/kit/` with checksums | extension | yes |
