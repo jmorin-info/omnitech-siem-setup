@@ -134,7 +134,7 @@ After=network-online.target
 Type=oneshot
 ExecStart=${SBIN}
 # copie hors-SIEM du registre (best-effort) vers le partage SMB des sauvegardes
-ExecStartPost=/bin/bash -c 'M=\$(mktemp -d); mount -t cifs "${SMB_BACKUP_UNC:-//10.33.50.5/Public}" "\$M" -o "credentials=${SMB_CRED_FILE:-/root/.smb-siem.cred},vers=3.0" 2>/dev/null && { mkdir -p "\$M/SIEM/integrity"; cp -f /var/lib/omni-integrity/chain.jsonl "\$M/SIEM/integrity/"; umount "\$M"; }; rmdir "\$M" 2>/dev/null || true'
+ExecStartPost=+/bin/bash -c 'M=\$(mktemp -d); mount -t cifs "${SMB_BACKUP_UNC:-//10.33.50.5/Public}" "\$M" -o "credentials=${SMB_CRED_FILE:-/root/.smb-siem.cred},vers=3.0" 2>/dev/null && { mkdir -p "\$M/SIEM/integrity"; cp -f /var/lib/omni-integrity/chain.jsonl "\$M/SIEM/integrity/"; umount "\$M"; }; rmdir "\$M" 2>/dev/null || true'
 Nice=10
 EOF
 cat > /etc/systemd/system/omni-integrity.timer <<'EOF'
