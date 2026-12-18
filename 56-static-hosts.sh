@@ -26,7 +26,7 @@ mkdir -p "${LOOKUP_DIR}"
 chown root:graylog "${CSV}" 2>/dev/null || true
 chmod 644 "${CSV}" 2>/dev/null || true
 echo "==> [2/3] Lookup 'omni-static-hosts' (ip -> hostname)"
-ensure_lookup "static-hosts" "OMNI - Static hosts (ip -> hostname)" "${CSV}" "ip" "hostname" \
+ensure_lookup "static-hosts" "OMNI - Static hosts (ip -> hostname)" "static-hosts.csv" "ip" "hostname" \
   "Fixed IP addresses (servers, appliances) and their host name, kept by the site"
 echo "==> [3/3] Rules and pipeline"
 ensure_rule "omni-forti-07-static-src" <<'EOF'
