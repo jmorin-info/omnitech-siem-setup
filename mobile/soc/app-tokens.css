@@ -387,7 +387,7 @@ html[data-theme=light] {
 @media (max-width: 640px) { .ui-drawer, .ui-drawer--wide, .ui-drawer--nested { width: 100vw; border-left: 0; } }
 
 /* paires libellé / valeur et chronologie, utilisées dans le tiroir */
-.ui-kv { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); margin: 0; font-size: var(--fs-sm); line-height: var(--lh-body); }
+.ui-kv { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); margin: 0; font-size: var(--fs-sm); line-height: var(--lh-body); }
 .ui-kv dt { color: var(--text-2); font-weight: var(--fw-semi); }
 .ui-kv dd { margin: 0; overflow-wrap: anywhere; }
 .ui-timeline { margin: 0; padding: 0 0 0 var(--sp-4); list-style: none; border-left: 2px solid var(--border); }
