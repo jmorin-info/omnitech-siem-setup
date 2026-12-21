@@ -65,7 +65,9 @@
     "dlp_attribution": { "enum": ["deterministic", "ambiguous", "unknown"], "description": "How the user was attributed to the host or address." },
     "dlp_classification_basis": { "enum": ["path", "name", "extension", "hash", "default", "none"] },
     "dlp_score_breakdown": { "type": "string", "maxLength": 2048, "description": "Compact JSON text listing each scoring component and its points, so an analyst can reproduce the confidence." },
-    "dlp_supersedes": { "type": "string", "format": "uuid", "description": "Identifier of the earlier event of the same chain that this one replaces after a late re-correlation." }
+    "dlp_supersedes": { "type": "string", "format": "uuid", "description": "Identifier of the earlier event of the same chain that this one replaces after a late re-correlation." },
+    "dlp_member_event_ids": { "type": "string", "maxLength": 7500, "pattern": "^[0-9a-fA-F-]{36}(,[0-9a-fA-F-]{36})*$", "description": "Rule events only: identifiers of the normalized events that make up the finding, comma separated, at most 200 (the most recent ones). Identifiers only, never a name or a path." },
+    "dlp_window_start": { "type": "string", "format": "date-time", "description": "Rule events only: time of the first activity inside the finding (timestamp is the last one)." }
   },
   "allOf": [
     {

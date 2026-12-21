@@ -480,6 +480,25 @@ def test_events_leak_no_name_in_the_score_and_the_message():
             assert "\\" not in event["dlp_score_breakdown"]
 
 
+def test_rule_events_list_their_member_events_and_the_window_start():
+    e = new_engine()
+    events = run(e, reads("alice", 200, T0), T0 + 600)
+    ev = rules_of(events, "DLP-013")[0]
+    ids = ev["dlp_member_event_ids"].split(",")
+    raw_ids = {x["dlp_event_id"] for x in events if not x.get("dlp_rule_id")}
+    assert len(ids) == len(set(ids)) == 200 and set(ids) <= raw_ids
+    assert parse_ts(ev["dlp_window_start"]) == pytest.approx(T0, abs=1) and ev["dlp_window_start"] <= ev["timestamp"]
+    assert validate_event(ev, SCHEMA) == []
+    assert "\\" not in ev["dlp_member_event_ids"] and "Finance" not in json.dumps(e.state)      # identifiers only, the state keeps no path
+def test_member_list_of_an_event_rule_is_the_event_itself_and_is_capped():
+    e = new_engine()
+    events = run(e, [m365("alice", "SharingInvitationCreated", "share", T0, "a.docx", m365_target_name="bob@other.example",
+                          m365_target_type="Guest", m365_target_external=1, m365_sharing_id="abc")], T0 + 600)
+    ev = rules_of(events, "DLP-017")[0]
+    raw = [x for x in events if not x.get("dlp_rule_id")]
+    assert ev["dlp_member_event_ids"] == raw[0]["dlp_event_id"]
+    big = run(new_engine(), reads("alice", 450, T0, spacing=1), T0 + 900)
+    assert all(len(x["dlp_member_event_ids"].split(",")) <= 200 for x in big if x.get("dlp_member_event_ids"))
 def test_late_state_holds_hashes_and_no_file_path():
     e = new_engine()
     run(e, reads("alice", 5, T0), T0 + 100)

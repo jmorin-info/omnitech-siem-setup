@@ -150,6 +150,12 @@ Site files read from `/etc/omni-siem/dlp/`: `dlp.json` (rule states, thresholds,
 ## Confidence and severity in practice
 The engine applies the [confidence model](OMNI-DLP-TECHNICAL-DESIGN.md#confidence-model) as written. With the V1 sources, the sum of the signal points that can be present stays low: a CONFIDENTIEL file (10), the bulk bonus (8), the attribution (4), an anomaly (up to 12) and a proximity (up to 12) give at most about 50 to 65 points, and file-server rules are capped at 40 by their evidence level. In practice every V1 event is `INFO`; `ELEVE` is reachable only by a chain that earns at least 65 points on a CONFIDENTIEL or higher file. Raising it requires the endpoint and network stages, or a decision to recalibrate the points. This is intentional prudence, not a defect.
 
+## Member events and console views
+
+Each correlated event now carries `dlp_member_event_ids` (comma-separated identifiers of the raw events that formed it, at most 200, most recent kept) and `dlp_window_start` (start of the observation window; the event `timestamp` is its end). The per-user buffer stores only the identifier (`ei`) next to the hashed record, so it still holds no names or paths. Events emitted before this change have no member list; the console then reconstructs the members from the identity and the rule window and flags the list as reconstructed.
+
+The console reads these through GET-only routes `/m/api/dlp/signals`, `/signal`, `/people`, `/files` (named views: analyst role, written reason in the `X-DLP-Motif` header, chained journal entry `dlp_consult_<view>` written before any data is returned, `X-DLP-Reuse: 1` for paging and filters inside the same result) and `/rules` (rule book, not named). The priority shown in the console (`a_regarder`, `normale`, `information`) is calculated from the file classification and its basis, the destination status and type, the share target and the attribution; it is independent of the engine severity.
+
 ## Late events and re-correlation
 Microsoft 365 events arrive up to about five hours late. The engine keeps a 13-hour buffer of compact records per user (no names of files, no paths: a short hash identifies a file) and, at each pass, evaluates again every user who received a new record, over the whole buffer. A chain keeps its `dlp_correlation_id`. When the new result differs by at least 5 points, or changes level or severity, a new event is written with `dlp_supersedes` set to the previous event. Earlier events are never edited or deleted; the console shows the latest version.
 

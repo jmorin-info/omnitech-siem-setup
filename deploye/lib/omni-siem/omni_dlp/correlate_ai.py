@@ -264,7 +264,10 @@ def _scan(cor, rule_id, spec, ukey, sel, kind):
             candidates.append(cand)
     cor._record_peaks(rule_id, ukey, peaks)
     candidates.sort(key=lambda c: c["e"])
-    return cor._clusters(candidates, window)
+    clusters = cor._clusters(candidates, window)
+    for cluster in clusters:
+        cluster["eis"] = [r.get("ei") for r in sel if r["t"] <= cluster["e"] and r.get("t2", r["t"]) >= cluster["s"]]
+    return clusters
 
 
 def _message(spec, cand, win, kind):
@@ -304,6 +307,7 @@ def _chain(cor, rule_id, spec, ukey, recs):
                     gap=end - max(f["t"] for f in prior), vol=a["by"] / base_by, stages=3, att=a["at"],
                     src=a["s"] if a["s"] in ("network", "endpoint") else "network",
                     msg=f"{spec['note'].split(',')[0]}: {len({f['f'] for f in prior})} files then {a['by'] / MIB:.1f} MiB")
+        cand["eis"] = [f.get("ei") for f in prior] + [a.get("ei")]
         out.append(cand)
     out.sort(key=lambda c: c["e"])
     return cor._clusters(out, window)

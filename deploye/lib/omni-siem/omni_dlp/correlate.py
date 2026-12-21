@@ -20,6 +20,7 @@ from .common import (EVIDENCE_CEILING, LEVEL_RANK, LEVELS, OBSERVATION_CEILING, 
 from .correlate_ai import AI_EVALUATED, CHAIN_LOG_TTL_S, CHAIN_RULES, ai_findings
 
 BUFFER_S = 13 * 3600            # longest window (360 min) + late arrival (360 min) + margin
+MEMBER_MAX = 200                # a rule event lists at most this many member events (the most recent ones)
 BUFFER_AI_S = 26 * 3600         # AI records are compact aggregates: the 24-hour rule needs a day and a late margin
 EPISODE_TTL_S = 2 * 86400
 MATERIAL_POINTS = 5
@@ -286,7 +287,7 @@ class Correlator:
         minlevel = LEVEL_RANK.get(str(self.cfg.threshold(rule_id, "min_share_classification") or "CONFIDENTIEL"), 2)
         if novel and rec["t"] - first >= min_hist and rec["l"] >= minlevel:
             entry.setdefault("nov", []).append({"t": rec["t"], "d": rec["d"], "l": rec["l"], "b": rec.get("b", "default"),
-                                                "s": rec["s"]})
+                                                "s": rec["s"], "ei": rec.get("ei")})
 
     # ------------------------------------------------------------------ baseline
     def _baseline(self, rule_id, ukey, day):
@@ -363,7 +364,8 @@ class Correlator:
 
     def _novelty_finding(self, rule_id, spec, nov):
         return {"s": nov["t"], "e": nov["t"], "m": 1, "n": 1, "lvl": nov["l"], "basis": nov["b"], "src": nov["s"],
-                "expo": 0, "ov": False, "gap": None, "doc": nov["d"], "novelty": True, "z": None, "thr": 1}
+                "expo": 0, "ov": False, "gap": None, "doc": nov["d"], "novelty": True, "z": None, "thr": 1,
+                "eis": [nov.get("ei")]}
 
     def _event_findings(self, rule_id, spec, ukey, recs):
         minlevel = self._minlevel(rule_id, spec)
@@ -372,7 +374,7 @@ class Correlator:
             if spec["select"](r) and r["l"] >= minlevel:
                 out.append({"s": r["t"], "e": r["t"], "m": 1, "n": 1, "lvl": r["l"], "basis": r.get("b", "default"),
                             "src": r["s"], "expo": exposure_rank(r["tt"], r["x"]), "ov": False, "gap": None,
-                            "doc": r["d"], "z": None, "thr": 1})
+                            "doc": r["d"], "z": None, "thr": 1, "eis": [r.get("ei")]})
         return out
 
     def _thresholds(self, rule_id, spec):
@@ -433,8 +435,11 @@ class Correlator:
                                "gap": (r["t"] - last_dl) if (spec["mode"] == "chain" and last_dl is not None) else None,
                                "doc": r["d"], "z": z, "thr": thr0})
         self._record_peaks(rule_id, ukey, peaks)
-        return self._clusters(candidates, window)
-
+        clusters = self._clusters(candidates, window)
+        for cluster in clusters:
+            # member events: the compact records of the group inside the cluster (identifiers only)
+            cluster["eis"] = [r.get("ei") for r in recs if cluster["s"] <= r["t"] <= cluster["e"] and spec["group"](r) is not None]
+        return clusters
     @staticmethod
     def _clusters(candidates, window):
         out, cur = [], None
@@ -446,7 +451,8 @@ class Correlator:
                 continue
             peak = cand if cand["m"] > cur["m"] else cur
             cur = dict(peak, s=cur["s"], first=cur["first"], e=cand["e"], ov=cur["ov"] or cand["ov"],
-                       lvl=max(cur["lvl"], cand["lvl"]), expo=max(cur["expo"], cand["expo"]))
+                       lvl=max(cur["lvl"], cand["lvl"]), expo=max(cur["expo"], cand["expo"]),
+                       eis=list(cur.get("eis") or []) + [x for x in (cand.get("eis") or []) if x not in (cur.get("eis") or [])])
             cur["doc"] = cur["first"]["doc"]
         if cur:
             out.append(cur)
@@ -579,6 +585,14 @@ class Correlator:
                     row.update(t=max(row["t"], finding["e"]), c=int(confidence), l=max(row["l"], finding["lvl"]), a=attribution)
         if supersedes:
             event["dlp_supersedes"] = supersedes
+        # 21/12/2026 (console refonte): the rule event names its member events and its window, so the console can show the proof.
+        members = []
+        for ident in finding.get("eis") or []:
+            if ident and ident not in members:
+                members.append(ident)
+        if members:
+            event["dlp_member_event_ids"] = ",".join(members[-MEMBER_MAX:])
+        event["dlp_window_start"] = iso(finding["s"])
         if spec["source"] == "file_server" or finding["src"] == "file_server":
             event["dlp_source_type"] = "file_server"
         if finding["lvl"] >= 0:
