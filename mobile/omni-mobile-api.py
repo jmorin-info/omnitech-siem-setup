@@ -4555,7 +4555,7 @@ DLP_FIELDS = ["timestamp", "user", "host_name", "src_ip", "file_path", "file_nam
               "dlp_file_classification", "dlp_bytes_transferred", "dlp_file_count", "dlp_session_count", "dlp_correlation_id",
               "dlp_target_account", "dlp_target_type", "dlp_share_id", "dlp_operation", "dlp_identity_key",
               "dlp_signal", "dlp_service_id", "dlp_attribution", "dlp_classification_basis",
-              "dlp_score_breakdown", "dlp_supersedes"]
+              "dlp_score_breakdown", "dlp_supersedes", "dlp_member_event_ids", "dlp_window_start"]
 # Même liste que l'énumération dlp_source_type du contrat (test d'égalité) ; la source d'assistant M365 est écrite en deux morceaux
 # pour ne pas contenir un nom de fournisseur dans le dépôt.
 DLP_SOURCE_TYPES = ["endpoint", "file_server", "sharepoint", "onedrive", "nextcloud", "network", "m365_co" + "pilot", "directory"]
@@ -4604,7 +4604,9 @@ def get_dlp_rules():
                                   "category": r.get("category", ""), "availability": r.get("availability", ""),
                                   "default_state": r.get("default_state", ""), "severity": (r.get("severity") or {}).get("default", ""),
                                   "max_evidence": r.get("max_evidence_level", ""), "sources": list(r.get("sources_required") or []),
-                                  "thresholds": [{"name": t.get("name"), "default": t.get("default")} for t in (r.get("thresholds") or [])[:8]]}
+                                  "thresholds": [{"name": t.get("name"), "default": t.get("default"), "unit": str(t.get("unit") or ""),
+                                                  "description": str(t.get("description") or "")[:300]} for t in (r.get("thresholds") or [])[:8]],
+                                  "description": str(r.get("description") or "")[:600], "window_minutes": (r.get("window") or {}).get("size_minutes")}
         _DLP_CAT.update(key=(DLP_CATALOGUE, mtime), rules=rules)
     return _DLP_CAT.get("rules", {})
 def _dlp_site():
@@ -4714,6 +4716,21 @@ def get_dlp_status():
             "rules_disabled": states.count("disabled"),
             "site_files": files, "sources": sources, "feeds": _dlp_feed_freshness(),
             "catalogue_loaded": bool(rules)}
+def _dlp_overview_extras(days):
+    """Compteurs séparés (21/12/2026) : signaux et activités observées sont deux objets distincts ; personnes identifiées et adresses
+    non attribuées aussi ; priorités calculées. Aucun nom."""
+    unattr = _dlp_unattributed_clause()
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": _dlp_query(days), "aggs": {
+        "act": {"filter": {"bool": {"must_not": [_dlp_rule_clause()]}}},
+        "sessions": {"sum": {"field": "dlp_session_count"}},
+        "people": {"filter": {"bool": {"must_not": [unattr]}}, "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}},
+        "addr": {"filter": unattr, "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}}}})
+    a = res.get("aggregations") or {}
+    rows, total = _dlp_scan_signals(days)
+    return {"activities": (a.get("act") or {}).get("doc_count", 0), "sessions": int(((a.get("sessions") or {}).get("value")) or 0),
+            "people_identified": (((a.get("people") or {}).get("n")) or {}).get("value", 0),
+            "addresses_unattributed": (((a.get("addr") or {}).get("n")) or {}).get("value", 0),
+            "by_priority": {p: sum(1 for r in rows if r["priority"] == p) for p in _DLP_PRIORITIES}, "signals_capped": total > len(rows)}
 def get_dlp_overview(days=30):
     state = _dlp_state()
     if state != "ready":
@@ -4734,9 +4751,11 @@ def get_dlp_overview(days=30):
         sev = {x.get("key"): x.get("doc_count", 0) for x in _dlp_buckets(b.get("sev"))}
         per_day.append({"day": b.get("key_as_string"), "info": sev.get("INFO", 0), "high": sev.get("ELEVE", 0)})
     rules = [{"id": c["k"], "title": _dlp_title(c["k"]), "n": c["n"]} for c in _dlp_counts(a["rule"]) if c["k"]][:10]
-    return {"available": True, "state": "ready", "days": days, "total": res["hits"]["total"]["value"],
+    out = {"available": True, "state": "ready", "days": days, "total": res["hits"]["total"]["value"],
             "chains": (a.get("chains") or {}).get("value", 0), "per_day": per_day, "by_rule": rules,
             "by_evidence": _dlp_counts(a["ev"]), "by_observation": _dlp_counts(a["obs"]), "by_severity": _dlp_counts(a["sev"])}
+    out.update(_dlp_overview_extras(days))
+    return out
 def get_dlp_ai(days=30):
     state = _dlp_state()
     if state != "ready":
@@ -4747,7 +4766,9 @@ def get_dlp_ai(days=30):
     chain_ids = ["DLP-009", "DLP-023", "DLP-024", "DLP-025", "DLP-029", "DLP-030", "DLP-031"]
     res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
         "svc": {"terms": {"field": "dlp_service_id", "size": 30}, "aggs": {
-            "accounts": {"cardinality": {"field": "dlp_identity_key"}},
+            "accounts": {"filter": {"bool": {"must_not": [_dlp_unattributed_clause()]}}, "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}},
+            "addresses": {"filter": _dlp_unattributed_clause(), "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}},
+            "sessions": {"sum": {"field": "dlp_session_count"}},
             "status": {"terms": {"field": "dlp_ai_status", "size": 1}},
             "sent": {"filter": {"terms": {"dlp_evidence_level": ["n2_transfer", "n3_file_associated"]}},
                      "aggs": {"bytes": {"sum": {"field": "dlp_bytes_transferred"}}}}}},
@@ -4764,7 +4785,9 @@ def get_dlp_ai(days=30):
     for b in _dlp_buckets(a["svc"]):
         st = _dlp_buckets(b.get("status"))
         services.append({"service": b.get("key"), "contacts": b.get("doc_count", 0),
-                         "accounts": (b.get("accounts") or {}).get("value", 0), "status": st[0]["key"] if st else "",
+                         "accounts": ((b.get("accounts") or {}).get("n") or {}).get("value", 0),
+                         "addresses": ((b.get("addresses") or {}).get("n") or {}).get("value", 0),
+                         "sessions": int(((b.get("sessions") or {}).get("value")) or 0), "status": st[0]["key"] if st else "",
                          "bytes": int((((b.get("sent") or {}).get("bytes") or {}).get("value")) or 0),
                          "measured": ((b.get("sent") or {}).get("doc_count", 0)) > 0})
     chains = [{"id": b.get("key"), "title": _dlp_title(b.get("key")), "chains": (b.get("chains") or {}).get("value", 0),
@@ -4882,7 +4905,7 @@ def _dlp_row(hit):
     row = {}
     for k in DLP_FIELDS:
         v = src.get(k)
-        if v is None or v == "":
+        if v is None or v == "" or k == "dlp_member_event_ids":
             continue
         row[k] = v if isinstance(v, (int, float, bool)) else str(v)[:500]
     return row
@@ -4949,6 +4972,376 @@ def get_dlp_investigation(kind, subject, days, tab, limit):
         live = [r for r in rows if not r["replaced"]]
         out["score"] = live[-1].get("dlp_confidence") if live else None
     return out
+# ---------------------------------------------------------------- 21/12/2026 (refonte console) : signaux, personnes, fichiers, fiche de signal
+# Vues nominatives : mêmes garde, motif et journal que l'enquête (voir _dlp). Aucune écriture, aucune action.
+DLP_SIGNAL_SCAN = 1000     # au plus autant de signaux lus pour une liste ; la réponse dit quand elle est coupée (`capped`)
+DLP_PAGE_MAX = 100
+DLP_MEMBER_MAX = 200
+DLP_NOISE_NAMES = ["AllItems.aspx", "__siteIcon__.jpg"]        # fichiers d'interface, pas des documents
+_DLP_CLASS_RANK = {"PUBLIC": 0, "INTERNE": 1, "CONFIDENTIEL": 2, "STRICTEMENT_CONFIDENTIEL": 3}
+_DLP_PRIORITIES = ["a_regarder", "normale", "information"]
+_DLP_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+DLP_MEMBER_FIELDS = ["timestamp", "dlp_event_id", "user", "host_name", "src_ip", "file_path", "file_name", "process_name",
+                     "dlp_source_type", "dlp_operation", "dlp_signal", "dlp_category", "dlp_destination", "dlp_service_id",
+                     "dlp_bytes_transferred", "dlp_file_count", "dlp_session_count", "dlp_file_classification",
+                     "dlp_classification_basis", "dlp_target_account", "dlp_target_type", "dlp_attribution", "dlp_identity_key"]
+def _dlp_rule_clause():
+    """Événements portant une règle (le contrat autorise la chaîne vide pour un événement brut)."""
+    return {"bool": {"filter": [{"exists": {"field": "dlp_rule_id"}}], "must_not": [{"term": {"dlp_rule_id": ""}}]}}
+def _dlp_unattributed_clause():
+    """Identités qui ne sont pas des personnes : adresse seule, poste seul, compte d'application."""
+    return {"bool": {"should": [{"prefix": {"dlp_identity_key": "ip:"}}, {"prefix": {"dlp_identity_key": "host:"}},
+                                {"term": {"dlp_identity_key": "app"}}], "minimum_should_match": 1}}
+def _dlp_is_unattributed(key):
+    key = str(key or "")
+    return key.startswith(("ip:", "host:")) or key == "app" or not key
+def dlp_confidence_band(value):
+    """Palier de lecture de la confiance (0 à 100) : jamais une gravité."""
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return ""
+    return "low" if v <= 25 else "medium" if v <= 50 else "high"
+def dlp_priority(src):
+    """Priorité calculée d'un signal, à partir des seuls champs de l'événement « règle ». Retourne (priorité, points, raisons).
+    Points : fichier strictement confidentiel +3, confidentiel +2, interne classé par chemin, extension ou nom +1 (l'interne « par défaut »
+    ne compte pas) ; gravité Élevée +4 (à elle seule : « À regarder ») ; destination non autorisée +3, à décider +2, usage personnel +2, type de destination externe +1 ;
+    partage à un invité ou lien ouvert à tous +2. « À regarder » dès 4 points avec une attribution connue ; une attribution inconnue
+    plafonne à « Normale » ; « Normale » dès 2 points ; sinon « Information »."""
+    pts, why = 0, []
+    level, basis = str(src.get("dlp_file_classification") or ""), str(src.get("dlp_classification_basis") or "")
+    if level == "STRICTEMENT_CONFIDENTIEL":
+        pts += 3
+        why.append("strict_file")
+    elif level == "CONFIDENTIEL":
+        pts += 2
+        why.append("confidential_file")
+    elif level == "INTERNE" and basis not in ("", "default", "none"):
+        pts += 1
+        why.append("internal_file")
+    if src.get("dlp_severity") == "ELEVE":
+        pts += 4
+        why.append("high_severity")
+    status = str(src.get("dlp_ai_status") or "")
+    if status == "unauthorized":
+        pts += 3
+        why.append("destination_unauthorized")
+    elif status == "unknown":
+        pts += 2
+        why.append("destination_to_decide")
+    elif status == "personal":
+        pts += 2
+        why.append("destination_personal")
+    if status not in ("authorized", "conditional") and src.get("dlp_destination_type") in ("personal_cloud", "file_sharing", "webmail", "unknown"):
+        pts += 1
+        why.append("destination_external_type")
+    if src.get("dlp_target_type") in ("guest", "anyone_link"):
+        pts += 2
+        why.append("external_share")
+    attribution = str(src.get("dlp_attribution") or "")
+    if attribution == "ambiguous":
+        pts -= 1
+        why.append("attribution_ambiguous")
+    if pts >= 4 and attribution != "unknown":
+        return "a_regarder", pts, why
+    if attribution == "unknown" and pts >= 2:
+        why.append("attribution_unknown")
+    return ("normale" if pts >= 2 else "information"), pts, why
+def _dlp_parts(raw):
+    """Composantes du score (texte JSON du moteur) : liste {key, points}, sans le plafond qui est donné à part."""
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return [], None
+    if not isinstance(data, dict):
+        return [], None
+    ceiling = data.get("ceiling")
+    return [{"key": str(k)[:40], "points": v} for k, v in sorted(data.items()) if k != "ceiling" and isinstance(v, (int, float))], ceiling
+def _dlp_member_ids(src):
+    return [i for i in str(src.get("dlp_member_event_ids") or "").split(",") if _DLP_UUID.fullmatch(i)][-DLP_MEMBER_MAX:]
+def _dlp_signal_row(hit):
+    """Un signal (événement « règle ») : champs de la liste fermée, priorité calculée, aucun texte libre."""
+    src = hit.get("_source") or {}
+    row = _dlp_row(hit)
+    ids = _dlp_member_ids(src)
+    row.pop("dlp_member_event_ids", None)
+    prio, pts, why = dlp_priority(src)
+    row.update(priority=prio, priority_points=pts, priority_reasons=why, confidence_band=dlp_confidence_band(src.get("dlp_confidence")),
+               members=len(ids))
+    row["member_ids"] = ids
+    return row
+def _dlp_members_by_signal(rows, per_signal=25):
+    """Pour une page de signaux : fichier principal, poste et autres fichiers, lus dans leurs événements membres (une requête)."""
+    wanted = sorted({i for r in rows for i in r.get("member_ids", [])[-per_signal:]})
+    if not wanted:
+        return {}
+    res = os_search(DLP_INDEX, {"size": min(len(wanted), 2000), "timeout": "10s", "_source": DLP_MEMBER_FIELDS,
+                                "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"terms": {"dlp_event_id": wanted}}]}}})
+    found = {}
+    for h in res["hits"]["hits"]:
+        s = h.get("_source") or {}
+        found[str(s.get("dlp_event_id"))] = s
+    return found
+def _dlp_file_summary(rows_members):
+    """Fichier principal = le plus sensible, puis le plus récent ; `more` = nombre d'autres fichiers distincts."""
+    files = {}
+    for s in rows_members:
+        name, path = s.get("file_name"), s.get("file_path")
+        if not name and not path:
+            continue
+        key = (path or name or "").lower()
+        files[key] = {"name": str(name or "")[:260], "path": str(path or "")[:1024], "classification": s.get("dlp_file_classification") or "",
+                      "basis": s.get("dlp_classification_basis") or ""}
+    ranked = sorted(files.values(), key=lambda f: -_DLP_CLASS_RANK.get(f["classification"], -1))
+    if not ranked:
+        return None, ""
+    return dict(ranked[0], more=len(ranked) - 1), next((s.get("host_name") for s in rows_members if s.get("host_name")), "") or ""
+def _dlp_scan_signals(days):
+    """Tous les signaux de la période (plafonnés), version remplacée exclue, du plus récent au plus ancien."""
+    res = os_search(DLP_INDEX, {"size": DLP_SIGNAL_SCAN, "track_total_hits": True, "timeout": "10s", "_source": DLP_FIELDS,
+                                "query": _dlp_query(days, [_dlp_rule_clause()]), "sort": [{"timestamp": "desc"}]})
+    hits = (res.get("hits") or {}).get("hits") or []
+    total = ((res.get("hits") or {}).get("total") or {}).get("value", len(hits))
+    return [_dlp_signal_row(h) for h in hits], total
+def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", page=1, size=25):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    rows, total = _dlp_scan_signals(days)
+    def keep(r, ignore_priority=False):
+        if rule and r.get("dlp_rule_id") != rule:
+            return False
+        if min_class and _DLP_CLASS_RANK.get(r.get("dlp_file_classification", ""), -1) < _DLP_CLASS_RANK[min_class]:
+            return False
+        if attributed == "known" and r.get("dlp_attribution") == "unknown":
+            return False
+        return ignore_priority or priority in ("", "all") or r["priority"] == priority
+    base = [r for r in rows if keep(r, True)]
+    counts = {p: sum(1 for r in base if r["priority"] == p) for p in _DLP_PRIORITIES}
+    chosen = [r for r in base if priority in ("", "all") or r["priority"] == priority]
+    # priorité, puis points ; à égalité, le plus récent d'abord (tri stable en deux passes)
+    chosen.sort(key=lambda r: str(r.get("timestamp", "")), reverse=True)
+    chosen.sort(key=lambda r: (_DLP_PRIORITIES.index(r["priority"]), -r["priority_points"]))
+    pages = max(1, -(-len(chosen) // size))
+    page = max(1, min(page, pages))
+    shown = chosen[(page - 1) * size: page * size]
+    members = _dlp_members_by_signal(shown)
+    by_rule = {}
+    for r in base:
+        by_rule[r.get("dlp_rule_id")] = by_rule.get(r.get("dlp_rule_id"), 0) + 1
+    out_rows = []
+    for r in shown:
+        mem = [members[i] for i in r["member_ids"][-25:] if i in members]
+        file, host = _dlp_file_summary(mem)
+        r = dict(r)
+        r.pop("member_ids", None)
+        r["file"], r["host"] = file, host or r.get("host_name", "")
+        out_rows.append(r)
+    return {"available": True, "state": "ready", "days": days, "total": len(chosen), "matching_period": total, "scanned": len(rows),
+            "capped": total > len(rows), "page": page, "pages": pages, "page_size": size, "counts": counts,
+            "by_rule": [{"k": k, "n": n} for k, n in sorted(by_rule.items(), key=lambda kv: -kv[1])], "rows": out_rows}
+def _dlp_threshold_observed(unit, src):
+    if unit in ("files", "links", "shares", "operations", "chains", "members", "launches"):
+        return src.get("dlp_file_count")
+    if unit == "MiB":
+        b = src.get("dlp_bytes_transferred")
+        return round(b / 1048576.0, 1) if isinstance(b, (int, float)) else None
+    if unit in ("sessions", "queries"):
+        return src.get("dlp_session_count")
+    return None
+def get_dlp_signal(event_id):
+    """Fiche d'un signal : l'événement « règle », la règle expliquée, les composantes du score et les événements membres."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    res = os_search(DLP_INDEX, {"size": 1, "timeout": "10s", "_source": DLP_FIELDS + ["gl2_processing_timestamp"],
+                                "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"term": {"dlp_event_id": event_id}}, _dlp_rule_clause()]}}})
+    hits = res["hits"]["hits"]
+    if not hits:
+        raise DlpError(404, "not_found", "Signal introuvable : il a peut-être été remplacé par une version plus récente.")
+    src = hits[0].get("_source") or {}
+    sig = _dlp_signal_row(hits[0])
+    sig.pop("member_ids", None)
+    sig["received_at"] = src.get("gl2_processing_timestamp")
+    rule = dict(get_dlp_rules().get(src.get("dlp_rule_id"), {}))
+    thresholds = []
+    for t in rule.get("thresholds", []):
+        thresholds.append(dict(t, observed=_dlp_threshold_observed(t.get("unit"), src) if isinstance(t.get("default"), (int, float)) and not isinstance(t.get("default"), bool) else None))
+    rule["thresholds"] = thresholds
+    parts, ceiling = _dlp_parts(src.get("dlp_score_breakdown"))
+    ids = _dlp_member_ids(src)
+    members, how = [], "none"
+    if ids:
+        mres = os_search(DLP_INDEX, {"size": DLP_MEMBER_MAX, "timeout": "10s", "_source": DLP_MEMBER_FIELDS, "sort": [{"timestamp": "asc"}],
+                                     "track_total_hits": True,
+                                     "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"terms": {"dlp_event_id": ids}}]}}})
+        how = "engine"
+    elif src.get("dlp_identity_key") and src.get("timestamp"):
+        # signal produit avant que le moteur n'écrive la liste : rapprochement par identité et fenêtre de la règle
+        window = int(rule.get("window_minutes") or 15)
+        lo = src.get("dlp_window_start") or f"{str(src['timestamp'])[:19]}Z||-{window}m"
+        mres = os_search(DLP_INDEX, {"size": DLP_MEMBER_MAX, "timeout": "10s", "_source": DLP_MEMBER_FIELDS, "sort": [{"timestamp": "asc"}],
+                                     "track_total_hits": True,
+                                     "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"term": {"dlp_identity_key": src["dlp_identity_key"]}},
+                                                                   {"range": {"timestamp": {"gte": lo, "lte": src["timestamp"]}}}],
+                                                        "must_not": [_dlp_rule_clause()]}}})
+        how = "reconstructed"
+    else:
+        mres = None
+    total = 0
+    if mres is not None:
+        total = (mres["hits"].get("total") or {}).get("value", 0)
+        for h in mres["hits"]["hits"]:
+            s = h.get("_source") or {}
+            members.append({k: (v if isinstance(v, (int, float, bool)) else str(v)[:1024]) for k, v in s.items() if v not in (None, "") and k in DLP_MEMBER_FIELDS})
+    file, host = _dlp_file_summary([dict(m) for m in members])
+    sig["file"], sig["host"] = file, host or sig.get("host_name", "")
+    ctx = {}
+    if src.get("dlp_identity_key"):
+        c = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True,
+                                  "query": _dlp_query(7, [{"term": {"dlp_identity_key": src["dlp_identity_key"]}}, _dlp_rule_clause()])})
+        ctx["same_person_signals_7d"] = c["hits"]["total"]["value"]
+    return {"available": True, "state": "ready", "signal": sig, "rule": rule, "score_parts": parts, "score_ceiling": ceiling,
+            "members": {"how": how, "total": total, "returned": len(members), "events": members}, "context": ctx}
+def get_dlp_people(days, sort="priority", page=1, size=25):
+    """Classement par personne (identité résolue) ; adresses, postes et comptes d'application sont rangés à part."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    cls_conf = {"terms": {"dlp_file_classification": ["CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"]}}
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "timeout": "15s", "query": _dlp_query(days, [{"exists": {"field": "dlp_identity_key"}}]), "aggs": {
+        "n": {"cardinality": {"field": "dlp_identity_key"}},
+        "who": {"terms": {"field": "dlp_identity_key", "size": 300}, "aggs": {
+            "signals": {"filter": _dlp_rule_clause()},
+            "conf": {"filter": cls_conf}, "strict": {"filter": {"term": {"dlp_file_classification": "STRICTEMENT_CONFIDENTIEL"}}},
+            "ai": {"filter": {"terms": {"dlp_category": ["ai_usage", "ai_transfer"]}}, "aggs": {"s": {"sum": {"field": "dlp_session_count"}}}},
+            "cloud": {"filter": {"term": {"dlp_category": "cloud_upload"}}},
+            "ext": {"filter": {"bool": {"filter": [{"term": {"dlp_category": "share"}}, {"terms": {"dlp_target_type": ["guest", "anyone_link"]}}]}}},
+            "bytes": {"sum": {"field": "dlp_bytes_transferred"}}, "files": {"cardinality": {"field": "file_name"}},
+            "unk": {"filter": {"term": {"dlp_attribution": "unknown"}}}, "last": {"max": {"field": "timestamp"}},
+            "disp": {"top_hits": {"size": 1, "_source": ["user"], "sort": [{"timestamp": {"order": "desc"}}]}}}}}})
+    a = res.get("aggregations") or {}
+    people, others = [], []
+    for b in _dlp_buckets(a.get("who")):
+        def n(name, b=b):
+            return (b.get(name) or {}).get("doc_count", 0)
+        hits = (((b.get("disp") or {}).get("hits") or {}).get("hits")) or []
+        key = str(b.get("key"))
+        level = "STRICTEMENT_CONFIDENTIEL" if n("strict") else "CONFIDENTIEL" if n("conf") else ""
+        row = {"identity_key": key, "user": ((hits[0].get("_source") or {}).get("user") if hits else None) or key, "events": b.get("doc_count", 0),
+               "signals": n("signals"), "files": (b.get("files") or {}).get("value", 0), "max_classification": level,
+               "ai_sessions": int((((b.get("ai") or {}).get("s") or {}).get("value")) or 0), "cloud_uploads": n("cloud"),
+               "external_shares": n("ext"), "bytes_out": int(((b.get("bytes") or {}).get("value")) or 0),
+               "last_seen": (b.get("last") or {}).get("value_as_string") or (b.get("last") or {}).get("value"),
+               "unattributed_events": n("unk")}
+        if row["signals"] and level:
+            row["priority"] = "a_regarder"
+        elif row["signals"] or row["external_shares"] or level:
+            row["priority"] = "normale"
+        else:
+            row["priority"] = "information"
+        (others if _dlp_is_unattributed(key) or row["unattributed_events"] == row["events"] else people).append(row)
+    order = {"priority": lambda r: (_DLP_PRIORITIES.index(r["priority"]), -r["signals"], -(r["ai_sessions"] + r["cloud_uploads"] + r["external_shares"]), -r["events"]),
+             "events": lambda r: (-r["events"],), "volume": lambda r: (-r["bytes_out"], -r["events"]),
+             "recent": lambda r: (str(r["last_seen"] or ""),)}
+    key = order.get(sort, order["priority"])
+    people.sort(key=key, reverse=(sort == "recent"))
+    others.sort(key=lambda r: -r["events"])
+    pages = max(1, -(-len(people) // size))
+    page = max(1, min(page, pages))
+    return {"available": True, "state": "ready", "days": days, "identities_total": (a.get("n") or {}).get("value", 0),
+            "listed": len(people) + len(others), "capped": (a.get("who") or {}).get("sum_other_doc_count", 0) > 0,
+            "page": page, "pages": pages, "page_size": size, "total": len(people), "rows": people[(page - 1) * size: page * size],
+            "unattributed_total": len(others), "unattributed": others[:50]}
+def get_dlp_files(days, min_class="", sort="class", page=1, size=25, noise=False):
+    """Classement par fichier (nom ; chemin complet quand la source le donne). Les fichiers d'interface sont exclus par défaut."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    extra = [{"exists": {"field": "file_name"}}]
+    if min_class:
+        extra.append({"terms": {"dlp_file_classification": [c for c, r in _DLP_CLASS_RANK.items() if r >= _DLP_CLASS_RANK[min_class]]}})
+    query = _dlp_query(days, extra)
+    if not noise:
+        query["bool"].setdefault("must_not", []).extend([{"terms": {"file_name": DLP_NOISE_NAMES}}, {"wildcard": {"file_name": {"value": "*.aspx", "case_insensitive": True}}}])
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "timeout": "15s", "query": query, "aggs": {
+        "n": {"cardinality": {"field": "file_name"}},
+        "files": {"terms": {"field": "file_name", "size": 300}, "aggs": {
+            "where": {"top_hits": {"size": 1, "_source": ["file_path", "dlp_file_classification", "dlp_classification_basis", "dlp_source_type"],
+                                   "sort": [{"timestamp": {"order": "desc"}}]}},
+            "users": {"cardinality": {"field": "dlp_identity_key"}}, "who": {"terms": {"field": "dlp_identity_key", "size": 5}},
+            "cat": {"terms": {"field": "dlp_category", "size": 8}}, "to": {"terms": {"field": "dlp_target_account", "size": 5}},
+            "conf": {"filter": {"terms": {"dlp_file_classification": ["CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"]}}},
+            "strict": {"filter": {"term": {"dlp_file_classification": "STRICTEMENT_CONFIDENTIEL"}}},
+            "ext": {"filter": {"terms": {"dlp_target_type": ["guest", "anyone_link"]}}},
+            "last": {"max": {"field": "timestamp"}}}}}})
+    a = res.get("aggregations") or {}
+    rows = []
+    for b in _dlp_buckets(a.get("files")):
+        top = ((((b.get("where") or {}).get("hits") or {}).get("hits")) or [{}])[0].get("_source") or {}
+        def n(name, b=b):
+            return (b.get(name) or {}).get("doc_count", 0)
+        level = "STRICTEMENT_CONFIDENTIEL" if n("strict") else "CONFIDENTIEL" if n("conf") else str(top.get("dlp_file_classification") or "")
+        rows.append({"file_name": str(b.get("key"))[:260], "file_path": str(top.get("file_path") or "")[:1024], "source_type": top.get("dlp_source_type") or "",
+                     "classification": level, "classification_basis": top.get("dlp_classification_basis") or "",
+                     "events": b.get("doc_count", 0), "users": (b.get("users") or {}).get("value", 0),
+                     "who": _dlp_counts(b.get("who")), "actions": _dlp_counts(b.get("cat")), "recipients": _dlp_counts(b.get("to")),
+                     "external": n("ext"), "last_event": (b.get("last") or {}).get("value_as_string") or (b.get("last") or {}).get("value")})
+    order = {"class": lambda r: (-_DLP_CLASS_RANK.get(r["classification"], -1), -r["external"], -r["events"]),
+             "events": lambda r: (-r["events"],), "external": lambda r: (-r["external"], -r["events"]),
+             "recent": lambda r: (str(r["last_event"] or ""),)}
+    rows.sort(key=order.get(sort, order["class"]), reverse=(sort == "recent"))
+    pages = max(1, -(-len(rows) // size))
+    page = max(1, min(page, pages))
+    return {"available": True, "state": "ready", "days": days, "files_total": (a.get("n") or {}).get("value", 0), "listed": len(rows),
+            "capped": (a.get("files") or {}).get("sum_other_doc_count", 0) > 0, "noise_hidden": not noise, "page": page, "pages": pages,
+            "page_size": size, "rows": rows[(page - 1) * size: page * size]}
+def get_dlp_rule_book():
+    """Catalogue des règles pour l'écran : titre, explication, fenêtre, seuils avec unité (texte du catalogue, sans donnée de site)."""
+    rules, (files, site) = get_dlp_rules(), _dlp_site()
+    effective = _dlp_rule_states(rules, site.get("dlp.json") or {})
+    return {"available": True, "rules": [dict(r, state=effective[r["id"]]) for r in sorted(rules.values(), key=lambda x: x["id"])]}
+DLP_NAMED_VIEWS = ("signals", "signal", "people", "files")
+def dlp_named_view(name, q1, days):
+    """Valide les paramètres d'une vue nominative et la calcule. Les erreurs de paramètre sont des DlpError (400)."""
+    def to_int(value, default, low, high):
+        try:
+            return max(low, min(high, int(value)))
+        except (TypeError, ValueError):
+            return default
+    page, size = to_int(q1("page", "1"), 1, 1, 1000), to_int(q1("size", "25"), 25, 5, DLP_PAGE_MAX)
+    min_class = q1("min_class", "")
+    if min_class and min_class not in _DLP_CLASS_RANK:
+        raise DlpError(400, "bad_request", "Paramètre invalide.")
+    if name == "signals":
+        priority, rule = q1("priority", "all"), q1("rule", "")
+        if priority not in ["all"] + _DLP_PRIORITIES or (rule and not re.fullmatch(r"DLP-\d{3}", rule)) or q1("attributed", "") not in ("", "known"):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size)
+        target = f"{days}j priorité={priority} règle={rule or '-'} sensibilité>={min_class or '-'} page={data.get('page', 1)}"
+    elif name == "signal":
+        ident = q1("id", "")
+        if not _DLP_UUID.fullmatch(ident):
+            raise DlpError(400, "bad_request", "Identifiant de signal invalide.")
+        data = get_dlp_signal(ident.lower())
+        target = ident.lower()
+    elif name == "people":
+        sort = q1("sort", "priority")
+        if sort not in ("priority", "events", "volume", "recent"):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_people(days, sort, page, size)
+        target = f"{days}j tri={sort} page={data.get('page', 1)}"
+    else:
+        sort = q1("sort", "class")
+        if sort not in ("class", "events", "external", "recent"):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_files(days, min_class, sort, page, size, q1("noise", "") == "1")
+        target = f"{days}j tri={sort} sensibilité>={min_class or '-'} page={data.get('page', 1)}"
+    if name == "signal":
+        returned = 1 if data.get("signal") else 0
+    else:
+        returned = len(data.get("rows", []))
+    return data, target, returned
 def dlp_consultations(limit=200):
     j = audit_read(limit, DLP_CONSULT_FILE)
     keep = ("ts", "actor", "role", "ip", "action", "target", "motif", "result", "seq", "extra")
@@ -5295,9 +5688,37 @@ class H(BaseHTTPRequestHandler):
                     return self._json({"error": "journal_unavailable", "available": False,
                                        "message": "Consultation impossible : le journal ne répond pas."}, 503)
                 return self._json(data)
+            if p == "/m/api/dlp/rules":
+                return self._json(get_dlp_rule_book())
+            name = p.rsplit("/", 1)[-1]
+            if name in DLP_NAMED_VIEWS:
+                # 21/12/2026 : signaux, fiche de signal, personnes, fichiers. Même garde que l'enquête : rôle analyste listé, motif obligatoire,
+                # débit plafonné, consultation écrite dans le journal chaîné avant tout retour (échec du journal = 503).
+                if not dlp_role_ok(user):
+                    trace_denied(name, "role", name, raw_header("X-DLP-Motif"))
+                    return refuse("Vous n'avez pas accès aux consultations nominatives. Contactez le responsable.")
+                try:
+                    motif = _clean_text(urllib.parse.unquote(self.headers.get("X-DLP-Motif", "")), 300, 10, "motif")
+                except AdminError as exc:
+                    raise DlpError(400, "motif_required", str(exc)) from None
+                if not _dlp_rate_ok(user):
+                    raise DlpError(429, "rate_limited", "Trop de consultations nominatives en peu de temps.")
+                view_days = _dlp_days(q1("days", "7"), 7)
+                data, target, returned = dlp_named_view(name, q1, view_days)
+                try:
+                    extra = {"days": view_days}
+                    if self.headers.get("X-DLP-Reuse") == "1":
+                        extra["motif_reuse"] = True
+                    dlp_consult_append(user, "dlp_consult_" + name, f"{name}:{target}", motif, returned, admin_client_ip(self), extra)
+                except OSError:
+                    return self._json({"error": "journal_unavailable", "available": False,
+                                       "message": "Consultation impossible : le journal ne répond pas."}, 503)
+                return self._json(data)
         except DlpError as exc:
             if p.endswith("/investigate"):
                 trace_denied(q1("kind", "account"), exc.code, q1("kind", "account") + ":" + raw_header("X-DLP-Subject"), raw_header("X-DLP-Motif"))
+            elif p.rsplit("/", 1)[-1] in DLP_NAMED_VIEWS and exc.code in ("bad_request", "motif_required", "rate_limited"):
+                trace_denied(p.rsplit("/", 1)[-1], exc.code, p.rsplit("/", 1)[-1], raw_header("X-DLP-Motif"))
             return self._json({"error": exc.code, "available": False, "message": exc.message}, exc.status)
         return self._json({"error": "not found"}, 404)
     def _sse(self):

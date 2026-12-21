@@ -169,6 +169,7 @@ class Engine:
                 self.bump("dropped", "no_identity")
                 continue
             event["dlp_identity_key"], event["dlp_attribution"] = key, attribution
+            rec = None
             if ctx["kind"] in BUFFERED_KINDS:
                 fid = fid_of(ctx["path"]) if ctx["source_type"] == "file_server" else fid_of(ctx["site_url"], ctx["name"])
                 rec = {"t": ctx["ts"], "k": ctx["kind"], "f": fid, "l": level, "b": basis, "s": ctx["source_type"],
@@ -190,7 +191,11 @@ class Engine:
                     aggregates[akey] = agg = event
                 agg["dlp_file_count"] += 1
                 agg["timestamp"] = min(agg["timestamp"], event["timestamp"])
+                if rec is not None:
+                    rec["ei"] = agg["dlp_event_id"]      # 21/12/2026: the compact record names the event that carries it (an identifier, never a name)
                 continue
+            if rec is not None:
+                rec["ei"] = event["dlp_event_id"]
             raw.append(event)
         raw.extend(aggregates.values())
         for agg in ai_aggregates.values():
@@ -294,7 +299,7 @@ class Engine:
             rec = {"t": ctx["ts"], "t2": ctx["ts"], "k": "ai", "s": ctx["source_type"], "svc": ctx["svc"], "ty": ctx["dtype"],
                    "ch": ctx["ch"], "st": status, "mx": 1 if svc.get("scope") == "mixed" else 0,
                    "mc": svc.get("max_level", -1), "by": 0, "n": 0, "q": 0, "ct": 0, "d": src.get("_doc_id") or event["dlp_event_id"],
-                   "ex": ex, "sv": 1 if ctx["service"] else 0, "at": attribution, "dst": ctx["dst"] if ctx["dtype"] == "unlisted" else "",
+                   "ei": event["dlp_event_id"], "ex": ex, "sv": 1 if ctx["service"] else 0, "at": attribution, "dst": ctx["dst"] if ctx["dtype"] == "unlisted" else "",
                    "pc": 1 if ctx["pc"] else 0, "l": 0, "f": "", "b": "none", "x": 0, "tt": "", "lk": 0, "sh": ""}
             agg = aggregates[akey] = {"event": event, "rec": rec, "key": key, "display": ctx["user_raw"] or key}
         rec = agg["rec"]
