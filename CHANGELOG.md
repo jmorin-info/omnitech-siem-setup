@@ -7,6 +7,11 @@ started with the pre-release `0.1.0-rc.1`. Detailed history before December 2026
 revisions of this file.
 
 ## [Unreleased]
+Review fixes to the console redesign (21 December 2026): the network page reports exact totals instead of the 10,000 query
+ceiling, the top bar and menu fit a 1440 px screen (collapsible Reports and Administration groups), the DLP overview shows
+every day of the period and one summary line per state, the health page reads the DLP index for the expected `dlp` source,
+the KPI page names unresolved streams and lists every alert level, false-positive and page-removal confirmations use the
+shared confirmation box, and all dates use one local form with seconds.
 
 Seven work streams delivered together: platform, detections, dashboards, SOC console, response and interactions,
 compatibility, and repository with documentation.

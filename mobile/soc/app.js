@@ -1722,6 +1722,7 @@ function socDrawer(o){o=o||{};
 function socDrawerBack(){const r=DRW.pop();if(!r)return;
   if(r.scrim.parentNode)r.scrim.parentNode.removeChild(r.scrim);if(r.el.parentNode)r.el.parentNode.removeChild(r.el);
   try{if(r.onClose)r.onClose();}catch(e){}
+  if(!DRW.length&&typeof window.socCrumb==="function")window.socCrumb("");   /* le troisième niveau du fil d'Ariane disparaît avec le dernier tiroir */
   const next=socDrawerTop();const op=r.opener;
   if(op&&op.isConnected&&typeof op.focus==="function"&&(!next||next.el.contains(op))){try{op.focus();}catch(e){}}}
 function socDrawerCloseAll(){while(DRW.length)socDrawerBack();}
