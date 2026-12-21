@@ -74,7 +74,9 @@
       var rg = el("div", "kpi-range");
       o.range.forEach(function (r) {
         var cell = el("div", "kpi-range__cell");
-        cell.appendChild(el("span", "ui-stat__sub", r[0]));
+        var lab = el("span", "ui-stat__sub", r[0]);
+        if (r[2]) lab.appendChild(tip(r[2]));
+        cell.appendChild(lab);
         var v = el("b", "kpi-range__value", r[1][0]);
         if (r[1][1]) v.appendChild(el("span", "ui-stat__unit", r[1][1]));
         cell.appendChild(v);
@@ -165,8 +167,10 @@
       tiles.appendChild(stat({ label: T("Délai de détection médian (MTTD)", "Median time to detect (MTTD)"), tone: "medium", period: perLabel,
         tip: T("MTTD : temps écoulé entre l'événement à l'origine et l'alerte. Les alertes regroupant plusieurs événements n'ont pas d'heure de départ unique : on donne une borne basse (premier événement du groupe) et une borne haute (dernier).",
           "MTTD: time between the originating event and the alert. Alerts grouping several events have no single start time: a lower bound (first event of the group) and an upper bound (last event) are given."),
-        range: [[T("Borne basse", "Lower bound"), lo || [T("n.d.", "n/a"), ""]], [T("Borne haute", "Upper bound"), hi || [T("n.d.", "n/a"), ""]]],
-        sub: isNull(un) ? T("aucune détection unitaire mesurée", "no single detection measured") : T("détections unitaires (heure exacte) : ", "single detections (exact time): ") + dur(un) }));
+        range: [[T("Borne basse", "Lower bound"), lo || [T("n.d.", "n/a"), ""], T("Médiane des délais si l'événement d'origine est le premier du groupe d'événements de l'alerte : le plus court possible.", "Median of the delays if the originating event is the first of the alert's event group: the shortest possible.")],
+                [T("Borne haute", "Upper bound"), hi || [T("n.d.", "n/a"), ""], T("Médiane des délais si l'événement d'origine est le dernier du groupe d'événements de l'alerte : le plus long possible.", "Median of the delays if the originating event is the last of the alert's event group: the longest possible.")]],
+        sub: T("Médianes : la vraie valeur est entre les deux bornes (un groupe d'événements n'a pas d'heure de départ unique). ", "Medians: the true value lies between the two bounds (an event group has no single start time). ") +
+             (isNull(un) ? T("Aucune détection unitaire mesurée.", "No single detection measured.") : T("Détections unitaires (heure exacte) : ", "Single detections (exact time): ") + dur(un)) }));
     } else missing.push([T("Délai de détection (MTTD)", "Time to detect (MTTD)"), T("aucune alerte analysable sur la période", "no analyzable alert in the period")]);
     var tk = (cs.prise_en_charge || {}).mediane, tkp = durParts(tk);
     if (tkp) {
@@ -204,14 +208,19 @@
     c1.appendChild(table([T("Sévérité", "Severity"), T("Alertes", "Alerts"), T("Part", "Share")], sevRows, 1,
       T("Graylog classe les alertes sur quatre niveaux (il n'y a pas de niveau « info »).", "Graylog ranks alerts on four levels (there is no \"info\" level).")));
     g1.appendChild(c1);
-    var srcs = a.par_source || [];
     var rawId = function (s) { return /^[0-9a-f]{20,}$/i.test(String(s || "")); };
-    var srcName = function (x) { return rawId(x.titre) ? T("Flux inconnu (", "Unknown stream (") + String(x.titre).slice(0, 4) + "…)" : x.titre; };
-    var unresolved = srcs.some(function (x) { return rawId(x.titre); });
+    // les flux dont le nom n'est pas résolu (identifiants bruts) sont regroupés en une seule ligne : leurs préfixes n'apprennent rien au lecteur
+    var srcs = (a.par_source || []).filter(function (x) { return !rawId(x.titre); });
+    var lost = (a.par_source || []).filter(function (x) { return rawId(x.titre); });
+    var unresolved = lost.length > 0;
+    if (unresolved) {
+      var lostN = lost.reduce(function (s, x) { return s + (Number(x.alertes) || 0); }, 0), lostP = lost.reduce(function (s, x) { return s + (Number(x.part) || 0); }, 0);
+      srcs.push({ titre: T("Flux non identifiés (", "Unidentified streams (") + lost.length + ")", alertes: lostN, part: lostP, lost: true });
+    }
     var c2 = card(T("Alertes par source", "Alerts by source"), perLabel, T("Flux Graylog d'origine de l'alerte.", "Graylog stream the alert comes from."));
-    c2.appendChild(table([T("Source", "Source"), T("Alertes", "Alerts"), T("Part", "Share")], srcs.slice(0, 12).map(function (x) { return [srcName(x), num(x.alertes), pct(x.part)]; }), 1,
+    c2.appendChild(table([T("Source", "Source"), T("Alertes", "Alerts"), T("Part", "Share")], srcs.slice(0, 12).map(function (x) { return [x.titre, num(x.alertes), pct(x.part)]; }), 1,
       (srcs.length > 12 ? T("12 premières sources sur ", "Top 12 sources of ") + srcs.length : "") +
-      (unresolved ? (srcs.length > 12 ? " · " : "") + T("Noms de flux non résolus : l'API Graylog n'a pas répondu.", "Stream names not resolved: the Graylog API did not answer.") : "")));
+      (unresolved ? (srcs.length > 12 ? " · " : "") + T("Les noms de " + lost.length + " flux n'ont pas pu être lus : l'API Graylog n'a pas répondu et aucun nom n'était en mémoire. Ils sont regroupés ici ; un flux peut porter plusieurs alertes, la somme peut dépasser le total.", "The names of " + lost.length + " streams could not be read: the Graylog API did not answer and no name was cached. They are grouped here; an alert can carry several streams, so the sum can exceed the total.") : "")));
     g1.appendChild(c2);
     root.appendChild(g1);
 

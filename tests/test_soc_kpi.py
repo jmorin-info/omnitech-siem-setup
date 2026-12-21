@@ -304,6 +304,20 @@ def test_graylog_api_failure_is_a_warning_and_api_is_get_only(state):
     assert r["alertes"]["par_source"][0]["titre"] == "Flux"
 
 
+def test_stream_names_survive_a_graylog_outage_through_the_cache(state, tmp_path):
+    cache = str(tmp_path / "stream-titles.json")
+    def ok(path):
+        if path.startswith("/events/definitions"):
+            return {"total": 0, "event_definitions": []}
+        return {"streams": [{"id": "s1", "title": "Flux"}]}
+    first, _ = run(state, definitions=None, streams=None, graylog_get=ok, streams_cache=cache)
+    assert first["alertes"]["par_source"][0]["titre"] == "Flux"
+    def down(path):
+        raise OSError("panne simulée")
+    again, _ = run(state, definitions=None, streams=None, graylog_get=down, streams_cache=cache)
+    assert again["alertes"]["par_source"][0]["titre"] == "Flux"      # dernier nom connu, pas l'identifiant brut
+    none, _ = run(state, definitions=None, streams=None, graylog_get=down, streams_cache=str(tmp_path / "absent.json"))
+    assert none["alertes"]["par_source"][0]["titre"] == "s1"          # rien en mémoire : l'identifiant, que la console regroupe
 def test_search_failure_is_never_reported_as_zero(state):
     def failing(index, body):
         return {"hits": {"total": {"value": 0}, "hits": []}, "timed_out": True}
