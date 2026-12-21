@@ -1,4 +1,7 @@
-/* Progressive presentation and accessibility; no authentication, API or data changes. */
+/* Progressive presentation and accessibility; no authentication, API or data changes.
+   Refonte lot 6 (21/12/2026): one page registry (groups, order, labels) read by the menu, the palette, the help, the
+   title and the routing; compact page header (title, clickable breadcrumb, freshness, optional description); one search
+   entry only (the top bar button); menu order recomputed after every script has added its page. */
 (function () {
   "use strict";
   var q = function (selector) { return document.querySelector(selector); };
@@ -9,8 +12,8 @@
   var dataState = null;
   var apiStates = Object.create(null);
   var pageEndpoints = {
-    overview:["/kpis","/timeseries","/by-tactic","/top-detections","/top-sources","/cases","/risk","/attack-graph"],
-    incidents:["/cases"],detections:["/detections"],entities:["/entities","/watchlist","/entity-search"],
+    overview:["/overview-stats","/kpis","/timeseries","/by-tactic","/top-detections","/top-sources","/case-groups","/risk"],
+    incidents:["/case-groups"],detections:["/detections"],entities:["/entities","/watchlist","/entity-search"],
     attack:["/attack-matrix"],graph:["/graph"],twin:["/attack-graph"],ems:["/fortiems"],
     modules:["/modules","/modules/page"],network:["/network"],deploy:["/deploy"],globe:["/geo-flows"],leaks:["/leaks2"],
     health:["/health"],soar:["/soar"],kpi:["/soc-kpi"],ops:["/siem-ops"],admin:["/admin/me"],report:["/report"],playbooks:["/guidance"]
@@ -27,63 +30,107 @@
     var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
     use.setAttribute("href", "#i-" + name); svg.appendChild(use); return svg;
   }
-  function launchSearch(query) {
-    var button = header.querySelector("[data-onclick='openPal()']");
-    if (!button) return;
-    button.click();
-    var input = q("#palIn");
-    if (input && query) {input.value = query; input.dispatchEvent(new Event("input", {bubbles:true}));}
-    if (input) input.focus();
-  }
+  function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function lsSet(key, value) { try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* stockage refusé */ } }
+
+  /* ---------- registre des pages : groupes par tâche (N12), un seul ordre pour le menu, les chiffres 1 à 9 et l'aide ---------- */
   var groups = [
-    {fr:"Pilotage", en:"Monitoring", pages:["overview", "incidents", "detections", "kpi"]},
-    {fr:"Investigation", en:"Investigation", pages:["entities", "attack", "graph", "twin", "playbooks"]},
-    {fr:"Visibilité", en:"Visibility", pages:["modules", "ems", "network", "globe", "leaks"]},
-    {fr:"Administration", en:"Operations", pages:["health", "soar", "ops", "admin", "deploy", "report"]}
+    {id:"now", fr:"Maintenant", en:"Now", pages:["overview", "incidents", "detections"]},
+    {id:"dlp", fr:"DLP", en:"DLP", pages:["dlp"]},
+    {id:"entities", fr:"Entités", en:"Entities", pages:["entities"]},
+    {id:"threats", fr:"Couverture et menaces", en:"Coverage and threats", pages:["attack", "graph", "twin", "leaks", "globe"]},
+    {id:"sources", fr:"Sources et santé", en:"Sources and health", pages:["health", "modules", "ems", "network", "deploy"]},
+    {id:"response", fr:"Réponse", en:"Response", pages:["soar", "playbooks", "interactions"]},
+    {id:"reports", fr:"Rapports", en:"Reports", pages:["kpi", "report"]},
+    {id:"admin", fr:"Administration", en:"Administration", pages:["ops", "admin"]}
   ];
   var labels = [];
   groups.forEach(function (group) {
-    var label = node("div", "pro-nav-label"); labels.push({el:label, group:group}); nav.appendChild(label);
-    group.pages.forEach(function (page) {
-      var link = nav.querySelector("a[data-p='" + page + "']");
-      if (!link) return;
-      link.setAttribute("href", "#p=" + page); link.setAttribute("role", "button");
-      link.addEventListener("click", function (event) {event.preventDefault();});
-      nav.appendChild(link);
-    });
+    var label = node("div", "pro-nav-label"); label.setAttribute("role", "presentation");
+    labels.push({el:label, group:group}); nav.appendChild(label);
   });
+  function groupOf(page) { return groups.filter(function (item) { return item.pages.indexOf(page) >= 0; })[0] || groups[groups.length - 1]; }
+  function pageLinks() { return [].slice.call(nav.querySelectorAll("a[data-p]")); }
+  function shownLinks() { return pageLinks().filter(function (link) { return !link.hidden && link.style.display !== "none"; }); }
+  var laying = false;
+  function layoutNav() {
+    if (laying) return; laying = true;
+    try {
+      var links = {}, placed = {}, wanted = [];
+      pageLinks().forEach(function (link) { links[link.getAttribute("data-p")] = link; });
+      labels.forEach(function (item) {
+        wanted.push(item.el);
+        item.group.pages.forEach(function (page) { if (links[page]) { wanted.push(links[page]); placed[page] = 1; } });
+      });
+      Object.keys(links).forEach(function (page) { if (!placed[page]) wanted.push(links[page]); });   // page inconnue : fin du dernier groupe
+      var current = [].slice.call(nav.children);
+      var same = current.length === wanted.length && wanted.every(function (el, i) { return current[i] === el; });
+      if (!same) wanted.forEach(function (el) { nav.appendChild(el); });
+      pageLinks().forEach(function (link) {
+        var page = link.getAttribute("data-p");
+        if (link.getAttribute("href") !== "#p=" + page) link.setAttribute("href", "#p=" + page);
+        link.setAttribute("role", "button");
+        if (!link.__socNavBound) { link.__socNavBound = true; link.addEventListener("click", function (event) { event.preventDefault(); }); }
+      });
+      numberLinks();
+      labels.forEach(function (item) {
+        var visible = item.group.pages.some(function (page) { var link = links[page]; return link && !link.hidden && link.style.display !== "none"; });
+        if (item.el.hidden !== !visible) item.el.hidden = !visible;
+      });
+    } finally { laying = false; }
+  }
+  /* Les chiffres 1 à 9 ouvrent la Nième page affichée du menu (ordre final) ; l'infobulle et le repère visible disent la même chose. */
+  function numberLinks() {
+    shownLinks().forEach(function (link, index) {
+      var key = link.querySelector(".pro-nav-key");
+      if (index < 9) {
+        if (!key) { key = node("kbd", "pro-nav-key"); key.setAttribute("aria-hidden", "true"); link.appendChild(key); }
+        if (key.textContent !== String(index + 1)) key.textContent = String(index + 1);
+        var tip = text("Raccourci clavier : touche ", "Keyboard shortcut: key ") + (index + 1);
+        if (link.title !== tip) link.title = tip;
+      } else {
+        if (key) key.remove();
+        if (link.hasAttribute("title")) link.removeAttribute("title");
+      }
+    });
+  }
+  layoutNav();
   nav.setAttribute("aria-label", "Navigation principale");
   var logo = q(".brand .logo");
   if (logo) {logo.textContent = ""; logo.appendChild(icon("shield")); logo.setAttribute("aria-hidden", "true");}
   var skip = node("a", "pro-skip"); skip.href = "#pro-page-title";
   skip.addEventListener("click", function (event) {event.preventDefault(); title.focus();});
   document.body.insertBefore(skip, document.body.firstChild);
-  var heading = node("div", "pro-heading"), titleBlock = node("div"), eyebrow = node("div", "pro-eyebrow");
+
+  /* ---------- en-tête de page compact : titre, fil d'Ariane, fraîcheur ; description à la demande ---------- */
+  var heading = node("div", "pro-heading"), titleBlock = node("div", "pro-titleblock");
   var title = node("h1", "pro-page-title"); title.id = "pro-page-title"; title.tabIndex = -1;
-  titleBlock.appendChild(eyebrow); titleBlock.appendChild(title);
+  var crumbs = node("nav", "pro-crumbs"); crumbs.setAttribute("aria-label", "Fil d'Ariane");
+  titleBlock.appendChild(title); titleBlock.appendChild(crumbs);
   var description = q("#pdesc");
-  if (description) {description.classList.add("pro-description");titleBlock.appendChild(description);}
-  var actions = node("div", "pro-heading-actions");
-  var investigation = node("button", "pro-action pro-action-primary"); investigation.type = "button";
-  investigation.appendChild(icon("search")); var investigationLabel = node("span"); investigation.appendChild(investigationLabel);
-  investigation.addEventListener("click", function () {launchSearch("");}); actions.appendChild(investigation);
-  var sources = node("button", "pro-action"); sources.type = "button";
-  sources.appendChild(icon("antenna"));var sourcesLabel = node("span"); sources.appendChild(sourcesLabel);
-  sources.addEventListener("click", function () {var link=nav.querySelector("[data-p='health']");if(link)link.click();}); actions.appendChild(sources);
-  heading.appendChild(titleBlock);heading.appendChild(actions);main.insertBefore(heading, main.firstChild);
-  var search = node("form", "pro-searchbar"); search.setAttribute("role", "search"); search.appendChild(icon("search"));
-  var searchLabel = node("label", "pro-sr"); searchLabel.htmlFor = "pro-search-input";
-  var searchInput = node("input"); searchInput.type = "search";searchInput.id = "pro-search-input";searchInput.autocomplete="off";
-  searchInput.setAttribute("aria-describedby", "pro-search-help");
-  var submit = node("button", "pro-action"); submit.type="submit";
-  search.appendChild(searchLabel);search.appendChild(searchInput);search.appendChild(submit);
-  search.addEventListener("submit", function (event) {event.preventDefault();launchSearch(searchInput.value.trim());});
-  main.insertBefore(search, heading.nextSibling);
-  var context = node("div", "pro-context"), status = node("span", "pro-context-item"), statusText = node("span");
+  var context = node("div", "pro-context"), status = node("span", "pro-context-item pro-fresh"), statusText = node("span");
   var statusIcon = icon("refresh");statusIcon.classList.add("pro-status-icon");status.appendChild(statusIcon);status.appendChild(statusText);
   status.setAttribute("role", "status");status.setAttribute("aria-live", "polite");
-  var filter = node("span", "pro-context-item pro-filter-state"), note = node("span", "pro-view-note");note.id="pro-search-help";
-  context.appendChild(status);context.appendChild(filter);context.appendChild(note);main.insertBefore(context, search.nextSibling);
+  var filter = node("span", "pro-context-item pro-filter-state");
+  var about = node("button", "pro-about"); about.type = "button"; about.setAttribute("aria-controls", "pdesc");
+  var aboutLabel = node("span"); about.appendChild(icon("help")); about.appendChild(aboutLabel);
+  context.appendChild(status); context.appendChild(filter);
+  heading.appendChild(titleBlock); heading.appendChild(context); heading.appendChild(about);
+  main.insertBefore(heading, main.firstChild);
+  if (description) {
+    description.classList.add("pro-description");
+    description.id = "pdesc";
+    main.insertBefore(description, heading.nextSibling);
+  }
+  var descOpen = lsGet("soc.pdesc") === "1";
+  function applyDesc() {
+    var has = !!description && !!description.textContent.trim();
+    if (description && description.hidden !== (!descOpen || !has)) description.hidden = !descOpen || !has;
+    var expanded = descOpen ? "true" : "false";
+    if (about.getAttribute("aria-expanded") !== expanded) about.setAttribute("aria-expanded", expanded);
+    if (about.hidden !== !has) about.hidden = !has;
+  }
+  about.addEventListener("click", function () { descOpen = !descOpen; lsSet("soc.pdesc", descOpen ? "1" : "0"); applyDesc(); });
   var headerSearch = header.querySelector("[data-onclick='openPal()']");
   var headerSearchLabel, key;
   if (headerSearch) {
@@ -98,23 +145,41 @@
     el.addEventListener("input", update);el.addEventListener("change", update);
   });
   function currentPage() {var active=nav.querySelector("a.on");return active?active.getAttribute("data-p"):"overview";}
+  var extraCrumb = "";
+  /* Troisième niveau du fil d'Ariane : élément ouvert dans un tiroir (détection, dossier, incident) ; vide à la fermeture. */
+  window.socCrumb = function (label) { extraCrumb = String(label || "").slice(0, 80); schedule(); };
+  function renderCrumbs(page, current, pageTitle) {
+    var group = groupOf(page), parts = [];
+    crumbs.textContent = "";
+    var first = group.pages.filter(function (p) { return nav.querySelector("a[data-p='" + p + "']"); })[0] || page;
+    var link = node("a", "pro-crumb", en() ? group.en : group.fr); link.href = "#p=" + first;
+    link.addEventListener("click", function (event) { event.preventDefault(); if (typeof window.socDrawerCloseAll === "function") window.socDrawerCloseAll(); if (typeof goNav === "function") goNav(first); });
+    parts.push(link);
+    var self = node("a", "pro-crumb", pageTitle); self.href = "#p=" + page;
+    if (extraCrumb) {
+      self.addEventListener("click", function (event) { event.preventDefault(); if (typeof window.socDrawerCloseAll === "function") window.socDrawerCloseAll(); });
+      parts.push(self);
+      var here = node("span", "pro-crumb pro-crumb-here", extraCrumb); here.setAttribute("aria-current", "page"); parts.push(here);
+    } else { self.removeAttribute("href"); self.className = "pro-crumb pro-crumb-here"; self.setAttribute("aria-current", "page"); parts.push(self); }
+    parts.forEach(function (part, i) {
+      if (i) { var sep = node("span", "pro-crumb-sep", "›"); sep.setAttribute("aria-hidden", "true"); crumbs.appendChild(sep); }
+      crumbs.appendChild(part);
+    });
+  }
   function update() {
     skip.hidden=q("#app").style.display!=="grid";
+    layoutNav();
     var page=currentPage(),current=nav.querySelector("a.on"),pageSection=document.getElementById("p-"+page);
     var nextTitle=q("#ptitle")?q("#ptitle").textContent:"OMNI SOC";
     if(title.textContent!==nextTitle)title.textContent=nextTitle;
-    var group=groups.filter(function (item) {return item.pages.indexOf(page)>=0;})[0];
-    eyebrow.textContent=text("Centre des opérations de sécurité", "Security operations center")+" / "+(group?(en()?group.en:group.fr):"");
+    if(!crumbs.__page||crumbs.__page!==page+"|"+nextTitle+"|"+extraCrumb+"|"+(en()?"en":"fr")){crumbs.__page=page+"|"+nextTitle+"|"+extraCrumb+"|"+(en()?"en":"fr");renderCrumbs(page,current,nextTitle);}
     labels.forEach(function (item) {item.el.textContent=en()?item.group.en:item.group.fr;});
     nav.setAttribute("aria-label", text("Navigation principale", "Main navigation"));
     nav.querySelectorAll("a[data-p]").forEach(function (link) {if(link===current)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");});
     if(pageSection) {pageSection.setAttribute("aria-labelledby",title.id);var busy=q("#refBtn");pageSection.setAttribute("aria-busy",busy&&busy.getAttribute("aria-busy")==="true"?"true":"false");}
     skip.textContent=text("Aller au contenu", "Skip to content");
-    investigationLabel.textContent=text("Rechercher", "Search");sourcesLabel.textContent=text("État des sources", "Source health");
-    searchLabel.textContent=text("Rechercher des journaux ou une entité", "Search logs or an entity");
-    searchInput.placeholder=text("Rechercher un compte, une IP, une machine ou un événement…", "Search an account, IP, host or event…");
-    submit.textContent=text("Rechercher", "Search");
-    note.textContent=text("Recherche globale : navigation, entités et journaux.", "Global search: navigation, entities and logs.");
+    aboutLabel.textContent=text("À propos de cette page", "About this page");
+    applyDesc();
     if(headerSearchLabel)headerSearchLabel.textContent=text("Recherche globale", "Global search");
     if(headerSearch)headerSearch.setAttribute("aria-label",text("Ouvrir la recherche globale", "Open global search"));
     var refreshing=q("#refBtn")&&q("#refBtn").getAttribute("aria-busy")==="true";
@@ -141,7 +206,9 @@
     if(pageSection)pageSection.querySelectorAll("input.search, .dfilter select").forEach(function (el) {if(el.value.trim())values.push(el.tagName==="SELECT"?el.options[el.selectedIndex].text:el.value.trim());});
     var chosen=pageSection&&pageSection.querySelector(".fchip[aria-pressed=true]");
     if(chosen)values.push(chosen.textContent.trim());
-    filter.textContent=values.length?text("Filtres : ", "Filters: ")+values.join(" · "):text("Vue : ", "View: ")+nextTitle;
+    var filterText=values.length?text("Filtres : ", "Filters: ")+values.join(" · "):"";
+    if(filter.textContent!==filterText)filter.textContent=filterText;
+    if(filter.hidden!==!values.length)filter.hidden=!values.length;
     document.querySelectorAll(".inc[data-onclick],.pi[data-onclick]").forEach(function (row) {
       if(!row.hasAttribute("tabindex")) {row.tabIndex=0;row.setAttribute("role","button");}
     });
@@ -154,13 +221,26 @@
     apiStates[state.path]={ok:state.ok,cachedAt:state.cachedAt||0};schedule();
   });
   var observer=new MutationObserver(function (changes) {
-    if(changes.some(function (change) {return !change.target.closest || !change.target.closest(".pro-heading,.pro-searchbar,.pro-context,.pro-nav-label");}))schedule();
+    if(changes.some(function (change) {return !change.target.closest || !change.target.closest(".pro-heading,.pro-nav-label");}))schedule();
   });
-  [nav,q("#ptitle"),q("#updPill"),q("#refBtn"),q("#incFeed"),q("#detFeed"),q("#palList")].forEach(function (el) {
-    if(el)observer.observe(el,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["class","aria-busy","aria-pressed"]});
+  [nav,q("#ptitle"),q("#updPill"),q("#refBtn"),q("#incFeed"),q("#detFeed"),q("#palList"),description].forEach(function (el) {
+    if(el)observer.observe(el,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["class","aria-busy","aria-pressed","hidden"]});
   });
   observer.observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
   observer.observe(document.body,{attributes:true,attributeFilter:["class"]});
   document.addEventListener("click",function(event){if(event.target.closest("#nav,.fchip,#bnav"))schedule();});
+  window.addEventListener("load",function(){layoutNav();schedule();});     /* les scripts chargés après celui-ci ont ajouté leur page */
+  /* Registre exposé : même ordre et mêmes libellés pour la palette, l'aide, le menu mobile et le routage. */
+  window.socPages = {
+    groups: groups,
+    groupOf: groupOf,
+    ordered: function () { return shownLinks().map(function (link) { return link.getAttribute("data-p"); }); },
+    label: function (page) {
+      var link = nav.querySelector("a[data-p='" + page + "']");
+      var span = link && link.querySelector("span:not(.ic):not(.navbadge):not(.pro-nav-key)");
+      return span ? span.textContent.trim() : page;
+    },
+    has: function (page) { return !!nav.querySelector("a[data-p='" + page + "']"); }
+  };
   update();
 })();
