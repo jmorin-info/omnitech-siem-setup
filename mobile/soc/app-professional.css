@@ -350,5 +350,12 @@ html .kpis > * {flex:1 1 200px;min-width:0;}
   html .kpis:has(> :nth-child(6):last-child) > * {flex-basis:calc((100% - 2 * var(--sp-4)) / 3);}
 }
 @media (max-width:640px) {html .kpis {gap:var(--sp-3);}html .kpis > * {flex-basis:calc((100% - var(--sp-3)) / 2);}}
+/* page Exploitation : même répartition sans carte orpheline (11 cartes = 4+4+3 étirées) */
+html .opsgrid {display:flex;flex-wrap:wrap;gap:var(--sp-3);}
+html .opsgrid > * {flex:1 1 230px;min-width:0;}
+@media (max-width:640px) {html .opsgrid > * {flex-basis:calc((100% - var(--sp-3)) / 2);}}
+/* fraîcheur des données : la pastille garde sa largeur, c'est le fil d'Ariane qui se raccourcit (constat C4) */
+html header .pill.upd {flex:0 0 auto;min-width:max-content;}
+html #ptitle {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 /* liste déroulante native : mêmes couleurs que les champs, dans les deux thèmes */
 html select {background:var(--surface-sunken);color:var(--text);}
