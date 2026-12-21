@@ -106,7 +106,7 @@ Navigation is grouped in four sections. On a phone, the bottom bar gives Home, I
 | | **Deployment**, **Report** | Agent enrollment helpers and a printable summary. |
 | | **Administration** | SOC administrators only. See [Administration space](#administration-space). |
 
-A data-leakage page (`#p=dlp`, observation only) is planned; see the [OMNI-DLP technical design](dlp/OMNI-DLP-TECHNICAL-DESIGN.md).
+The data-leakage page (`#p=dlp`) is observation only; see the [OMNI-DLP technical design](dlp/OMNI-DLP-TECHNICAL-DESIGN.md).
 
 ![Incident queue, dark theme](assets/screenshots/incidents.png)
 
@@ -309,6 +309,26 @@ With `SOC_ADMIN_DRY_RUN=1`, every action is simulated and audited but never appl
 
 Out of scope: account creation and passwords (Graylog or the directory), the Graylog pipeline allowlist file, and the triage LLM layer.
 
+## Interface design and front-end files
+The December 2026 redesign keeps the page identifiers (`#p=...`) and the menu entries, and moves every style out of `index.html` into dedicated sheets. All of them are plain files named `app-<topic>.css|js`, loaded without a build step, and every one must be listed in the `SHELL` array of `sw.js` and carry the same `?v=` string in `index.html`.
+| File | Role |
+|---|---|
+| `app-tokens.css` | Single source of colours, severity scale (critical, high, medium, low, info), colour-blind-safe chart palette, spacing, radius and type scales, and the shared components (`ui-btn`, `ui-pill`, `ui-state`, `ui-table`). |
+| `app-base.css` | The former inline `<style>` of `index.html`, unchanged in order of the cascade. |
+| `app-professional.css` / `app-professional.js` | Theme blocks (dark and light) that must equal the defaults of the appearance API; menu grouping. |
+| `app-shell.css` | Compact page header, search field, the *To handle* strip and the shared detail drawer (Close button, Back, Escape closes one layer at a time). |
+| `app-dlp.css` / `app-dlp.js` | DLP page, built with `createElement` and `textContent`, no hard-coded colour. |
+| `app-cases.css` / `app-cases.js` | Incident queue, incident panel and entity file. |
+| `app-admin.css` / `app-admin.js` | Administration space and the shared confirmation dialog (`window.socAsk`) and date helper (`window.socTime`). |
+| `app-exploit.css` / `app-exploit.js` | Operations pages: SIEM operations and health cards, with the same loading, empty and error states. |
+| `app-interactions.js` | Response and interactions page. Its proposal form can be prefilled by `window.socRespond({account, host, ip, incident, reason})`; the outbox tab is shown to administrators only. |
+Rules that keep the front end safe and testable:
+- No inline script and no external resource; click handlers are `data-on*` attributes using the restricted grammar of `app-csp.js`, and every name they call must be a global function, a `window.x` assignment or a getter in `app-handlers.js` (`tests/test_console_handlers.py` checks this).
+- Buttons are distinguished by effect (primary, neutral, danger), spelled out in full. Every action with an effect asks for one uniform confirmation, shows a busy state, and keeps the form filled in after a refusal from the server.
+- Every figure states what it counts and over which period; a truncated list says "top N of M".
+- Syntax of every script is checked with `bash tools/check-js-syntax.sh` (`NODE=<path> bash tools/check-js-syntax.sh [file...]`); the CI lint job runs it, and the matching pytest case is skipped when Node is absent.
+### DLP views
+The DLP page is still read-only (`GET` only, no action of any kind). It offers *Signals* (sorted by a computed priority), *People*, *Files* and a signal sheet listing the member events, next to the aggregate views. The named routes are `GET /m/api/dlp/signals`, `/signal`, `/people`, `/files` and `/rules`; they use the same guard as the investigation (analyst listed in `DLP_ANALYSTS`, otherwise administrator), require a typed reason for every named look-up, and write one entry per look-up to the chained consultation journal (actions `dlp_consult_signals`, `dlp_consult_signal`, `dlp_consult_people`, `dlp_consult_files`). The reason is never kept by the front end. Signals and observed activities are counted separately.
 ## Content Security Policy design
 
 The console is served with a strict policy: `script-src 'self'`, no inline script and no inline event handler. Interactivity therefore goes through a small dispatcher:
