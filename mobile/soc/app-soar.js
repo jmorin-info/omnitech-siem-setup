@@ -6,8 +6,8 @@ const SEVL={get ok(){return T("Tout va bien","All good");},get warn(){return T("
 let OPSD=null;
 const fmtAge=s=>{if(s==null)return"?";if(s<120)return s+" s";if(s<7200)return Math.round(s/60)+" min";return Math.round(s/3600)+" h";};
 /* 21/12/2026 : une seule forme d'heure (socTime, app.js) : jj/MM/aaaa hh:mm:ss, heure locale */
-const fmtUntil=e=>window.socTime?window.socTime(new Date(e*1000)):new Date(e*1000).toLocaleString(EN()?"en-GB":"fr");
-const d16=v=>window.socTime?window.socTime(v):String(v||"").slice(0,16).replace("T"," ");
+const fmtUntil=e=>window.socTimeText?window.socTimeText(new Date(e*1000)):new Date(e*1000).toLocaleString(EN()?"en-GB":"fr");
+const d16=v=>window.socTimeText?window.socTimeText(v):String(v||"").slice(0,16).replace("T"," ");
 const dTxt=v=>window.socDateText?window.socDateText(v):v;
 window.glSearch=function(q,sec){return "/search?q="+encodeURIComponent(q||"*")+"&rangetype=relative&relative="+(sec||604800);};
 window.caseQuery=function(x){const t=String((x&&x.entities)||"").split(/[,;\s]+/).map(v=>v.replace(/^[a-z_]+:/i,"").replace(/"/g,"")).filter(v=>v&&v.length>2).slice(0,4);

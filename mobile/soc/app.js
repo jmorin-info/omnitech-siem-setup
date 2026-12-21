@@ -32,7 +32,7 @@ const socTime=t=>{if(t==null||t==="")return"";let d;
   else d=new Date((""+t).replace(" ","T").replace(/(Z|[+-]\d\d:?\d\d)?$/,"Z"));
   if(isNaN(d.getTime()))return ""+t;
   try{return d.toLocaleString(LANG==="en"?"en-GB":"fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});}catch(e){return ""+t;}};
-window.socTime=socTime;
+window.socTimeText=socTime;   /* texte brut ; window.socTime (app-admin.js) rend une balise <time> */
 /* Texte serveur déjà mis en forme (page Exploitation) : les dates « aaaa-MM-jj hh:mm:ss » passent en « jj/MM/aaaa hh:mm:ss », sans changer de fuseau. */
 window.socDateText=s=>(""+(s==null?"":s)).replace(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/g,(m,y,mo,d,tm)=>d+"/"+mo+"/"+y+" "+(tm.length===5?tm+":00":tm));
 /* Entités à risque : une identité écrite avec et sans domaine (SECURITY\adm-x, adm-x) ou en casse différente ne compte qu'une fois. */
