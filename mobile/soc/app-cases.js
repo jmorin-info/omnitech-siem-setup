@@ -117,24 +117,46 @@ function chipsHtml() {
             mine: T("Mes incidents", "Mine"), closed: T("Clos", "Closed"), all: T("Tous", "All") };
   return FILTERS.map(function (f) { return '<button type="button" class="fchip" aria-pressed="' + (f === F) + '" data-onclick="socIncFilter(\'' + f + '\')">' + esc(L[f]) + '</button>'; }).join("");
 }
+var ALLNEW = false;   // 21/12/2026 : tous les groupes sont « Nouveau » : le badge n'apporte rien et disparaît
+/* Entité vide ou locale : libellée au lieu d'être affichée telle quelle (« Aucun », 127.0.0.1). Null = à ne pas afficher. */
+function entLabel(e) {
+  var s = String(e == null ? "" : e).trim();
+  if (!s || /^(aucun|aucune|none|null|n\/a|-|—)$/i.test(s)) return null;
+  if (/^(127\.0\.0\.1|::1|localhost)$/i.test(s)) return T("hôte local", "local host") + " (" + s + ")";
+  return s;
+}
+/* Contexte du formulaire « Proposer une réponse » (app-interactions.js) déduit des entités d'un incident ou d'une entité. */
+function respondCtx(list, incident, motif) {
+  var ctx = { motif: motif || "" }; if (incident) ctx.incident = incident;
+  (list || []).forEach(function (e) {
+    var s = String(e || "").trim(); if (!s || entLabel(s) === null || /^(127\.0\.0\.1|::1|localhost)$/i.test(s)) return;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(s)) { if (!ctx.ip) ctx.ip = s; }
+    else if (s.indexOf("@") > 0) { if (!ctx.upn) ctx.upn = s; }
+    else if (/^(bx|iv|lc|in)-[a-z0-9-]+$/i.test(s)) { if (!ctx.hote) ctx.hote = s; }
+    else if (!ctx.compte) ctx.compte = s.split("\\").pop();
+  });
+  return ctx;
+}
+function canRespond() { return typeof window.socRespond === "function" && !!q1("#nav a[data-p='interactions']"); }
+function respondBtn(act) { return canRespond() ? '<button type="button" class="ui-btn" data-cs-act="' + act + '" title="' + esc(T("Ouvre le formulaire de réponse, prérempli ; rien n'est envoyé avant votre validation", "Opens the pre-filled response form; nothing is sent before you confirm")) + '">' + esc(T("Proposer une réponse", "Propose a response")) + '</button>' : ""; }
 function rowHtml(g, i) {
   var c = sev(g), sel = !!SEL[g.key], tt = titleOf(g);
-  var ents = (g.entities || []).slice(0, 4).map(function (e, k) { return '<button type="button" class="echip" data-onclick="socCaseEnt(event,' + i + ',' + k + ')" title="' + esc(T("Dossier 360°", "360° dossier")) + '">' + esc(e) + '</button>'; }).join("");
+  var ents = (g.entities || []).slice(0, 4).map(function (e, k) { var lb = entLabel(e); return lb === null ? "" : '<button type="button" class="echip" data-onclick="socCaseEnt(event,' + i + ',' + k + ')" title="' + esc(T("Dossier 360°", "360° dossier")) + '">' + esc(lb) + '</button>'; }).join("");
+  if (!ents) ents = '<span class="muted">' + esc(T("aucune entité identifiée", "no entity identified")) + '</span>';
   if ((g.entities || []).length > 4) ents += '<span class="muted"> +' + (g.entities.length - 4) + '</span>';
   var sigs = (g.signals || []).slice(0, 3).map(function (s) { return '<span class="cs-chip" title="' + esc(T("Signal qui a déclenché la règle", "Signal that triggered the rule")) + '">' + esc(s) + '</span>'; }).join("");
   var disp = g.disposition === "false_positive" ? '<b class="dfp">' + T("Faux positif", "False positive") + '</b>' : g.disposition === "true_positive" ? '<b class="dvp">' + T("Vrai positif", "True positive") + '</b>' :
              g.disposition === "mixed" ? '<span class="muted">' + T("qualifications mixtes", "mixed verdicts") + '</span>' : "";
-  var acts = g.open ? '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseQuick(event,' + i + ',\'take\')" title="' + esc(T("M'assigner et passer en cours (t)", "Assign to me and start (t)")) + '">' + esc(T("Prendre en charge", "Take")) + '</button>' +
-             '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseQuick(event,' + i + ',\'fp\')" title="' + esc(T("Qualifier faux positif et clore les incidents ouverts du groupe (confirmation demandée)", "Mark false positive and close the open incidents of the group (confirmation required)")) + '">' + esc(T("Clore : faux positif…", "Close: false positive…")) + '</button>' : "";
+  var acts = g.open ? '<button type="button" class="ui-btn ui-btn--sm ui-btn--primary" data-onclick="socCaseQuick(event,' + i + ',\'take\')" title="' + esc(T("M'assigner et passer en cours (t)", "Assign to me and start (t)")) + '">' + esc(T("Prendre en charge", "Take")) + '</button>' : "";   // une seule action par ligne ; clore, Graylog et le reste sont dans le tiroir
   var win = winOfGroup(g);
   return '<div class="inc grp sev-' + c + (sel ? " sel" : "") + (g.open ? "" : " done") + '" data-onclick="socCaseOpen(' + i + ')" data-i="' + i + '">' +
     '<div class="top"><input type="checkbox" class="gsel" aria-label="' + esc(T("Sélectionner", "Select")) + " : " + esc(tt) + '" data-onclick="socCaseSel(event,' + i + ')"' + (sel ? " checked" : "") + '>' +
     sevUi(c) + '<span class="ttl">' + esc(tt) + '</span>' +
     (g.count > 1 ? '<span class="gcount" title="' + esc(g.count + T(" incidents identiques (même règle, mêmes entités)", " identical incidents (same rule, same entities)")) + '">×' + g.count + '</span>' : "") +
-    stPill(g.status, g.open && g.open < g.count ? g.open + "/" + g.count : "") +
+    (ALLNEW && !(g.open && g.open < g.count) ? "" : stPill(g.status, g.open && g.open < g.count ? g.open + "/" + g.count : "")) +
     '<span class="ts" title="' + esc(fmt(g.last_ts)) + '">' + esc(ago(g.last_ts)) + '</span></div>' +
     '<div class="meta">' + ents + (g.mitre ? '<span class="gmitre">' + esc(g.mitre) + '</span>' : "") + sigs + (g.assignee ? '<span class="gwho">' + esc(g.assignee) + '</span>' : "") + disp + '</div>' +
-    '<div class="gacts">' + acts + '<a class="ui-btn ui-btn--sm gl" href="' + esc(glFor(caseQuery(g), win)) + '" target="_blank" rel="noopener" data-onclick="event.stopPropagation()" title="' + esc(T("Recherche Graylog sur la fenêtre de l'incident : ", "Graylog search over the incident window: ") + winLabel(win)) + '">Graylog ↗</a></div></div>';
+    (acts ? '<div class="gacts">' + acts + '</div>' : "") + '</div>';
 }
 function bulkHtml() {
   var keys = Object.keys(SEL); if (!keys.length) return "";
@@ -142,8 +164,8 @@ function bulkHtml() {
   return '<b>' + keys.length + T(" groupe(s) · ", " group(s) · ") + n + T(" incident(s)", " incident(s)") + '</b>' +
     '<input id="incBulkNote" class="ui-input motif" maxlength="300" placeholder="' + esc(T("Motif (facultatif, ajouté aux incidents)", "Reason (optional, added to the incidents)")) + '" aria-label="' + esc(T("Motif", "Reason")) + '">' +
     '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseBulk(\'take\')">' + esc(T("Prendre en charge", "Take")) + '</button>' +
-    '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseBulk(\'fp\')">' + esc(T("Clore : faux positif…", "Close: false positive…")) + '</button>' +
-    '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseBulk(\'tp\')">' + esc(T("Clore : vrai positif…", "Close: true positive…")) + '</button>' +
+    '<button type="button" class="ui-btn ui-btn--sm ui-btn--danger" data-onclick="socCaseBulk(\'fp\')">' + esc(T("Clore comme faux positif…", "Close as false positive…")) + '</button>' +
+    '<button type="button" class="ui-btn ui-btn--sm ui-btn--danger" data-onclick="socCaseBulk(\'tp\')">' + esc(T("Clore comme vrai positif…", "Close as true positive…")) + '</button>' +
     '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseSelNone()">' + esc(T("Désélectionner", "Clear")) + '</button>';
 }
 function render() {
@@ -152,8 +174,9 @@ function render() {
   var so = q1("#incSort");
   if (so) { so.innerHTML = [["prio", T("Tri : priorité", "Sort: priority")], ["recent", T("Tri : plus récents", "Sort: most recent")], ["volume", T("Tri : volume", "Sort: volume")]]
       .map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === SORT ? " selected" : "") + '>' + esc(o[1]) + '</option>'; }).join(""); }
-  var qi = q1("#incQ"); if (qi) { if (document.activeElement !== qi && qi.value !== QUERY) qi.value = QUERY; qi.placeholder = T("Filtrer : titre, entité, technique, signal, assigné…", "Filter: title, entity, technique, signal, assignee…"); qi.setAttribute("aria-label", qi.placeholder); }
+  var qi = q1("#incQ"); if (qi) { if (document.activeElement !== qi && qi.value !== QUERY) qi.value = QUERY; qi.placeholder = T("Filtrer les incidents", "Filter incidents"); qi.title = T("Cherche dans le titre, l'entité, la technique, le signal et la personne assignée", "Searches title, entity, technique, signal and assignee"); qi.setAttribute("aria-label", qi.title); }
   if (!CG) return;   // avant la première lecture : squelette de chargement (jamais « aucun incident »)
+  ALLNEW = GROUPS.length > 1 && GROUPS.every(function (x) { return x.status === "new"; });
   VIEW = sorted(GROUPS.filter(match));
   var sum = q1("#incSum");
   if (sum && CG) {
@@ -176,7 +199,7 @@ function badges() {
   var b = q1("#bbInc");
   if (b) { b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n); b.setAttribute("aria-label", n + T(" groupe(s) critique(s) ou élevé(s) à traiter", " critical or high group(s) to handle")); }
   var a = q1('#nav a[data-p="incidents"]');
-  if (a) { var s = a.querySelector(".navbadge"); if (n) { if (!s) { s = document.createElement("span"); s.className = "navbadge"; a.appendChild(s); } s.textContent = n > 99 ? "99+" : String(n); s.title = T("groupes critiques ou élevés à traiter", "critical or high groups to handle"); } else if (s) s.remove(); }
+  if (a) { var s = a.querySelector(".navbadge"); if (n) { if (!s) { s = document.createElement("span"); s.className = "navbadge"; a.appendChild(s); } s.textContent = n > 99 ? "99+" : String(n); s.title = n + T(" groupes critiques ou élevés à traiter ; ", " critical or high groups to handle; ") + (CG && CG.open_groups != null ? CG.open_groups + T(" groupes à traiter en tout (", " groups to handle in total (") + (CG.open_incidents || 0) + T(" incidents, tous niveaux)", " incidents, all levels)") : ""); } else if (s) s.remove(); }
   try { if (navigator.setAppBadge) { if (n) navigator.setAppBadge(n); else navigator.clearAppBadge(); } } catch (e) { /* non pris en charge */ }
   window.SOC_HOT_GROUPS = n;
   var t = document.title.replace(/^\(\d+\+?\) /, "");
@@ -446,8 +469,8 @@ function caseShell(g) {
     '<section class="ui-drawer__section"><h3>' + esc(T("Décision", "Decision")) + '</h3>' +
     '<textarea id="cgNote" class="ui-textarea" rows="2" maxlength="1000" placeholder="' + esc(T("Motif ou note d'investigation (facultatif, joint à l'action)", "Reason or investigation note (optional, attached to the action)")) + '" aria-label="' + esc(T("Motif ou note", "Reason or note")) + '"></textarea>' +
     '<div class="ui-btn-row cs-acts"><button type="button" class="ui-btn ui-btn--primary" id="cgTake" data-cs-act="take" title="t"></button>' +
-    '<button type="button" class="ui-btn" id="cgFp" data-cs-act="fp" title="f">' + esc(T("Clore : faux positif…", "Close: false positive…")) + ' <kbd class="cs-kbd">f</kbd></button>' +
-    '<button type="button" class="ui-btn" id="cgTp" data-cs-act="tp" title="v">' + esc(T("Clore : vrai positif traité…", "Close: handled true positive…")) + ' <kbd class="cs-kbd">v</kbd></button>' +
+    '<button type="button" class="ui-btn ui-btn--danger" id="cgFp" data-cs-act="fp" title="f">' + esc(T("Clore comme faux positif…", "Close as false positive…")) + ' <kbd class="cs-kbd">f</kbd></button>' +
+    '<button type="button" class="ui-btn ui-btn--danger" id="cgTp" data-cs-act="tp" title="v">' + esc(T("Clore comme vrai positif traité…", "Close as handled true positive…")) + ' <kbd class="cs-kbd">v</kbd></button>' + respondBtn("respond") +
     '<button type="button" class="ui-btn" id="cgNoteBtn" data-cs-act="note" title="n">' + esc(T("Ajouter la note", "Add note")) + ' <kbd class="cs-kbd">n</kbd></button>' +
     '<button type="button" class="ui-btn" id="cgReopen" data-cs-act="reopen" hidden>' + esc(T("Rouvrir", "Reopen")) + '</button></div>' +
     '<div class="ui-btn-row cs-assign"><label class="ui-muted" for="cgAsg">' + esc(T("Assigner à", "Assign to")) + '</label><input id="cgAsg" class="ui-input" autocomplete="off" placeholder="' + esc(T("compte à assigner", "account to assign")) + '">' +
@@ -579,7 +602,8 @@ function chromeEnt() {
     var list = GROUPS.filter(function (g) { return (g.entities || []).some(function (e) { var a = String(e).toLowerCase(); return a === String(top.full || "").toLowerCase() || a === String(top.label || "").toLowerCase() || a.split("\\").pop() === String(top.label || "").toLowerCase(); }); })
       .sort(function (a, b) { return ((b.open ? 1 : 0) - (a.open ? 1 : 0)) || (rank(sev(b)) - rank(sev(a))); }).slice(0, 8);
     var box = document.createElement("div"); box.className = "cs-linked blk";
-    box.innerHTML = '<div class="lbl">' + esc(T("Incidents liés à cette entité", "Incidents tied to this entity")) + '</div>' + (list.length ? '<div class="cs-rels">' + list.map(groupBtn).join("") + '</div>' : '<div class="ui-muted">' + esc(T("Aucun incident corrélé sur la période.", "No correlated incident over the period.")) + '</div>');
+    var rb = canRespond() ? '<div class="ui-btn-row">' + respondBtn("respond-ent") + '</div>' : "";
+    box.innerHTML = '<div class="lbl">' + esc(T("Incidents liés à cette entité", "Incidents tied to this entity")) + '</div>' + (list.length ? '<div class="cs-rels">' + list.map(groupBtn).join("") + '</div>' : '<div class="ui-muted">' + esc(T("Aucun incident corrélé sur la période.", "No correlated incident over the period.")) + '</div>') + rb;
     ehd.parentNode.insertBefore(box, ehd.nextSibling);
   }
 }
@@ -603,6 +627,7 @@ function onDrawerClick(e) {
   if (a === "open-group") return openGroupByKey(b.getAttribute("data-key"));
   if (a === "copy-link") { var gg = byKey(OPEN_KEY); if (gg) copyLink(b, location.origin + "/soc/#p=incidents&case=" + encodeURIComponent(gg.id)); return; }
   if (a === "copy-ent") { var t = STACK[STACK.length - 1]; if (t && t.t === "ent") copyLink(b, location.origin + "/soc/#e=" + encodeURIComponent(t.full || t.label)); return; }
+  if (a === "respond-ent") { var te = STACK[STACK.length - 1]; if (te && te.t === "ent" && window.socRespond) window.socRespond(respondCtx([te.full || te.label], "", T("Entité ", "Entity ") + (te.label || te.full || ""))); return; }
   if (a === "copy-ev") { var ev = DETAIL.data && DETAIL.data.events && DETAIL.data.events[+b.getAttribute("data-i")]; if (ev) copyLink(b, ev.msg || ""); return; }
   if (a === "refresh-detail" || a === "retry-detail") { var cg = byKey(OPEN_KEY); if (cg) loadDetail(cg, true); return; }
   drawerAct(a, b);
@@ -611,6 +636,7 @@ function drawerAct(what, btn) {
   var g = byKey(OPEN_KEY); if (!g) return;
   var noteEl = q1("#cgNote"), note = ((noteEl || {}).value || "").trim();
   var done = function (clear) { return function (ok) { if (ok && clear && noteEl && noteEl.isConnected) noteEl.value = ""; if (ok) { delete DRAFTS[g.key]; var cur = byKey(g.key); if (cur && OPEN_KEY === cur.key) loadDetail(cur, true); } return ok; }; };
+  if (what === "respond") { if (window.socRespond) window.socRespond(respondCtx(g.entities, g.id, T("Incident : ", "Incident: ") + titleOf(g))); return; }
   if (what === "take") return act(targetIds(g), "take", "", note, T("Pris en charge.", "Taken."), btn).then(done(true));
   if (what === "fp" || what === "tp") {
     var v = what === "fp" ? "false_positive" : "true_positive", ids = targetIds(g);

@@ -175,10 +175,11 @@
           "Time between case creation and the first action on it (status, assignment, note). \"Human\" excludes automatic actions."),
         sub: num(cs.dossiers_periode) + T(" dossiers ; par un analyste : ", " cases; by an analyst: ") + dur((cs.prise_en_charge_humaine || {}).mediane) }));
     } else missing.push([T("Prise en charge médiane", "Median time to take over"), T("aucun dossier pris en charge sur la période", "no case taken over in the period")]);
-    if (!isNull(t.part_faux_positifs)) {
+    // 21/12/2026 : 0 décision de triage = non mesurable (n.d.), pas « 0 % » en vert
+    if (!isNull(t.part_faux_positifs) && Number(t.decisions_total) > 0) {
       tiles.appendChild(stat({ label: T("Part de faux positifs (triage)", "False-positive share (triage)"), value: pct(t.part_faux_positifs), tone: "ok", period: perLabel,
         tip: T("Part des décisions de triage automatique qui ont écarté une alerte comme faux positif (règles FP).", "Share of automatic triage decisions that dismissed an alert as a false positive (FP rules)."),
-        sub: T("sur ", "of ") + num(t.decisions_total) + T(" décisions de triage ; analystes : ", " triage decisions; analysts: ") + pct(cs.part_faux_positifs_analyste) + T(" des dossiers qualifiés", " of qualified cases") }));
+        sub: T("sur ", "of ") + num(t.decisions_total) + T(" décisions de triage ; analystes : ", " triage decisions; analysts: ") + (isNull(cs.part_faux_positifs_analyste) ? T("aucun dossier qualifié", "no qualified case") : pct(cs.part_faux_positifs_analyste) + T(" des dossiers qualifiés", " of qualified cases")) }));
     } else missing.push([T("Part de faux positifs", "False-positive share"), T("aucune décision de triage sur la période", "no triage decision in the period")]);
     if (c.disponible) {
       tiles.appendChild(stat({ label: T("Techniques ATT&CK actives", "Active ATT&CK techniques"), value: num(c.techniques_actives), tone: "info", period: T("état actuel", "current state"),
@@ -195,12 +196,22 @@
 
     var g1 = el("div", "ui-grid ui-grid--wide");
     var c1 = card(T("Alertes par sévérité", "Alerts by severity"), perLabel);
-    c1.appendChild(table([T("Sévérité", "Severity"), T("Alertes", "Alerts"), T("Part", "Share")], (a.par_severite || []).map(function (x) { return [x.libelle, num(x.alertes), pct(x.part)]; }), 1));
+    // 21/12/2026 : tous les niveaux d'alerte de Graylog (1 à 4) sont listés, avec 0 pour les absents
+    var sevRows = [[4, T("critique", "critical")], [3, T("élevée", "high")], [2, T("moyenne", "medium")], [1, T("faible", "low")]].map(function (lv) {
+      var f = (a.par_severite || []).filter(function (x) { return Number(x.priorite) === lv[0]; })[0];
+      return [lv[1], num(f ? f.alertes : 0), f ? pct(f.part) : pct(0)];
+    });
+    c1.appendChild(table([T("Sévérité", "Severity"), T("Alertes", "Alerts"), T("Part", "Share")], sevRows, 1,
+      T("Graylog classe les alertes sur quatre niveaux (il n'y a pas de niveau « info »).", "Graylog ranks alerts on four levels (there is no \"info\" level).")));
     g1.appendChild(c1);
     var srcs = a.par_source || [];
+    var rawId = function (s) { return /^[0-9a-f]{20,}$/i.test(String(s || "")); };
+    var srcName = function (x) { return rawId(x.titre) ? T("Flux inconnu (", "Unknown stream (") + String(x.titre).slice(0, 4) + "…)" : x.titre; };
+    var unresolved = srcs.some(function (x) { return rawId(x.titre); });
     var c2 = card(T("Alertes par source", "Alerts by source"), perLabel, T("Flux Graylog d'origine de l'alerte.", "Graylog stream the alert comes from."));
-    c2.appendChild(table([T("Source", "Source"), T("Alertes", "Alerts"), T("Part", "Share")], srcs.slice(0, 12).map(function (x) { return [x.titre, num(x.alertes), pct(x.part)]; }), 1,
-      srcs.length > 12 ? T("12 premières sources sur ", "Top 12 sources of ") + srcs.length : ""));
+    c2.appendChild(table([T("Source", "Source"), T("Alertes", "Alerts"), T("Part", "Share")], srcs.slice(0, 12).map(function (x) { return [srcName(x), num(x.alertes), pct(x.part)]; }), 1,
+      (srcs.length > 12 ? T("12 premières sources sur ", "Top 12 sources of ") + srcs.length : "") +
+      (unresolved ? (srcs.length > 12 ? " · " : "") + T("Noms de flux non résolus : l'API Graylog n'a pas répondu.", "Stream names not resolved: the Graylog API did not answer.") : "")));
     g1.appendChild(c2);
     root.appendChild(g1);
 

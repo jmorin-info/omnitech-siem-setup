@@ -46,9 +46,12 @@
     {id:"threats", fr:"Couverture et menaces", en:"Coverage and threats", pages:["attack", "graph", "twin", "leaks", "globe"]},
     {id:"sources", fr:"Sources et santé", en:"Sources and health", pages:["health", "modules", "ems", "network", "deploy"]},
     {id:"response", fr:"Réponse", en:"Response", pages:["soar", "playbooks", "interactions"]},
-    {id:"reports", fr:"Rapports", en:"Reports", pages:["kpi", "report"]},
-    {id:"admin", fr:"Administration", en:"Administration", pages:["ops", "admin"]}
+    {id:"reports", fr:"Rapports", en:"Reports", pages:["kpi", "report"], collapsible:true},
+    {id:"admin", fr:"Administration", en:"Administration", pages:["ops", "admin"], collapsible:true}
   ];
+  /* 21/12/2026 : les groupes les moins utilisés (Rapports, Administration) sont repliés par défaut pour que le menu tienne dans l'écran ;
+     un groupe qui contient la page ouverte reste déplié ; le choix est mémorisé. */
+  var collapsed = (function () { try { return JSON.parse(lsGet("soc.navc") || "null") || {reports:1, admin:1}; } catch (e) { return {reports:1, admin:1}; } })();
   var labels = [];
   groups.forEach(function (group) {
     var label = node("div", "pro-nav-label"); label.setAttribute("role", "presentation");
@@ -82,8 +85,32 @@
         var visible = item.group.pages.some(function (page) { var link = links[page]; return link && !link.hidden && link.style.display !== "none"; });
         if (item.el.hidden !== !visible) item.el.hidden = !visible;
       });
+      applyCollapse();
     } finally { laying = false; }
   }
+  function applyCollapse() {
+    var cur = currentPage();
+    labels.forEach(function (item) {
+      var g = item.group; if (!g.collapsible) return;
+      var shut = !!collapsed[g.id] && g.pages.indexOf(cur) < 0;
+      item.el.classList.add("pro-nav-fold");
+      item.el.classList.toggle("pro-collapsed", shut);
+      if (item.el.getAttribute("role") !== "button") { item.el.setAttribute("role", "button"); item.el.tabIndex = 0; }
+      var expanded = shut ? "false" : "true";
+      if (item.el.getAttribute("aria-expanded") !== expanded) item.el.setAttribute("aria-expanded", expanded);
+      if (!item.el.__fold) {
+        item.el.__fold = true;
+        var flip = function () { collapsed[g.id] = collapsed[g.id] ? 0 : 1; lsSet("soc.navc", JSON.stringify(collapsed)); applyCollapse(); navMore(); };
+        item.el.addEventListener("click", flip);
+        item.el.addEventListener("keydown", function (event) { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); flip(); } });
+      }
+      g.pages.forEach(function (p) { var l = nav.querySelector("a[data-p='" + p + "']"); if (l) l.classList.toggle("pro-grp-hid", shut); });
+    });
+  }
+  /* Indicateur de défilement : un dégradé en bas du menu tant qu'il reste des entrées sous le bord visible. */
+  function navMore() { nav.classList.toggle("pro-nav-more", nav.scrollTop + nav.clientHeight < nav.scrollHeight - 4); }
+  nav.addEventListener("scroll", navMore, {passive:true});
+  window.addEventListener("resize", navMore);
   /* Les chiffres 1 à 9 ouvrent la Nième page affichée du menu (ordre final) ; l'infobulle et le repère visible disent la même chose. */
   function numberLinks() {
     shownLinks().forEach(function (link, index) {
@@ -150,7 +177,7 @@
     el.addEventListener("input", update);el.addEventListener("change", update);
   });
   function currentPage() {var active=nav.querySelector("a.on");return active?active.getAttribute("data-p"):"overview";}
-  var extraCrumb = "";
+  var extraCrumb = "", lastNavPage = "";
   /* Troisième niveau du fil d'Ariane : élément ouvert dans un tiroir (détection, dossier, incident) ; vide à la fermeture. */
   window.socCrumb = function (label) { extraCrumb = String(label || "").slice(0, 80); schedule(); };
   function renderCrumbs(page, current, pageTitle) {
@@ -159,7 +186,7 @@
     var first = group.pages.filter(function (p) { return nav.querySelector("a[data-p='" + p + "']"); })[0] || page;
     var link = node("a", "pro-crumb", en() ? group.en : group.fr); link.href = "#p=" + first;
     link.addEventListener("click", function (event) { event.preventDefault(); if (typeof window.socDrawerCloseAll === "function") window.socDrawerCloseAll(); if (typeof goNav === "function") goNav(first); });
-    parts.push(link);
+    if (group.pages.length > 1) parts.push(link);   // groupe d'une seule page : « DLP › DLP » n'apporte rien
     var self = node("a", "pro-crumb", pageTitle); self.href = "#p=" + page;
     if (extraCrumb) {
       self.addEventListener("click", function (event) { event.preventDefault(); if (typeof window.socDrawerCloseAll === "function") window.socDrawerCloseAll(); });
@@ -170,6 +197,7 @@
       if (i) { var sep = node("span", "pro-crumb-sep", "›"); sep.setAttribute("aria-hidden", "true"); crumbs.appendChild(sep); }
       crumbs.appendChild(part);
     });
+    crumbs.hidden = parts.length < 2;   // un seul niveau : le titre de la page suffit
   }
   function update() {
     skip.hidden=q("#app").style.display!=="grid";
@@ -178,7 +206,9 @@
     var nextTitle=q("#ptitle")?q("#ptitle").textContent:"OMNI SOC";
     if(title.textContent!==nextTitle)title.textContent=nextTitle;
     if(!crumbs.__page||crumbs.__page!==page+"|"+nextTitle+"|"+extraCrumb+"|"+(en()?"en":"fr")){crumbs.__page=page+"|"+nextTitle+"|"+extraCrumb+"|"+(en()?"en":"fr");renderCrumbs(page,current,nextTitle);}
-    labels.forEach(function (item) {item.el.textContent=en()?item.group.en:item.group.fr;});
+    labels.forEach(function (item) {var lab=en()?item.group.en:item.group.fr;if(item.el.textContent!==lab)item.el.textContent=lab;});
+    if(lastNavPage!==page){lastNavPage=page;var onLink=nav.querySelector("a.on");if(onLink&&onLink.scrollIntoView)onLink.scrollIntoView({block:"nearest"});}
+    navMore();
     nav.setAttribute("aria-label", text("Navigation principale", "Main navigation"));
     nav.querySelectorAll("a[data-p]").forEach(function (link) {if(link===current)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");});
     if(pageSection) {pageSection.setAttribute("aria-labelledby",title.id);var busy=q("#refBtn");pageSection.setAttribute("aria-busy",busy&&busy.getAttribute("aria-busy")==="true"?"true":"false");}

@@ -54,3 +54,19 @@
   #p-dlp .dlp-toolbar { align-items: stretch; }
   .dlp-filter { flex: 1 1 100%; }
 }
+
+/* relecture du 21/12/2026 : onglets et période sur une ligne, repères par jour, pied de page d'heure */
+#p-dlp .dlp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-3); }
+#p-dlp .dlp-bar .dlp-tabs { margin: 0; flex: 1 1 auto; }
+#p-dlp .dlp-bar .dlp-period { margin: 0; }
+.dlp-vals { display: flex; gap: 2px; }
+.dlp-val { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; align-items: center; font-size: var(--fs-xs); }
+.dlp-val b { font-weight: var(--fw-semi); color: var(--text); }
+.dlp-val small { color: var(--text-3); }
+.dlp-val--zero b { color: var(--text-3); font-weight: var(--fw-regular); }
+#p-dlp .dlp-foot { margin-top: var(--sp-4); }
+@media (max-width: 640px) {
+  #p-dlp .dlp-bar .dlp-tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #p-dlp .dlp-tabs > button { flex: 0 0 auto; white-space: nowrap; }
+  .dlp-val small { display: none; }
+}

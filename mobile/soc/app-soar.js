@@ -5,8 +5,10 @@ const EN=()=>typeof LANG!=="undefined"&&LANG==="en",T=(fr,en)=>EN()?en:fr;
 const SEVL={get ok(){return T("Tout va bien","All good");},get warn(){return T("À surveiller","Watch");},get crit(){return T("Critique","Critical");}};
 let OPSD=null;
 const fmtAge=s=>{if(s==null)return"?";if(s<120)return s+" s";if(s<7200)return Math.round(s/60)+" min";return Math.round(s/3600)+" h";};
-const fmtUntil=e=>new Date(e*1000).toLocaleString(EN()?"en-GB":"fr",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
-const d16=v=>String(v||"").slice(0,16).replace("T"," ");
+/* 21/12/2026 : une seule forme d'heure (socTime, app.js) : jj/MM/aaaa hh:mm:ss, heure locale */
+const fmtUntil=e=>window.socTime?window.socTime(new Date(e*1000)):new Date(e*1000).toLocaleString(EN()?"en-GB":"fr");
+const d16=v=>window.socTime?window.socTime(v):String(v||"").slice(0,16).replace("T"," ");
+const dTxt=v=>window.socDateText?window.socDateText(v):v;
 window.glSearch=function(q,sec){return "/search?q="+encodeURIComponent(q||"*")+"&rangetype=relative&relative="+(sec||604800);};
 window.caseQuery=function(x){const t=String((x&&x.entities)||"").split(/[,;\s]+/).map(v=>v.replace(/^[a-z_]+:/i,"").replace(/"/g,"")).filter(v=>v&&v.length>2).slice(0,4);
   return t.length?t.map(v=>'"'+v+'"').join(" OR "):String((x&&(x.rule||x.title))||"*");};
@@ -41,7 +43,7 @@ const OPSL={maj:"Automatic updates",reboot:"Reboot pending",snap:"Index snapshot
 const opsEn=v=>String(v||"").replace(/pas encore exécutée/,"not run yet").replace(/^oui$/,"yes").replace(/^non$/,"no").replace(/^aucune?$/,"none").replace(/Go libres sur/g,"GB free of").replace(/(\d) Go\b/g,"$1 GB").replace(/(\d) Mo\b/g,"$1 MB").replace(/il y a (\d+) h/g,"$1 h ago").replace(/il y a (\d+) j/g,"$1 d ago").replace(/prochaine :/g,"next:").replace(/\(périodique\)/g,"(periodic)").replace(/^(\d+) j$/,"$1 d").replace(/RESULTAT :/,"RESULT:");
 window.renderOps=function(d){d=d||{};OPSD=d;const it=d.items||[];const c=SEVC[d.status]||"var(--mut)";const nb=it.filter(x=>x.status!=="ok").length;
   $("#ostatus").innerHTML=`<div class="todo" style="border-left-color:${c}"><b style="color:${c}">${SEVL[d.status]||"?"}</b><span>${nb?nb+T(" point(s) à regarder"," item(s) to check"):T("aucun point à regarder","nothing to check")}${T(" sur "," of ")}${it.length} · ${T("noyau","kernel")} ${esc(d.kernel||"")} · ${T("calculé à","computed at")} ${esc(String(d.generated||"").slice(11,16))}</span></div>`;
-  $("#oitems").innerHTML=it.map(x=>`<div class="kpi" style="border-left:4px solid ${SEVC[x.status]||"var(--bd)"}"><div class="lab">${esc(EN()?(OPSL[x.k]||(String(x.k).indexOf("disk")===0?"Disk "+String(x.k).slice(4):x.label)):x.label)}</div><div class="val mono" style="font-size:18px">${esc(EN()?opsEn(x.value):x.value)}</div><div class="sub">${esc(EN()?opsEn(x.detail):(x.detail||""))}</div></div>`).join("");
+  $("#oitems").innerHTML=it.map(x=>`<div class="kpi" style="border-left:4px solid ${SEVC[x.status]||"var(--bd)"}"><div class="lab">${esc(EN()?(OPSL[x.k]||(String(x.k).indexOf("disk")===0?"Disk "+String(x.k).slice(4):x.label)):x.label)}</div><div class="val mono" style="font-size:18px">${esc(dTxt(EN()?opsEn(x.value):x.value))}</div><div class="sub">${esc(dTxt(EN()?opsEn(x.detail):(x.detail||"")))}</div></div>`).join("");
   $("#overs").innerHTML=(d.versions||[]).map(v=>`<span class="pchip mono">${esc(v)}</span>`).join("")||'<div class="empty">—</div>';};
 document.addEventListener("soc:lang",function(){try{if(SOARD&&SOARD.active)renderSoar(SOARD);if(OPSD)renderOps(OPSD);}catch(e){}});
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;

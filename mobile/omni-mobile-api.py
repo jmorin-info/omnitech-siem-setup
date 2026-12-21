@@ -2302,6 +2302,17 @@ def get_health():
                              "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
         for b in ires.get("aggregations", {}).get("src", {}).get("buckets", []):
             seen_last[b["key"]] = (b.get("last", {}) or {}).get("value")
+    # 21/12/2026 : les événements DLP sont dans leur propre index (dlp_*), pas dans omni-* : sans cette
+    # lecture la source « dlp » restait « absent · jamais » alors que la page DLP la voit arriver.
+    if "dlp" in expected and not seen_last.get("dlp"):
+        try:
+            dres2 = os_search(DLP_INDEX, {"size": 0, "query": {"term": {"event_source": "dlp"}},
+                                          "aggs": {"last": {"max": {"field": "timestamp"}}}})
+            v = ((dres2.get("aggregations") or {}).get("last") or {}).get("value")
+            if v:
+                seen_last["dlp"] = v
+        except Exception:
+            pass
     now_ms = time.time() * 1000
     integrations = []
     for src, thr in expected.items():
@@ -2309,7 +2320,7 @@ def get_health():
         if not last:
             integrations.append({"k": src, "status": "missing", "age_min": None, "threshold_min": thr})
         else:
-            age = round((now_ms - last) / 60000.0)
+            age = max(0, round((now_ms - last) / 60000.0))   # jamais négatif (horloges légèrement décalées)
             integrations.append({"k": src, "status": ("ok" if age <= thr else "stale"),
                                  "age_min": age, "threshold_min": thr})
     order = {"missing": 0, "stale": 1, "ok": 2}
@@ -2460,12 +2471,15 @@ def get_network(days=7):
 
     def _summary(filt_term, index="omni-*"):
         flt = [filt_term, {"range": {"timestamp": {"gte": since}}}]
-        r = os_search(index, {"size": 0, "query": {"bool": {"filter": flt}},
+        # 21/12/2026 : total exact (sans plafond de 10 000) et nombre d'hôtes distincts (« top 10 sur M »)
+        r = os_search(index, {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": flt}},
             "aggs": {"hosts": {"terms": {"field": "source", "size": 10}},
+                     "hosts_n": {"cardinality": {"field": "source"}},
                      "tags": {"filter": {"exists": {"field": "alert_tag"}},
                               "aggs": {"t": {"terms": {"field": "alert_tag", "size": 12}}}}}})
         ag = r.get("aggregations", {})
         return {"total": r.get("hits", {}).get("total", {}).get("value", 0),
+                "hosts_total": (ag.get("hosts_n") or {}).get("value"),
                 "hosts": [{"k": _rd(b["key"]), "n": b["doc_count"]} for b in ag.get("hosts", {}).get("buckets", [])],
                 "tags": [{"k": b["key"], "n": b["doc_count"]} for b in ag.get("tags", {}).get("t", {}).get("buckets", [])]}
 
@@ -2493,7 +2507,7 @@ def get_network(days=7):
         "aggs": {"sw": {"cardinality": {"field": "source"}}}})
     aruba["switches_seen"] = swc.get("aggregations", {}).get("sw", {}).get("value", 0)
 
-    return {"days": int(days), "aruba": aruba,
+    return {"days": int(days), "total_exact": True, "aruba": aruba,
             "linux": _summary({"term": {"event_source": "linux"}}),
             "dns": _summary({"term": {"event_category": "dns"}})}
 

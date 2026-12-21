@@ -259,7 +259,7 @@
     items.forEach(function (i) {
       var row = el("div", "dlp-barrow"), track = el("span", "dlp-track"), fill = el("span", "dlp-fill" + (fillCls ? " " + fillCls(i) : ""));
       row.appendChild(el("span", "dlp-barlab", label(i)));
-      fill.style.width = Math.max(2, Math.round(100 * i.n / max)) + "%";
+      fill.style.width = i.n ? Math.max(2, Math.round(100 * i.n / max)) + "%" : "0";   /* une valeur nulle n'a aucun tronçon */
       track.appendChild(fill); row.appendChild(track);
       row.appendChild(el("span", "dlp-barnum ui-num", num(i.n)));
       box.appendChild(row);
@@ -273,17 +273,35 @@
     days.forEach(function (d) { if (d.n > max) max = d.n; });
     days.forEach(function (d) {
       var col = el("div", "dlp-col"), fill = el("span", "dlp-colfill");
-      fill.style.height = Math.max(d.n ? 4 : 1, Math.round(100 * d.n / max)) + "%";
+      fill.style.height = d.n ? Math.max(4, Math.round(100 * d.n / max)) + "%" : "0";
       col.title = d.day + " : " + num(d.n) + T(" signal(aux)", " signal(s)");
       col.appendChild(fill); cols.appendChild(col);
     });
     box.appendChild(cols);
     if (days.length) {
+      /* 21/12/2026 : un repère par jour (zéro compris) : date courte et valeur sous chaque colonne quand il y en a 14 au plus */
+      if (days.length <= 14) {
+        var vals = el("div", "dlp-vals");
+        days.forEach(function (d) {
+          var c = el("span", "dlp-val" + (d.n ? "" : " dlp-val--zero")), v = el("b", "ui-num", num(d.n)), s = el("small", "", d.day.slice(8, 10) + "/" + d.day.slice(5, 7));
+          c.appendChild(v); c.appendChild(s); vals.appendChild(c);
+        });
+        box.appendChild(vals);
+      }
       var axis = el("div", "dlp-axis");
-      axis.appendChild(el("span", "", days[0].day)); axis.appendChild(el("span", "", T("max ", "max ") + num(max))); axis.appendChild(el("span", "", days[days.length - 1].day));
+      axis.appendChild(el("span", "", days[0].day)); axis.appendChild(el("span", "", T("0 à ", "0 to ") + num(max) + T(" signaux par jour", " signals per day"))); axis.appendChild(el("span", "", days[days.length - 1].day));
       box.appendChild(axis);
     } else box.appendChild(mutedNote(T("Rien à afficher sur la période.", "Nothing to show for the period.")));
     return box;
+  }
+  /* tous les jours de la période, y compris ceux sans signal (le serveur ne renvoie que les jours non vides) */
+  function fillDays(list, n) {
+    var map = {}, end = new Date().toISOString().slice(0, 10), out = [];
+    list.forEach(function (x) { map[x.day] = x.n; if (x.day > end) end = x.day; });
+    var t0 = Date.parse(end + "T00:00:00Z");
+    if (isNaN(t0) || !(n > 0)) return list;
+    for (var i = n - 1; i >= 0; i--) { var s = new Date(t0 - i * 86400000).toISOString().slice(0, 10); out.push({ day: s, n: map[s] || 0 }); }
+    return out;
   }
   function stateBox(kind, title, text, retry) {
     var c = el("div", "ui-state" + (kind ? " ui-state--" + kind : "") + " dlp-state");
@@ -385,10 +403,7 @@
     var root = document.getElementById("dlpRoot");
     if (!root) return;
     root.textContent = "";
-    var ban = el("div", "ui-note ui-note--info dlp-banner"); ban.setAttribute("role", "note");
-    ban.appendChild(el("span", "", T("Heures en heure locale du navigateur (UTC dans l'info-bulle). Microsoft 365 peut arriver avec jusqu'à 5 heures de retard.",
-      "Times in browser local time (UTC in the tooltip). Microsoft 365 can arrive up to 5 hours late.")));
-    root.appendChild(ban);
+    var bar = el("div", "dlp-bar");
     var tabs = el("div", "ui-seg dlp-tabs"); tabs.setAttribute("role", "tablist");
     VIEWS.forEach(function (v) {
       var b = el("button", "", T(v[1], v[2])); b.type = "button"; b.setAttribute("role", "tab");
@@ -396,15 +411,19 @@
       b.addEventListener("click", function () { S.view = v[0]; load(); });
       tabs.appendChild(b);
     });
-    root.appendChild(tabs);
+    bar.appendChild(tabs); root.appendChild(bar);
     if (S.view === "overview" || S.view === "ai" || S.view === "storage") {
       var per = el("div", "dlp-period"), sel = el("select", "ui-select"); sel.id = "dlpPeriod"; sel.setAttribute("aria-label", T("Période", "Period"));
       per.appendChild(el("label", "ui-muted", T("Période : ", "Period: "))); per.lastChild.htmlFor = "dlpPeriod";
       [7, 30, 90].forEach(function (d) { var o = el("option", "", d + T(" jours", " days")); o.value = d; if (d === S.days) o.selected = true; sel.appendChild(o); });
       sel.addEventListener("change", function () { S.days = parseInt(sel.value, 10) || 7; load(); });
-      per.appendChild(sel); root.appendChild(per);
+      per.appendChild(sel); bar.appendChild(per);
     }
     var b = el("div", "dlp-body"); b.id = "dlpBody"; b.setAttribute("aria-live", "polite"); root.appendChild(b);
+    /* l'avertissement d'heure est en pied de page : il ne retarde plus le premier chiffre */
+    var foot = el("p", "ui-muted dlp-small dlp-foot", T("Heures en heure locale du navigateur (UTC dans l'info-bulle). Microsoft 365 peut arriver avec jusqu'à 5 heures de retard.",
+      "Times in browser local time (UTC in the tooltip). Microsoft 365 can arrive up to 5 hours late."));
+    root.appendChild(foot);
   }
   function loading() {
     var b = body();
@@ -456,8 +475,8 @@
     c.appendChild(el("p", "", T(st.rules_total + " règles : " + (st.rules_in_burn_in || 0) + " en observation, " + (st.rules_active || 0) + " actives, " + (st.rules_disabled || 0) + " désactivées.",
       st.rules_total + " rules: " + (st.rules_in_burn_in || 0) + " in observation, " + (st.rules_active || 0) + " active, " + (st.rules_disabled || 0) + " disabled.")));
     if (st.analysts_unset && st.is_admin) {
-      c.appendChild(note(T("Attention : la liste DLP_ANALYSTS n'est pas définie. Seuls les administrateurs de la console peuvent ouvrir les vues nominatives et les réglages.",
-        "Warning: the DLP_ANALYSTS list is not set. Only console administrators can open the named views and settings."), "warn"));
+      c.appendChild(note(T("Aucun analyste désigné : seuls les administrateurs de la console voient les noms et les chemins, et ouvrent les réglages.",
+        "No analyst designated: only console administrators see names and paths and open the settings."), "warn"));
     }
     c.appendChild(table([T("Source", "Source"), T("État", "State"), T("Dernière arrivée", "Last arrival")], (st.sources || []).map(function (s) {
       var cls = s.status === "receiving" ? "ui-pill--ok" : s.status === "silent" ? "ui-pill--warn" : s.status === "preparing" ? "ui-pill--info" : "ui-pill--idle";
@@ -491,17 +510,24 @@
     b.appendChild(g);
     var go = el("div", "ui-btn-row"), bs = el("button", "ui-btn ui-btn--primary", T("Ouvrir les signaux par priorité", "Open signals by priority")); bs.type = "button";
     bs.addEventListener("click", function () { S.view = "signals"; load(); });
-    go.appendChild(bs); b.appendChild(go);
-    var hasHigh = (d.by_severity || []).some(function (x) { return x.k === "ELEVE" && x.n; });
-    if (!hasHigh) b.appendChild(note(T("Tous les signaux ont la gravité « Info » : le moteur ne la monte qu'à partir de 65 points de confiance sur un fichier confidentiel, ce qui ne s'est pas produit. La priorité « À regarder » est calculée à part, à partir du fichier, de la destination et du partage.",
-      "All signals have the \"Info\" severity: the engine raises it only from 65 confidence points on a confidential file, which has not happened. The \"Worth a look\" priority is calculated separately from file, destination and share."), "info"));
+    go.appendChild(bs);
+    /* 21/12/2026 : accès direct aux signaux avec noms, fichiers et destinations (la garde et le motif de la vue « Signaux » restent inchangés) */
+    if ((S.status || {}).can_investigate) {
+      var bw = el("button", "ui-btn", T("Signaux à regarder : noms, fichiers, destinations", "Signals worth a look: names, files, destinations")); bw.type = "button";
+      bw.title = T("Ouvre la liste nominative filtrée sur « À regarder » ; le motif de consultation est demandé et journalisé.", "Opens the named list filtered on \"Worth a look\"; the reason for the lookup is requested and logged.");
+      bw.addEventListener("click", function () { S.nv.signals.priority = "a_regarder"; S.nv.signals.page = 1; S.view = "signals"; load(); });
+      go.appendChild(bw);
+    } else go.appendChild(mutedNote(T("Les noms et les chemins de fichiers sont réservés aux analystes désignés et aux administrateurs.", "Names and file paths are reserved for designated analysts and administrators.")));
+    b.appendChild(go);
+    if (!pr.a_regarder) b.appendChild(note(T("Aucun signal n'atteint le niveau « À regarder » sur la période. La gravité du moteur reste « Info » (il ne la monte qu'à partir de 65 points de confiance sur un fichier confidentiel) ; la priorité est calculée à part, d'après le fichier, la destination et le partage.",
+      "No signal reaches the \"Worth a look\" level over the period. The engine severity stays \"Info\" (it raises it only from 65 confidence points on a confidential file); the priority is calculated separately from file, destination and share."), "info"));
     if (d.signals_capped) b.appendChild(note(T("Les priorités ci-dessus portent sur les ", "The priorities above cover the ") + num(1000) + T(" signaux les plus récents.", " most recent signals."), "warn"));
     var c0 = card(T("Répartition par priorité", "Split by priority"), period);
     c0.appendChild(bars(["a_regarder", "normale", "information"].map(function (k) { return { k: k, n: pr[k] || 0 }; }), function (i) { return L(PRIO, i.k); },
       function (i) { return "dlp-fill--" + i.k; }));
     b.appendChild(c0);
     var c1 = card(T("Signaux par jour", "Signals per day"), period);
-    c1.appendChild(histogram((d.per_day || []).map(function (x) { return { n: x.info + x.high, day: x.day }; })));
+    c1.appendChild(histogram(fillDays((d.per_day || []).map(function (x) { return { n: x.info + x.high, day: x.day }; }), d.days)));
     b.appendChild(c1);
     var c2 = card(T("Règles les plus déclenchées", "Most triggered rules"), T("10 premières", "top 10"));
     c2.appendChild(table([T("Règle", "Rule"), T("Ce qu'elle détecte", "What it detects"), T("Signaux", "Signals")],
@@ -602,7 +628,8 @@
   function namedFetch(path, motifIn, reuse) {
     var last = S.inv.last, motif = motifIn || "";
     if (reuse) {
-      if (last && last.kind === "named" && Date.now() - last.at < INV_TTL_MS) motif = last.motif; else motif = "";
+      /* 21/12/2026 : la reprise ne vaut que pour la vue du résultat ouvert (le nom de la vue est dans le chemin) */
+      if (last && last.kind === "named" && last.view === String(path).split("?")[0].slice(1) && Date.now() - last.at < INV_TTL_MS) motif = last.motif; else motif = "";
     }
     if (motif.length < 10) {
       return Promise.resolve({ status: 400, data: { message: reuse ? T("Le motif de cette consultation a expiré : saisissez-le à nouveau.", "The reason for this lookup has expired: enter it again.") : T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum).") }, local: true, motif: "" });
