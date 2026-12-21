@@ -57,7 +57,7 @@
 
 /* relecture du 21/12/2026 : onglets et période sur une ligne, repères par jour, pied de page d'heure */
 #p-dlp .dlp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-3); }
-#p-dlp .dlp-bar .dlp-tabs { margin: 0; flex: 1 1 auto; }
+#p-dlp .dlp-bar .dlp-tabs { margin: 0; flex: 0 1 auto; }
 #p-dlp .dlp-bar .dlp-period { margin: 0; }
 .dlp-vals { display: flex; gap: 2px; }
 .dlp-val { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; align-items: center; font-size: var(--fs-xs); }

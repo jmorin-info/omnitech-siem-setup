@@ -207,7 +207,7 @@
     if(title.textContent!==nextTitle)title.textContent=nextTitle;
     if(!crumbs.__page||crumbs.__page!==page+"|"+nextTitle+"|"+extraCrumb+"|"+(en()?"en":"fr")){crumbs.__page=page+"|"+nextTitle+"|"+extraCrumb+"|"+(en()?"en":"fr");renderCrumbs(page,current,nextTitle);}
     labels.forEach(function (item) {var lab=en()?item.group.en:item.group.fr;if(item.el.textContent!==lab)item.el.textContent=lab;});
-    if(lastNavPage!==page){lastNavPage=page;var onLink=nav.querySelector("a.on");if(onLink&&onLink.scrollIntoView)onLink.scrollIntoView({block:"nearest"});}
+    if(lastNavPage!==page){lastNavPage=page;var onLink=nav.querySelector("a.on");if(onLink&&onLink.scrollIntoView)onLink.scrollIntoView({block:"center"});}
     navMore();
     nav.setAttribute("aria-label", text("Navigation principale", "Main navigation"));
     nav.querySelectorAll("a[data-p]").forEach(function (link) {if(link===current)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");});

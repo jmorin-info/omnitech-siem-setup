@@ -406,7 +406,9 @@
     var bar = el("div", "dlp-bar");
     var tabs = el("div", "ui-seg dlp-tabs"); tabs.setAttribute("role", "tablist");
     VIEWS.forEach(function (v) {
-      var b = el("button", "", T(v[1], v[2])); b.type = "button"; b.setAttribute("role", "tab");
+      /* libellés courts pour les deux onglets les plus longs, afin que la période tienne sur la même ligne ; le nom complet reste en info-bulle */
+      var shortLab = v[0] === "ai" ? T("IA", "AI") : v[0] === "storage" ? T("Partages", "Sharing") : T(v[1], v[2]);
+      var b = el("button", "", shortLab); b.type = "button"; b.setAttribute("role", "tab"); b.title = T(v[1], v[2]);
       b.setAttribute("aria-pressed", v[0] === S.view ? "true" : "false");
       b.addEventListener("click", function () { S.view = v[0]; load(); });
       tabs.appendChild(b);
