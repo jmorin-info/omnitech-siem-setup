@@ -251,3 +251,47 @@ def test_case_detail_route_requires_a_session_and_is_never_cached(api, monkeypat
             body = json.load(response)
             assert response.headers["Cache-Control"] == "no-store"
         assert body["found"] is True and body["incidents"] == 1
+
+# --- refonte de la console (21/12/2026) : contrats du front des incidents (analyse statique, sans navigateur) ------
+import re
+from pathlib import Path
+_SOC = Path(__file__).resolve().parent.parent / "mobile" / "soc"
+def _body(js, name):
+    start = js.index("function " + name + "(")
+    nxt = js.find("\nfunction ", start + 1)
+    return js[start:nxt if nxt > 0 else len(js)]
+def test_every_drawer_button_has_a_handler_branch():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    acts = set(re.findall(r'data-cs-act="([a-z-]+)"', js))
+    assert {"close", "back", "step", "entity", "open-group", "copy-link", "copy-ent", "copy-ev", "refresh-detail",
+            "retry-detail", "take", "fp", "tp", "note", "assign", "reopen"} <= acts
+    handled = set(re.findall(r'\b(?:a|what) === "([a-z-]+)"', js))
+    assert acts <= handled, acts - handled
+def test_drawer_is_refreshed_in_place_and_built_once_per_open():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    assert js.count("emc.innerHTML = caseShell(g)") == 1 and "caseShell(" in _body(js, "buildCase")
+    for name in ("refreshOpen", "refreshCase"):
+        assert "buildCase(" not in _body(js, name) and "caseShell(" not in _body(js, name)
+    renderer = js[js.index("window.renderCases = function"):js.index("function byKey(")]
+    assert "refreshOpen()" in renderer and "showCase(" not in renderer and "buildCase(" not in renderer
+    assert "DRAFTS[" in js and "saveDraft()" in _body(js, "goBack")       # une saisie survit au changement de couche
+def test_incidents_module_uses_the_common_confirmation_and_never_the_native_one():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    assert not re.search(r"(?<![A-Za-z.])confirm\(", js) and "window.confirm" not in js
+    assert js.count("confirmDialog(") >= 2 and "data-armed" not in js
+    for name in ("socCaseQuick", "socCaseBulk"):
+        assert "closeAsk(" in js[js.index("window." + name + " = function"):js.index("/* ---------- tiroir commun")]
+def test_escape_closes_one_layer_at_a_time():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    handler = js[js.index('if (e.key !== "Escape") return;'):js.index("document.addEventListener(\"keydown\", function (e) {\n  if (e.defaultPrevented")]
+    order = [handler.index(x) for x in ("if (CONF)", "#pal.on", "#help.on", "#emodal.on", "goBack()")]
+    assert order == sorted(order) and "stopPropagation()" in handler
+    assert '}, true);' in handler                                   # écouteur en phase de capture : passe avant celui de l'application
+def test_only_the_case_action_writes_and_detail_is_a_plain_read():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    assert js.count('method: "POST"') == 1 and '"/case"' in js and 'j("/case-detail?id="' in js
+def test_incidents_stylesheet_uses_design_tokens_only_and_is_loaded():
+    css = (_SOC / "app-cases.css").read_text(encoding="utf-8")
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css) and "rgb(" not in css and "rgba(" not in css
+    assert "infinite" not in css
+    assert "app-cases.css" in (_SOC / "app-cases.js").read_text(encoding="utf-8")   # repli si la page ne la déclare pas
