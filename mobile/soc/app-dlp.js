@@ -153,7 +153,9 @@
   /* une seule forme d'heure dans toute la page : date complète et secondes, heure locale du navigateur ; l'heure UTC est dans l'info-bulle */
   function parseT(v) {
     if (v === null || v === undefined || v === "") return null;
-    var d = typeof v === "number" ? new Date(v) : new Date(String(v).replace(" ", "T"));
+    var s = typeof v === "number" ? "" : String(v).trim().replace(" ", "T");
+    // OpenSearch et Graylog écrivent l'heure en UTC sans indication de fuseau : sans « Z », le navigateur la lirait comme locale
+    var d = typeof v === "number" ? new Date(v) : new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : s + "Z");
     return isNaN(d.getTime()) ? null : d;
   }
   function fmtTime(v) {
@@ -760,10 +762,28 @@
   }
   function fileCell(f, host) {
     var box = el("div", "dlp-file");
-    if (!f) { box.appendChild(el("span", "ui-muted", T("Fichier non identifié", "File not identified"))); return box; }
+    if (!f) { var none = el("span", "ui-muted", "–"); none.title = T("Fichier non identifié dans les événements liés", "File not identified in the linked events"); box.appendChild(none); return box; }
     box.appendChild(el("div", "dlp-file-name", f.name || f.path));
     if (f.path) { var p = el("div", "ui-path ui-muted", f.path); p.title = f.path; box.appendChild(p); }
     if (f.more) box.appendChild(el("div", "ui-muted dlp-small", T("+ ", "+ ") + f.more + T(" autre(s) fichier(s)", " other file(s)")));
+    return box;
+  }
+  /* Sensibilité en liste : la pastille seulement quand le niveau est connu ; sinon un tiret discret (le détail est dans la fiche) */
+  function sensCell(level, basis) {
+    if (level) return sensPill(level, basis);
+    var s = el("span", "ui-muted", "–"); s.title = T("Sensibilité non évaluée : aucun fichier classé n'est lié à ce signal", "Sensitivity not assessed: no classified file is linked to this signal");
+    return s;
+  }
+  function ruleCell(id) {
+    var box = el("div", "dlp-rule");
+    box.appendChild(el("div", "dlp-rule-name", ruleTitle(id)));
+    box.appendChild(el("div", "ui-muted dlp-small", id || "–"));
+    return box;
+  }
+  function whenCell(r) {
+    var box = el("div", "dlp-when");
+    box.appendChild(prioPill(r.priority));
+    box.appendChild(timeEl(r.timestamp));
     return box;
   }
   function personCell(r) {
@@ -775,14 +795,17 @@
   function renderSignals(out, res) {
     var cap = el("p", "ui-table-caption");
     cap.textContent = num(res.total) + T(" signaux", " signals") + " · " + T("page ", "page ") + res.page + "/" + res.pages + " · " + res.days + T(" jours", " days") +
-      (res.capped ? " · " + T("top ", "top ") + num(res.scanned) + T(" sur ", " of ") + num(res.matching_period) : "") + " · " + T("triés par priorité calculée, puis par date", "sorted by calculated priority, then date");
+      (res.capped ? " · " + T("top ", "top ") + num(res.scanned) + T(" sur ", " of ") + num(res.matching_period) : "") + " · " + T("triés par priorité calculée, puis fichier ou sensibilité connus, puis date", "sorted by calculated priority, then known file or sensitivity, then date");
     out.appendChild(cap);
     var rows = res.rows || [];
-    out.appendChild(table([T("Priorité", "Priority"), T("Heure", "Time"), T("Règle", "Rule"), T("Personne", "Person"), T("Fichier", "File"), T("Sensibilité", "Sensitivity"), T("Destination ou destinataire", "Destination or recipient"), T("Confiance", "Confidence")],
+    // sept colonnes : priorité et heure ensemble, règle (titre puis code), puis les colonnes secondaires étroites ; la destination reste visible à 1440 px
+    var t = table([T("Priorité et heure", "Priority and time"), T("Règle", "Rule"), T("Personne", "Person"), T("Fichier", "File"), T("Sensibilité", "Sensitivity"), T("Destination ou destinataire", "Destination or recipient"), T("Confiance", "Confidence")],
       rows.map(function (r) {
         var dest = r.dlp_target_account ? r.dlp_target_account + (r.dlp_target_type ? " (" + L(TARGET, r.dlp_target_type) + ")" : "") : (r.dlp_destination || (r.dlp_service_id || "–"));
-        return [prioPill(r.priority), timeEl(r.timestamp), el("span", "", ruleTitle(r.dlp_rule_id) + " (" + r.dlp_rule_id + ")"), personCell(r), fileCell(r.file, r.host), sensPill(r.dlp_file_classification, r.dlp_classification_basis), dest, bandText(r.confidence_band, r.dlp_confidence)];
-      }), T("Aucun signal pour ces filtres.", "No signal for these filters."), { cls: ["", "ui-cell-time", "ui-cell-wrap", "ui-cell-wrap", "ui-cell-path", "", "ui-cell-wrap", "ui-cell-num"], open: function (i, row) { openSignal(rows[i].dlp_event_id, row); } }));
+        return [whenCell(r), ruleCell(r.dlp_rule_id), personCell(r), fileCell(r.file, r.host), sensCell(r.dlp_file_classification, r.dlp_classification_basis), dest, bandText(r.confidence_band, r.dlp_confidence)];
+      }), T("Aucun signal pour ces filtres.", "No signal for these filters."), { cls: ["ui-cell-time", "dlp-c-rule", "dlp-c-who", "dlp-c-file", "", "dlp-c-dest", "dlp-c-conf"], open: function (i, row) { openSignal(rows[i].dlp_event_id, row); } });
+    t.classList.add("dlp-signals");
+    out.appendChild(t);
     if (res.pages > 1) out.appendChild(pager(res, "signals"));
   }
   function renderPeople(out, res) {
@@ -845,6 +868,16 @@
       var name = THR[t.name] ? T(THR[t.name][0], THR[t.name][1]) : (t.description || String(t.name).replace(/_/g, " "));
       return [name, t.default + (t.unit ? " " + t.unit : ""), t.observed === null || t.observed === undefined ? "–" : t.observed + (t.unit ? " " + t.unit : "")];
     });
+  }
+  /* lien Graylog précis : identifiants du signal et des événements liés, plage absolue = fenêtre de la règle (ou 15 min) autour du signal */
+  function glQuery(s, m) {
+    var end = parseT(s.timestamp);
+    if (!end || !s.dlp_event_id) return null;
+    var ids = [s.dlp_event_id].concat((m.events || []).map(function (e) { return e.dlp_event_id; }).filter(Boolean)).filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 60);
+    var start = parseT(s.dlp_window_start) || new Date(end.getTime() - 15 * 60000);
+    var from = new Date(Math.min(start.getTime(), end.getTime()) - 60000).toISOString(), to = new Date(end.getTime() + 60000).toISOString();
+    var query = "event_source:dlp AND dlp_event_id:(" + ids.map(function (x) { return '"' + String(x).replace(/"/g, "") + '"'; }).join(" OR ") + ")";
+    return { from: from, to: to, href: "/search?q=" + encodeURIComponent(query) + "&rangetype=absolute&from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to) };
   }
   function renderSignalSheet(layer, d) {
     var s = d.signal || {}, rule = d.rule || {}, bodyEl = layer.body;
@@ -911,6 +944,12 @@
       [T("Reçu par le SIEM", "Received by the SIEM"), s.received_at ? timeEl(s.received_at) : ""], [T("Identifiant du signal", "Signal identifier"), s.dlp_event_id], [T("Identifiant d'enchaînement", "Chain identifier"), s.dlp_correlation_id]]));
     bodyEl.appendChild(cx);
     var foot = layer.drawer.querySelector(".ui-drawer__foot");
+    var glq = glQuery(s, m);
+    if (glq) {
+      var gl = el("a", "ui-btn", T("Voir dans Graylog ↗", "Open in Graylog ↗")); gl.target = "_blank"; gl.rel = "noopener"; gl.href = glq.href;
+      gl.title = T("Recherche Graylog : le signal et ses événements liés, du ", "Graylog search: the signal and its linked events, from ") + fmtTime(glq.from) + T(" au ", " to ") + fmtTime(glq.to);
+      foot.insertBefore(gl, foot.firstChild);
+    }
     if (s.dlp_correlation_id) {
       var chain = el("button", "ui-btn", T("Voir toutes les versions de l'enchaînement", "See every version of the chain")); chain.type = "button";
       chain.addEventListener("click", function () { closeAllLayers(); S.view = "investigate"; load(); setTimeout(function () { prepare("incident", s.dlp_correlation_id); }, 120); });

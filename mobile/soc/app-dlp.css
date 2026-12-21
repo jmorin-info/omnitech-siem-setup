@@ -55,6 +55,16 @@
   .dlp-filter { flex: 1 1 100%; }
 }
 
+/* liste des signaux (passe 3, 21/12/2026) : tient dans la largeur à 1440 px, règle lisible, colonnes secondaires étroites */
+#p-dlp .dlp-signals .ui-table { table-layout: auto; width: 100%; }
+#p-dlp .dlp-signals th, #p-dlp .dlp-signals td { padding-left: var(--sp-2); padding-right: var(--sp-2); }
+#p-dlp .dlp-signals .dlp-when { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+#p-dlp .dlp-signals .dlp-rule-name { font-weight: var(--fw-semi); }
+#p-dlp .dlp-signals .dlp-c-rule { min-width: 22ch; }
+#p-dlp .dlp-signals .dlp-c-who { min-width: 18ch; }
+#p-dlp .dlp-signals .dlp-c-file { min-width: 10ch; max-width: 26ch; }
+#p-dlp .dlp-signals .dlp-c-dest { min-width: 14ch; overflow-wrap: anywhere; }
+#p-dlp .dlp-signals .dlp-c-conf { white-space: normal; text-align: left; min-width: 9ch; }
 /* relecture du 21/12/2026 : onglets et période sur une ligne, repères par jour, pied de page d'heure */
 #p-dlp .dlp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-3); }
 #p-dlp .dlp-bar .dlp-tabs { margin: 0; flex: 0 1 auto; }
