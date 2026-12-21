@@ -94,7 +94,11 @@
 .ix-actions input[type=text] { flex: 1 1 220px; min-width: 0; min-height: var(--ctl-h); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-sunken); color: var(--text); padding: var(--sp-1) var(--sp-3); }
 .ix-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-3); max-width: 880px; align-items: end; }
 .ix-form .adm-field--wide { grid-column: 1 / -1; }
-.ix-h { margin: var(--sp-2) 0 var(--sp-2); font: var(--fw-semi) var(--fs-md)/var(--lh-tight) var(--font-sans); }
+.ix-h, .card h3.ix-h { display: block; margin: var(--sp-4) 0 var(--sp-2); padding: 0; border: 0; color: var(--text); letter-spacing: 0; text-transform: none; font: var(--fw-semi) var(--fs-md)/var(--lh-tight) var(--font-sans); }
+.card h3.ix-h:first-child { margin-top: 0; }
+.ix-draft-head h3.ix-h, .card .ix-draft-head h3.ix-h { margin: 0; }
+#ixCrOut { margin-top: var(--sp-4); }
+h4.adm-key { margin: var(--sp-5) 0 var(--sp-2); color: var(--text-2); font-weight: var(--fw-semi); }
 .ix-list { display: grid; gap: var(--sp-2); }
 .ix-draft { margin: 0 0 var(--sp-3); }
 .ix-draft-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-1); }
