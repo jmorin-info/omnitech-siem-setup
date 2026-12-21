@@ -4802,7 +4802,7 @@ def get_soc_kpi(days=30):
     graylog_get = (lambda path: _graylog("GET", path)) if _graylog_token() else None
     try:
         return mod.compute(os_search, graylog_get, days=days, log_index="omni-*", cases_file=CASES_FILE,
-                           admin_dir=SOC_ADMIN_DIR, tz=SOC_KPI_TZ,
+                           admin_dir=SOC_ADMIN_DIR, tz=SOC_KPI_TZ, streams_cache=os.path.join(SOC_ADMIN_DIR, "stream-titles.json"),
                            mitre_csv=_setting("MITRE_LOOKUP", OMNI_REPO_DIR + "/lookups/mitre-attack.csv"))
     except mod.KpiError:
         raise SearchBackendError(502) from None
@@ -5482,6 +5482,8 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
     chosen = [r for r in base if priority in ("", "all") or r["priority"] == priority]
     # priorité, puis points ; à égalité, le plus récent d'abord (tri stable en deux passes)
     chosen.sort(key=lambda r: str(r.get("timestamp", "")), reverse=True)
+    # à priorité égale, les signaux dont le fichier ou la sensibilité sont connus passent avant les autres (21/12/2026)
+    chosen.sort(key=lambda r: 0 if (r.get("dlp_file_classification") or r.get("file_name")) else 1)
     chosen.sort(key=lambda r: (_DLP_PRIORITIES.index(r["priority"]), -r["priority_points"]))
     pages = max(1, -(-len(chosen) // size))
     page = max(1, min(page, pages))
@@ -5510,6 +5512,19 @@ def _dlp_threshold_observed(unit, src):
     if unit in ("sessions", "queries"):
         return src.get("dlp_session_count")
     return None
+def _dlp_index_time(value, minus_minutes=0):
+    """Heure au format du champ `timestamp` de l'index (UTC, « aaaa-MM-jj HH:mm:ss.SSS »), reculée de `minus_minutes`.
+    Accepte aussi la forme ISO du moteur (…T…Z). Renvoie None si la valeur n'est pas une date : une requête de plage
+    avec un format différent fait refuser toute la recherche (erreur 5xx de la fiche de signal, 21/12/2026)."""
+    text = str(value or "").strip().replace("T", " ").rstrip("Z")
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            moment = datetime.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        moment -= datetime.timedelta(minutes=minus_minutes)
+        return moment.strftime("%Y-%m-%d %H:%M:%S.") + "%03d" % (moment.microsecond // 1000)
+    return None
 def get_dlp_signal(event_id):
     """Fiche d'un signal : l'événement « règle », la règle expliquée, les composantes du score et les événements membres."""
     state = _dlp_state()
@@ -5537,14 +5552,14 @@ def get_dlp_signal(event_id):
                                      "track_total_hits": True,
                                      "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"terms": {"dlp_event_id": ids}}]}}})
         how = "engine"
-    elif src.get("dlp_identity_key") and src.get("timestamp"):
+    elif src.get("dlp_identity_key") and _dlp_index_time(src.get("timestamp")):
         # signal produit avant que le moteur n'écrive la liste : rapprochement par identité et fenêtre de la règle
         window = int(rule.get("window_minutes") or 15)
-        lo = src.get("dlp_window_start") or f"{str(src['timestamp'])[:19]}Z||-{window}m"
+        lo = _dlp_index_time(src.get("dlp_window_start"), 0) or _dlp_index_time(src["timestamp"], window)
         mres = os_search(DLP_INDEX, {"size": DLP_MEMBER_MAX, "timeout": "10s", "_source": DLP_MEMBER_FIELDS, "sort": [{"timestamp": "asc"}],
                                      "track_total_hits": True,
                                      "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"term": {"dlp_identity_key": src["dlp_identity_key"]}},
-                                                                   {"range": {"timestamp": {"gte": lo, "lte": src["timestamp"]}}}],
+                                                                   {"range": {"timestamp": {"gte": lo, "lte": _dlp_index_time(src["timestamp"])}}}],
                                                         "must_not": [_dlp_rule_clause()]}}})
         how = "reconstructed"
     else:

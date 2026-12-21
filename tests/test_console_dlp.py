@@ -569,6 +569,24 @@ def test_signal_without_a_member_list_is_matched_by_identity_and_window(dlp):
     assert body["members"]["how"] == "reconstructed" and body["members"]["returned"] == 2
     query = [c[1] for c in dlp.fake.calls if c[1].get("_source") and "must_not" in json.dumps(c[1].get("query")) and "dlp_identity_key" in json.dumps(c[1].get("query"))][0]
     assert {"term": {"dlp_identity_key": "carol.test"}} in query["query"]["bool"]["filter"]
+def test_member_window_is_sent_in_the_index_time_format(dlp):
+    # the index maps `timestamp` as "yyyy-MM-dd HH:mm:ss.SSS": any other form makes OpenSearch refuse the whole search (5xx sheet)
+    stamp = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}")
+    assert dlp._dlp_index_time("2026-12-01T10:05:00.000Z") == "2026-12-01 10:05:00.000"
+    assert dlp._dlp_index_time("2026-12-01 10:20:09.100", 15) == "2026-12-01 10:05:09.100"
+    assert dlp._dlp_index_time("not a date") is None and dlp._dlp_index_time(None) is None
+    for window_start in (None, "2026-12-01T10:00:00.000Z"):
+        old = {k: v for k, v in SIGNALS[0].items() if k != "dlp_member_event_ids"}
+        old["timestamp"] = "2026-12-01 10:05:09.100"
+        old["dlp_window_start"] = window_start
+        dlp.fake.signals, dlp.fake.members = [old], list(MEMBERS)
+        dlp.fake.calls.clear()
+        with serve(dlp.H) as base:
+            code, body, _ = call(dlp, base, "/m/api/dlp/signal?id=" + E1, headers=named("signal"))
+        assert code == 200 and body["members"]["how"] == "reconstructed"
+        query = [c[1] for c in dlp.fake.calls if "must_not" in json.dumps(c[1].get("query")) and "dlp_identity_key" in json.dumps(c[1].get("query"))][0]
+        bounds = [f["range"]["timestamp"] for f in query["query"]["bool"]["filter"] if "range" in f][0]
+        assert stamp.fullmatch(bounds["gte"]) and stamp.fullmatch(bounds["lte"])
 def test_unknown_signal_is_a_clear_404(dlp):
     with serve(dlp.H) as base:
         code, body, _ = call(dlp, base, "/m/api/dlp/signal?id=" + E2, headers=named("signal"))
