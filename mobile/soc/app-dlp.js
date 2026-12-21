@@ -386,9 +386,8 @@
     if (!root) return;
     root.textContent = "";
     var ban = el("div", "ui-note ui-note--info dlp-banner"); ban.setAttribute("role", "note");
-    ban.appendChild(el("b", "", T("Observation seule", "Observation only")));
-    ban.appendChild(document.createTextNode(" — " + T("cette page ne bloque rien et ne déclenche aucune action. Heures affichées en heure locale (UTC dans l'info-bulle). Les données Microsoft 365 peuvent arriver avec jusqu'à 5 heures de retard.",
-      "this page blocks nothing and triggers no action. Times are shown in local time (UTC in the tooltip). Microsoft 365 data can arrive up to 5 hours late.")));
+    ban.appendChild(el("span", "", T("Heures en heure locale du navigateur (UTC dans l'info-bulle). Microsoft 365 peut arriver avec jusqu'à 5 heures de retard.",
+      "Times in browser local time (UTC in the tooltip). Microsoft 365 can arrive up to 5 hours late.")));
     root.appendChild(ban);
     var tabs = el("div", "ui-seg dlp-tabs"); tabs.setAttribute("role", "tablist");
     VIEWS.forEach(function (v) {

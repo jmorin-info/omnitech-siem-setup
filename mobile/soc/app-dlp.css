@@ -5,6 +5,8 @@
 #p-dlp .dlp-tabs { display: flex; flex-wrap: wrap; max-width: 100%; margin: 0 0 var(--sp-3); }
 #p-dlp .dlp-tabs > button { flex: 0 1 auto; }
 #p-dlp .dlp-period { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); }
+#p-dlp .dlp-period label { white-space: nowrap; }
+#p-dlp .dlp-period .ui-select { width: auto; min-width: 140px; flex: 0 0 auto; }
 #p-dlp .dlp-card { margin-top: var(--sp-4); }
 #p-dlp .dlp-state { margin-top: var(--sp-3); }
 #p-dlp .dlp-err { margin-top: var(--sp-2); }
