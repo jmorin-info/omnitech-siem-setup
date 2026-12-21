@@ -612,25 +612,159 @@ def _kpis_raw() -> dict:
         {"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [last24]}},
     ]
     return dict(zip(names, _count_many(queries)))
-def get_timeseries():
+
+
+# 21/12/2026 (refonte console, lot 6) : chaque chiffre de l'accueil dit ce qu'il compte.
+# `_kpis_raw` ci-dessus garde ses cinq compteurs de DOCUMENTS (rapport, application /m/, tests) ; les tuiles de l'accueil
+# lisent `get_overview_stats`, qui compte des OBJETS distincts (situations, entités, postes) avec leur période.
+TI_TAG = "threat_intel"                      # une seule définition du renseignement sur la menace : la balise alert_tag
+UEBA_THRESHOLD = 80
+OVERVIEW_SCOPES = ("all", "behavior", "ti")  # toutes les détections, comportement (hors renseignement), renseignement seul
+
+
+def _scope_clauses(scope):
+    """(must, must_not) restreignant une requête de détections à la portée demandée."""
+    ti = {"term": {"alert_tag": TI_TAG}}
+    if scope == "behavior":
+        return [], [ti]
+    if scope == "ti":
+        return [ti], []
+    return [], []
+
+
+def _search_many(bodies):
+    """Recherches indépendantes lancées en parallèle (comme _count_many) ; ordre conservé, première erreur propagée."""
+    if len(bodies) < 2:
+        return [os_search("omni-*", b) for b in bodies]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(bodies)) as ex:
+        futures = [ex.submit(os_search, "omni-*", b) for b in bodies]
+        return [f.result() for f in futures]
+
+
+def _overview_counts(gte="now-24h", lt=None):
+    """Objets distincts d'une fenêtre : détections (dont renseignement), entités UEBA >= seuil, postes KEV."""
+    rng = {"gte": gte}
+    if lt:
+        rng["lt"] = lt
+    window = {"range": {"timestamp": rng}}
+    det, ueba, kev = _search_many([
+        {"size": 0, "track_total_hits": True,
+         "query": {"bool": {"must": [DETECTED], "filter": [window]}},
+         "aggs": {"ti": {"filter": {"term": {"alert_tag": TI_TAG}}}}},
+        {"size": 0, "track_total_hits": True,
+         "query": {"bool": {"must": [{"term": {"event_source": "ueba_score"}},
+                                     {"range": {"ueba_score": {"gte": UEBA_THRESHOLD}}}], "filter": [window]}},
+         "aggs": {"e": {"cardinality": {"field": "ueba_entity"}}}},
+        {"size": 0, "track_total_hits": True,
+         "query": {"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [window]}},
+         "aggs": {"h": {"cardinality": {"field": "host"}}}}])
+
+    def total(res):
+        return res.get("hits", {}).get("total", {}).get("value", 0)
+
+    def agg(res, name, key="value"):
+        return int((res.get("aggregations", {}).get(name, {}) or {}).get(key, 0) or 0)
+    d_total, d_ti = total(det), agg(det, "ti", "doc_count")
+    return {"detections": d_total, "ti": d_ti, "behavior": max(0, d_total - d_ti),
+            "ueba_entities": agg(ueba, "e"), "ueba_documents": total(ueba),
+            "kev_hosts": agg(kev, "h"), "kev_findings": total(kev)}
+
+
+def _critical_situations(days=7):
+    """Situations critiques DISTINCTES : oms-xdr réémet un incident à chaque fenêtre tant que la situation dure,
+    donc plusieurs documents = une situation (même clé de regroupement que la file d'incidents)."""
+    incs = _case_incidents(CASE_MAX, days)
+    st = load_cases()
+    groups = {}
+    for inc in incs:
+        g = groups.setdefault(_case_key(inc), {"sev": 0, "open": False, "docs": 0})
+        g["docs"] += 1
+        g["sev"] = max(g["sev"], sev_rank(inc.get("severity")))
+        if (st.get(inc.get("id") or "", {}).get("status") or "new") not in ("closed", "resolved"):
+            g["open"] = True
+    crit = [g for g in groups.values() if g["sev"] >= 4]
+    return {"critical": len(crit), "critical_open": sum(1 for g in crit if g["open"]),
+            "documents": sum(g["docs"] for g in crit), "window_days": days, "truncated": len(incs) >= CASE_MAX}
+
+
+def get_overview_stats() -> dict:
+    caps = (site_profile()["caps"] or {}).get("kpis", {})
+
+    def on(key):
+        needs = caps.get(key)
+        return needs is None or site_enabled(*needs)
+    cur = _overview_counts("now-24h")
+    out = {"windows": {"detections_hours": 24, "ueba_hours": 24, "kev_hours": 24, "situations_days": 7},
+           "detections": {"total": cur["detections"], "behavior": cur["behavior"], "threat_intel": cur["ti"]},
+           "ti": {"matches": cur["ti"]} if on("correspondances_ti_24h") else None,
+           "ueba": ({"entities": cur["ueba_entities"], "documents": cur["ueba_documents"], "threshold": UEBA_THRESHOLD}
+                    if on("hotes_risque_ueba") else None),
+           "kev": ({"hosts": cur["kev_hosts"], "findings": cur["kev_findings"]} if on("kev_exposees") else None),
+           "situations": None}
+    if on("incidents_critiques_7j"):
+        try:
+            out["situations"] = _critical_situations(7)
+        except SearchBackendError:
+            raise
+        except Exception:
+            out["situations"] = None
+    return out
+
+
+def _iso_utc(ms):
+    import datetime as _dt
+    try:
+        return _dt.datetime.fromtimestamp(int(ms) / 1000, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def get_timeseries(scope="all"):
+    """Détections par heure sur 24 h. Instants renvoyés en ISO 8601 avec Z (UTC) : le navigateur les convertit
+    à l'heure locale (l'ancien format sans fuseau était lu comme une heure locale, avec une heure de décalage)."""
+    must, must_not = _scope_clauses(scope if scope in OVERVIEW_SCOPES else "all")
     res = os_search("omni-*", {"size": 0,
-        "query": {"bool": {"must": [DETECTED],
+        "query": {"bool": {"must": [DETECTED] + must, "must_not": must_not,
                            "filter": [{"range": {"timestamp": {"gte": "now-24h"}}}]}},
         "aggs": {"h": {"date_histogram": {"field": "timestamp", "fixed_interval": "1h"}}}})
-    return [{"t": b.get("key_as_string"), "n": b.get("doc_count")}
+    return [{"t": _iso_utc(b.get("key")) or b.get("key_as_string"), "n": b.get("doc_count")}
             for b in res.get("aggregations", {}).get("h", {}).get("buckets", [])]
 
 
-def get_terms(field, gte="now-7d", size=8, tagged=True):
+def get_terms(field, gte="now-7d", size=8, tagged=True, scope="all"):
     # tagged=False : compte TOUTE l'activite (pas seulement les detections) -> rend les
     # sources benignes (aruba/linux/dns : ports/STP/CADownload) visibles dans top-sources.
     must = [DETECTED] if tagged else []
+    extra, must_not = _scope_clauses(scope if scope in OVERVIEW_SCOPES else "all") if tagged else ([], [])
     res = os_search("omni-*", {"size": 0,
-        "query": {"bool": {"must": must,
+        "query": {"bool": {"must": must + extra, "must_not": must_not,
                            "filter": [{"range": {"timestamp": {"gte": gte}}}]}},
         "aggs": {"t": {"terms": {"field": field, "size": size}}}})
     return [{"k": b.get("key"), "n": b.get("doc_count")}
             for b in res.get("aggregations", {}).get("t", {}).get("buckets", [])]
+
+
+def get_distinct(field, gte="now-7d", tagged=True, scope="all"):
+    """Nombre de valeurs distinctes (approché) : le « M » de « top N sur M »."""
+    must = [DETECTED] if tagged else []
+    extra, must_not = _scope_clauses(scope if scope in OVERVIEW_SCOPES else "all") if tagged else ([], [])
+    res = os_search("omni-*", {"size": 0,
+        "query": {"bool": {"must": must + extra, "must_not": must_not,
+                           "filter": [{"range": {"timestamp": {"gte": gte}}}]}},
+        "aggs": {"c": {"cardinality": {"field": field}}}})
+    return int(((res.get("aggregations", {}) or {}).get("c", {}) or {}).get("value", 0) or 0)
+
+
+def get_top_detections(scope="all", top=8, gte="now-7d"):
+    """Détections les plus fréquentes (balise alert_tag + balise du socle v5_tag, fusionnées) avec le nombre total
+    de détections distinctes : « top 8 sur M »."""
+    merged = {}
+    for row in get_terms("alert_tag", gte, 60, True, scope) + get_terms("v5_tag", gte, 60, True, scope):
+        merged[row["k"]] = merged.get(row["k"], 0) + row["n"]
+    ranked = sorted(merged.items(), key=lambda kv: -kv[1])
+    return {"data": [{"k": k, "n": n} for k, n in ranked[:top]], "total": len(ranked), "shown": min(top, len(ranked)),
+            "window_days": 7, "scope": scope}
 
 
 def get_attack_matrix():
@@ -644,23 +778,31 @@ def get_attack_matrix():
                     rows.append((r[1], r[2], r[3], r[4] if len(r) > 4 else ""))
     except Exception:
         pass
-    res = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-7d"}}},
-        "aggs": {"t": {"terms": {"field": "mitre_technique", "size": 300}},
-                 "v5": {"terms": {"field": "v5_mitre", "size": 300}}}})
+    # 21/12/2026 : la matrice compte les DÉTECTIONS (documents portant alert_tag ou v5_tag), la même définition que la
+    # page Détections vers laquelle chaque cellule renvoie (7 j) ; avant, tout document portant une technique était compté
+    # et une cellule pouvait annoncer plus que la liste ne montre. `last` = dernière occurrence de la technique.
+    res = os_search("omni-*", {"size": 0,
+        "query": {"bool": {"must": [DETECTED], "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
+        "aggs": {"t": {"terms": {"field": "mitre_technique", "size": 300}, "aggs": {"last": {"max": {"field": "timestamp"}}}},
+                 "v5": {"terms": {"field": "v5_mitre", "size": 300}, "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
     counts = {b.get("key"): b.get("doc_count") for b in res.get("aggregations", {}).get("t", {}).get("buckets", [])}
+    lasts = {b.get("key"): (b.get("last", {}) or {}).get("value") for b in res.get("aggregations", {}).get("t", {}).get("buckets", [])}
     known = {r[0] for r in rows}
     for b in res.get("aggregations", {}).get("v5", {}).get("buckets", []):
         # Détections du socle (v5_mitre) : sous-technique comptée sur sa technique si elle n'est pas au référentiel.
         tech = b.get("key") or ""
         tech = tech if tech in known else tech.split(".")[0]
         counts[tech] = counts.get(tech, 0) + b.get("doc_count", 0)
+        seen = (b.get("last", {}) or {}).get("value")
+        if seen and seen > (lasts.get(tech) or 0):
+            lasts[tech] = seen
     _SR = {"critique": 4, "critical": 4, "eleve": 3, "élevé": 3, "high": 3,
            "moyen": 2, "medium": 2, "faible": 1, "low": 1}
     tac = {}
     for tech, name, tactic, sev in rows:
         d = tac.setdefault(tactic, {})
         if tech not in d:
-            d[tech] = {"id": tech, "name": name, "count": counts.get(tech, 0), "sev": sev}
+            d[tech] = {"id": tech, "name": name, "count": counts.get(tech, 0), "sev": sev, "last": _iso_utc(lasts.get(tech))}
         elif _SR.get((sev or "").lower(), 0) > _SR.get((d[tech]["sev"] or "").lower(), 0):
             d[tech]["sev"] = sev          # technique mappée par N tags -> garder la sévérité MAX
     ORDER = ["Reconnaissance", "Resource Development", "Initial Access", "Execution", "Persistence",
@@ -1682,10 +1824,31 @@ def get_guidance():
     return {tag: {**g, **mit.get(tag, {})} for tag, g in _GUIDANCE["data"].items()}
 
 
-def get_detections(tactic="", source="", tag="", technique=""):
+DETECTION_PAGE_MAX = 100        # lignes par page de la liste des détections
+DETECTION_FIELDS = ("source", "host", "client_ip", "src_ip", "dest_ip", "action", "rule_id", "process_name")
+
+
+def _bounded_int(value, default, low, high):
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def get_detections(tactic="", source="", tag="", technique="", days=1, offset=0, size=60, q="", kind="all", sort="recent"):
+    """Liste des détections. 21/12/2026 : fenêtre (1 à 7 jours), pagination, recherche et tri côté serveur, TOTAL réel
+    (`total`), séparation comportement / renseignement (`kind`), identifiants de document pour le lien Graylog précis.
+    Les quatre premiers arguments gardent leur ordre (tools/omni-console-check.py les passe en position)."""
     def either(a, b, value):
         return {"bool": {"minimum_should_match": 1, "should": [{"term": {a: value}}, {"term": {b: value}}]}}
+    days = _bounded_int(days, 1, 1, 7)
+    offset = _bounded_int(offset, 0, 0, 900)
+    size = _bounded_int(size, 60, 1, DETECTION_PAGE_MAX)
+    kind = kind if kind in OVERVIEW_SCOPES else "all"
+    q = (q or "").strip()[:120]
     must = [DETECTED]
+    extra, must_not = _scope_clauses(kind)
+    must += extra
     if tactic:
         must.append({"term": {"mitre_tactic": tactic}})
     if source:
@@ -1694,13 +1857,21 @@ def get_detections(tactic="", source="", tag="", technique=""):
         must.append(either("alert_tag", "v5_tag", tag))
     if technique:
         must.append(either("mitre_technique", "v5_mitre", technique))
-    res = os_search("omni-*", {"size": 60, "sort": [{"timestamp": {"order": "desc"}}],
-        "query": {"bool": {"must": must, "filter": [{"range": {"timestamp": {"gte": "now-24h"}}}]}},
+    if q:
+        must.append({"simple_query_string": {"query": q, "default_operator": "and", "lenient": True,
+            "fields": ["alert_tag", "v5_tag", "mitre_technique", "v5_mitre", "user", "key", "v5_entite",
+                       "short_message", "message", "v5_detail", "source"]}})
+    order = [{"timestamp": {"order": "desc"}}]
+    if sort == "score":
+        order = [{"risk_score": {"order": "desc", "missing": "_last", "unmapped_type": "float"}}, {"timestamp": {"order": "desc"}}]
+    res = os_search("omni-*", {"size": size, "from": offset, "sort": order, "track_total_hits": True,
+        "query": {"bool": {"must": must, "must_not": must_not, "filter": [{"range": {"timestamp": {"gte": f"now-{days}d"}}}]}},
         "_source": ["timestamp", "alert_tag", "mitre_technique", "mitre_tactic", "event_source",
                     "user", "key", "short_message", "message", "priority", "risk_severity", "risk_score",
-                    "v5_tag", "v5_severite", "v5_mitre", "v5_entite", "v5_detail"],
+                    "v5_tag", "v5_severite", "v5_mitre", "v5_entite", "v5_detail"] + list(DETECTION_FIELDS),
         "aggs": {"tac": {"terms": {"field": "mitre_tactic", "size": 14}},
-                 "src": {"terms": {"field": "event_source", "size": 15}}}})
+                 "src": {"terms": {"field": "event_source", "size": 15}},
+                 "ti": {"filter": {"term": {"alert_tag": TI_TAG}}}}})
     try:
         tactic_of = _tech_tactic_map()
     except Exception:
@@ -1709,14 +1880,21 @@ def get_detections(tactic="", source="", tag="", technique=""):
     for h in res.get("hits", {}).get("hits", []):
         s = h.get("_source", {})
         tech = s.get("mitre_technique") or s.get("v5_mitre")
-        items.append({"ts": s.get("timestamp"), "tag": s.get("alert_tag") or s.get("v5_tag"), "tech": tech,
+        # champs de contexte présents sur ce document (aucune valeur vide), noms pseudonymisés comme les entités
+        fields = {k: _rd(str(s[k])[:200]) for k in DETECTION_FIELDS if s.get(k) not in (None, "", [])}
+        msg = s.get("v5_detail") or s.get("short_message") or s.get("message")
+        items.append({"id": h.get("_id"), "index": h.get("_index"),
+                      "ts": s.get("timestamp"), "tag": s.get("alert_tag") or s.get("v5_tag"), "tech": tech,
                       "tactic": s.get("mitre_tactic") or tactic_of.get(tech) or tactic_of.get((tech or "").split(".")[0]),
                       "source": s.get("event_source"),
                       "entity": _rd(s.get("user") or s.get("v5_entite") or s.get("key")), "priority": s.get("priority"),
                       "sev": s.get("risk_severity") or s.get("v5_severite"), "score": s.get("risk_score"),
-                      "msg": s.get("v5_detail") or s.get("short_message") or s.get("message")})
+                      "msg": (str(msg)[:2000] if msg else msg), "fields": fields})
     ag = res.get("aggregations", {})
-    return {"items": items,
+    total = res.get("hits", {}).get("total", {}).get("value", len(items))
+    return {"items": items, "total": total, "offset": offset, "size": size, "window_days": days, "kind": kind,
+            "sort": "score" if sort == "score" else "recent", "query": q,
+            "threat_intel_total": (ag.get("ti", {}) or {}).get("doc_count", 0),
             "tactics": [b["key"] for b in ag.get("tac", {}).get("buckets", [])],
             "sources": [b["key"] for b in ag.get("src", {}).get("buckets", [])]}
 
@@ -1758,38 +1936,45 @@ def get_leaks_v2():
     return {"items": items, "sources": counts, "cats": cats, "total": len(items)}
 
 
-def _trend(cur: int, prev: int) -> dict:
-    # delta en % vs fenetre précédente ; dir = sens (up/down/flat), bad = defavorable.
+def _trend(cur: int, prev: int, window: str = "") -> dict:
+    # delta en % vs fenetre précédente ; dir = sens (up/down/flat/new), bad = defavorable.
+    # 21/12/2026 : une base à zéro n'est plus « +100 % » (arbitraire) mais « new » ; `window` dit la fenêtre comparée.
     if prev <= 0:
-        pct = 100 if cur > 0 else 0
+        pct = 0
     else:
         pct = int(round((cur - prev) * 100.0 / prev))
-    if cur > prev:
+    if prev <= 0 and cur > 0:
+        d = "new"
+    elif cur > prev:
         d = "up"
     elif cur < prev:
         d = "down"
     else:
         d = "flat"
-    return {"cur": cur, "prev": prev, "pct": abs(pct), "dir": d, "bad": cur > prev}
+    return {"cur": cur, "prev": prev, "pct": abs(pct), "dir": d, "bad": cur > prev, "window": window}
 
 
 def get_kpi_trend() -> dict:
-    prev24 = {"range": {"timestamp": {"gte": "now-48h", "lt": "now-24h"}}}
+    """Tendances : chaque indicateur est comparé à la période précédente de MÊME durée avec la MÊME définition
+    (avant, la période précédente ignorait les détections du socle v5_tag que la période courante comptait)."""
     prev7d = {"range": {"timestamp": {"gte": "now-14d", "lt": "now-7d"}}}
     cur = get_kpis()
-    prev_alertes, prev_inc, prev_ueba, prev_kev = _count_many([
-        {"bool": {"must": [{"exists": {"field": "alert_tag"}}], "filter": [prev24]}},
-        {"bool": {"must": [
-            {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}],
-            "filter": [prev7d]}},
-        {"bool": {"must": [{"term": {"event_source": "ueba_score"}},
-            {"range": {"ueba_score": {"gte": 80}}}], "filter": [prev24]}},
-        {"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [prev24]}}])
+    now24 = _overview_counts("now-24h")
+    old24 = _overview_counts("now-48h", "now-24h")
+    prev_inc = _count({"bool": {"must": [
+        {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}], "filter": [prev7d]}})
+    w24 = "24 h"
     return {
-        "alertes_24h": _trend(cur["alertes_24h"], prev_alertes),
-        "incidents_critiques_7j": _trend(cur["incidents_critiques_7j"], prev_inc),
-        "hotes_risque_ueba": _trend(cur["hotes_risque_ueba"], prev_ueba),
-        "kev_exposees": _trend(cur["kev_exposees"], prev_kev),
+        # clés historiques (documents), lues par l'application /m/ et le rapport ; `or 0` : fonction non configurée = null
+        "alertes_24h": _trend(cur["alertes_24h"] or 0, old24["detections"], w24),
+        "incidents_critiques_7j": _trend(cur["incidents_critiques_7j"] or 0, prev_inc, "7 j"),
+        "hotes_risque_ueba": _trend(cur["hotes_risque_ueba"] or 0, old24["ueba_documents"], w24),
+        "kev_exposees": _trend(cur["kev_exposees"] or 0, old24["kev_findings"], w24),
+        # indicateurs de l'accueil (objets distincts) : clés explicites, une par tuile
+        "detections_comportement_24h": _trend(now24["behavior"], old24["behavior"], w24),
+        "correspondances_ti_24h": _trend(now24["ti"], old24["ti"], w24),
+        "entites_risque_24h": _trend(now24["ueba_entities"], old24["ueba_entities"], w24),
+        "postes_kev_24h": _trend(now24["kev_hosts"], old24["kev_hosts"], w24),
     }
 
 
@@ -1979,7 +2164,10 @@ def get_risk():
     res = os_search("omni-*", {"size": 0,
         "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}}, {"exists": {"field": "user"}}],
                            "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
-        "aggs": {"u": {"terms": {"field": "user", "size": 18},
+        # 21/12/2026 : le risque est calculé sur 100 entités (et non 18 par volume) avant de garder les 8 plus à risque ;
+        # `n_users` dit sur combien d'entités porte le classement (« top 8 sur N »).
+        "aggs": {"n_users": {"cardinality": {"field": "user"}},
+                 "u": {"terms": {"field": "user", "size": 100},
                        "aggs": {"t": {"cardinality": {"field": "mitre_technique"}},
                                 "sev": {"terms": {"field": "risk_severity", "size": 6}},
                                 "sev_recent": {"filter": {"range": {"timestamp": {"gte": "now-72h"}}},
@@ -1991,7 +2179,7 @@ def get_risk():
     def _smap(src, sf, kf):
         r = os_search("omni-*", {"size": 0,
             "query": {"bool": {"filter": [{"term": {"event_source": src}}, {"range": {"timestamp": {"gte": "now-7d"}}}]}},
-            "aggs": {"e": {"terms": {"field": kf, "size": 80}, "aggs": {"s": {"max": {"field": sf}}}}}})
+            "aggs": {"e": {"terms": {"field": kf, "size": 300}, "aggs": {"s": {"max": {"field": sf}}}}}})
         m = {}
         for b in r.get("aggregations", {}).get("e", {}).get("buckets", []):
             kk, vv = _bare(b.get("key")), (b.get("s", {}) or {}).get("value")
@@ -2012,7 +2200,15 @@ def get_risk():
     ents = ents[:8]
     ml_top = _top_ml()
     ueba_top = _top_ueba()
-    crit = k.get("incidents_critiques_7j") or 0   # null = fonction non configurée sur le site
+    crit_docs = k.get("incidents_critiques_7j") or 0   # null = fonction non configurée sur le site
+    crit = crit_docs
+    if k.get("incidents_critiques_7j") is not None:
+        # 21/12/2026 : le niveau de menace s'appuie sur les SITUATIONS critiques ouvertes (regroupées comme la file
+        # d'incidents), pas sur les documents que oms-xdr réémet tant que la situation dure.
+        try:
+            crit = _critical_situations(7)["critical_open"]
+        except Exception:
+            crit = crit_docs
     ueba = k.get("hotes_risque_ueba") or 0
     kev = k.get("kev_exposees") or 0
     ml_hi = sum(1 for m in ml_top if m["score"] >= 70)   # entités très anormales (ML)
@@ -2024,8 +2220,10 @@ def get_risk():
         lvl = "SURVEILLE"
     else:
         lvl = "NOMINAL"
-    return {"threat_level": lvl, "critical_incidents": crit, "ueba": ueba, "kev": kev,
-            "top_entities": ents, "ml_top": ml_top, "ueba_top": ueba_top, "ml_high": ml_hi}
+    return {"threat_level": lvl, "critical_incidents": crit, "critical_documents": crit_docs, "ueba": ueba, "kev": kev,
+            "top_entities": ents, "ml_top": ml_top, "ueba_top": ueba_top, "ml_high": ml_hi,
+            "entities_total": int(((res.get("aggregations", {}) or {}).get("n_users", {}) or {}).get("value", 0) or 0),
+            "windows": {"entities_days": 7, "ml_minutes": 180, "ueba_hours": 24}}
 
 
 def get_health():
@@ -5647,17 +5845,25 @@ class H(BaseHTTPRequestHandler):
             return self._json({"watchlist": get_watchlist()})
         if p == "/m/api/kpis":
             return self._json({"kpis": get_kpis(), "age_s": _data_age("get_kpis")})
-        if p == "/m/api/timeseries":
-            return self._json({"series": get_timeseries()})
-        if p == "/m/api/by-tactic":
-            return self._json({"data": get_terms("mitre_tactic")})
-        if p == "/m/api/top-detections":
-            merged = {}
-            for row in get_terms("alert_tag") + get_terms("v5_tag"):
-                merged[row["k"]] = merged.get(row["k"], 0) + row["n"]
-            return self._json({"data": [{"k": k, "n": n} for k, n in sorted(merged.items(), key=lambda kv: -kv[1])[:8]]})
-        if p == "/m/api/top-sources":
-            return self._json({"data": get_terms("event_source", size=16, tagged=False)})
+        if p == "/m/api/overview-stats":
+            return self._json(_with_age(get_overview_stats(), "get_overview_stats"))
+        if p in ("/m/api/timeseries", "/m/api/by-tactic", "/m/api/top-detections", "/m/api/top-sources"):
+            # portée : all (défaut, compatible /m/), behavior (hors renseignement sur la menace) ou ti ; sources : kind=logs|detections
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            scope = (qs.get("scope", ["all"])[0] or "all")
+            scope = scope if scope in OVERVIEW_SCOPES else "all"
+            if p == "/m/api/timeseries":
+                return self._json({"series": get_timeseries(scope), "scope": scope, "window_hours": 24})
+            if p == "/m/api/by-tactic":
+                rows = get_terms("mitre_tactic", "now-7d", 14, True, scope)
+                return self._json({"data": rows, "total": max(len(rows), get_distinct("mitre_tactic", "now-7d", True, scope)),
+                                   "shown": len(rows), "window_days": 7, "scope": scope})
+            if p == "/m/api/top-detections":
+                return self._json(get_top_detections(scope))
+            kind = "detections" if (qs.get("kind", [""])[0] == "detections") else "logs"
+            rows = get_terms("event_source", "now-7d", 16, kind == "detections", scope)
+            return self._json({"data": rows, "kind": kind, "window_days": 7, "shown": len(rows), "scope": scope,
+                               "total": max(len(rows), get_distinct("event_source", "now-7d", kind == "detections", scope))})
         if p == "/m/api/attack-matrix":
             return self._json({"matrix": get_attack_matrix(), "age_s": _data_age("get_attack_matrix")})
         if p == "/m/api/leaks":
@@ -5703,7 +5909,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/m/api/detections":
             import urllib.parse as _up
             qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
-            return self._json(get_detections(qs.get("tactic", [""])[0], qs.get("source", [""])[0], qs.get("tag", [""])[0], qs.get("technique", [""])[0]))
+            return self._json(get_detections(qs.get("tactic", [""])[0], qs.get("source", [""])[0], qs.get("tag", [""])[0], qs.get("technique", [""])[0],
+                                             days=qs.get("days", ["1"])[0], offset=qs.get("offset", ["0"])[0], size=qs.get("size", ["60"])[0],
+                                             q=qs.get("q", [""])[0], kind=qs.get("kind", ["all"])[0], sort=qs.get("sort", ["recent"])[0]))
         if p == "/m/api/graph":
             return self._json(get_graph())
         if p == "/m/api/entity":
@@ -6376,7 +6584,9 @@ def cached_swr(fresh, stale):
 # Les réponses portent « age_s » (âge de la valeur servie) : la console l'affiche au-delà de 90 s.
 get_kpis          = cached_swr(45, 120)(get_kpis)
 get_kpi_trend     = cached_swr(45, 120)(get_kpi_trend)
+get_overview_stats = cached_swr(45, 120)(get_overview_stats)
 get_terms         = cached_swr(45, 120)(get_terms)
+get_distinct      = cached_swr(45, 120)(get_distinct)
 get_attack_matrix = cached_swr(90, 180)(get_attack_matrix)
 get_risk          = cached_swr(45, 120)(get_risk)
 get_health        = cached_swr(30, 600)(get_health)   # ~7 s sans cache : servie tout de suite, recalculée en fond
