@@ -524,13 +524,22 @@ def get_alerts(limit: int = 50) -> list:
     return out
 
 
+def _split_list(value) -> list:
+    """Liste de textes à partir d'un champ qui est une liste ou une chaîne séparée par des virgules."""
+    items = value if isinstance(value, list) else re.split(r"[,;]", str(value or ""))
+    out = []
+    for item in items:
+        text = str(item).strip()
+        if text and text.lower() not in ("none", "null", "-") and text not in out:
+            out.append(text)
+    return out
 def get_incidents(limit: int = 30, days: int = 7) -> list:
     res = os_search("omni-*", {
         "size": limit, "sort": [{"timestamp": {"order": "desc"}}],
         "query": {"bool": {"must": [{"term": {"event_source": "xdr_incident"}}],
                            "filter": [{"range": {"timestamp": {"gte": f"now-{int(days)}d"}}}]}},
         "_source": ["timestamp", "short_message", "full_message", "severity",
-                    "rule_id", "entities", "mitre", "remediation"],
+                    "rule_id", "entities", "mitre", "remediation", "signals", "tactic", "level"],
     })
     out = []
     for h in res.get("hits", {}).get("hits", []):
@@ -552,6 +561,10 @@ def get_incidents(limit: int = 30, days: int = 7) -> list:
             "mitre": s.get("mitre"),
             "narrative": s.get("full_message"),
             "remediation": s.get("remediation"),
+            # 21/12/2026 (refonte console) : signaux qui ont déclenché la règle, tactiques et niveau
+            "signals": _split_list(s.get("signals")),
+            "tactics": _split_list(s.get("tactic")),
+            "level": s.get("level"),
         })
     return out
 
@@ -855,10 +868,15 @@ def get_case_groups(days=None):
             g = groups[key] = {"key": key, "id": inc.get("id"), "title": inc.get("title"), "rule": inc.get("rule"),
                                "severity": inc.get("severity"), "entities": ents, "mitre": inc.get("mitre"),
                                "narrative": inc.get("narrative"), "remediation": inc.get("remediation"),
-                               "last_ts": inc.get("ts"), "first_ts": inc.get("ts"), "members": [], "notes": []}
+                               "last_ts": inc.get("ts"), "first_ts": inc.get("ts"), "members": [], "notes": [],
+                               "signals": [], "tactics": []}
             order.append(key)
         g["members"].append(member)
         g["first_ts"] = inc.get("ts")
+        for field in ("signals", "tactics"):
+            for value in inc.get(field) or []:
+                if value not in g[field]:
+                    g[field].append(value)
         if sev_rank(inc.get("severity")) > sev_rank(g["severity"]):
             g["severity"] = inc.get("severity")
         g["notes"].extend(c.get("notes", []))
@@ -892,6 +910,105 @@ def get_case_groups(days=None):
             "hot_groups": sum(1 for g in opened_groups if sev_rank(g["severity"]) >= 3)}
 
 
+# --- Détail d'un groupe (21/12/2026, refonte console) : événements bruts de la fenêtre de l'incident,
+#     historique des décisions. Lecture seule ; une requête OpenSearch bornée (40 lignes, 7 jours au plus).
+CASE_DETAIL_PAD_S = 15 * 60
+CASE_DETAIL_MAX_EVENTS = 40
+CASE_DETAIL_MAX_SPAN_S = 7 * 86400
+def _parse_case_ts(value):
+    """Horodatage OpenSearch / Graylog (UTC, « 2026-12-21 13:24:33.451 ») en datetime naïf UTC, ou None."""
+    import datetime as _dt
+    text = re.sub(r"(Z|[+-]\d\d:?\d\d)$", "", str(value or "").strip().replace("T", " "))
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return _dt.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+def _case_event_filter(entities):
+    """Clauses « l'événement concerne une des entités du groupe » (compte, poste, adresse IP)."""
+    import ipaddress as _ipa
+    values, addresses = [], []
+    for entity in entities or []:
+        text = str(entity or "").strip()
+        if not text or text.lower() in ("none", "null", "-"):
+            continue
+        try:
+            addresses.append(str(_ipa.ip_address(text)))
+            continue
+        except ValueError:
+            pass
+        for variant in (text, text.lower(), text.split("\\")[-1], text.split("\\")[-1].lower()):
+            if variant and variant not in values:
+                values.append(variant)
+    values, addresses = values[:12], addresses[:6]
+    should = [{"terms": {field: values}} for field in ("user", "host", "upn", "identity_human")] if values else []
+    should += [{"match_phrase": {"source": value}} for value in values[:4]]
+    if addresses:
+        should.append({"terms": {"src_ip": addresses}})
+    return should
+def get_case_detail(cid, days=None):
+    """Événements bruts, fenêtre exacte et historique des décisions du groupe qui contient l'incident « cid »."""
+    import datetime as _dt
+    days = CASE_WINDOW_DAYS if days is None else max(1, min(int(days), 60))
+    cid = str(cid or "")
+    if not _CASE_ID_RE.match(cid):
+        return {"found": False}
+    incs = _case_incidents(CASE_MAX, days)
+    inc = next((i for i in incs if i.get("id") == cid), None)
+    if inc is None:
+        return {"found": False}
+    key = _case_key(inc)
+    members = [i for i in incs if _case_key(i) == key]
+    stamps = [t for t in (_parse_case_ts(i.get("ts")) for i in members) if t]
+    now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None, microsecond=0)
+    first, last = (min(stamps), max(stamps)) if stamps else (now, now)
+    pad = _dt.timedelta(seconds=CASE_DETAIL_PAD_S)
+    start, end = first - pad, last + pad
+    clamped = (end - start).total_seconds() > CASE_DETAIL_MAX_SPAN_S
+    if clamped:
+        start = end - _dt.timedelta(seconds=CASE_DETAIL_MAX_SPAN_S)
+    entities = [_RD_REV.get(e, e) for e in (inc.get("entities") or [])]
+    should = _case_event_filter(entities)
+    events, total = [], 0
+    if should:
+        res = os_search("omni-*", {"size": CASE_DETAIL_MAX_EVENTS, "track_total_hits": True,
+            "sort": [{"timestamp": {"order": "desc"}}],
+            "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}},
+                                        {"bool": {"minimum_should_match": 1, "should": should}}],
+                               "filter": [{"range": {"timestamp": {
+                                   "gte": start.strftime("%Y-%m-%d %H:%M:%S.000"),
+                                   "lte": end.strftime("%Y-%m-%d %H:%M:%S.000"),
+                                   "format": "yyyy-MM-dd HH:mm:ss.SSS"}}}]}},
+            "_source": ["timestamp", "alert_tag", "mitre_technique", "mitre_tactic", "event_source", "risk_severity",
+                        "risk_score", "user", "host", "src_ip", "event_id", "command_line", "process_path",
+                        "file_path", "short_message", "message"]})
+        total = res.get("hits", {}).get("total", {})
+        total = total.get("value", 0) if isinstance(total, dict) else (total or 0)
+        for h in reversed(res.get("hits", {}).get("hits", [])):          # du plus ancien au plus récent
+            s = h.get("_source", {})
+            events.append({"ts": s.get("timestamp"), "tag": s.get("alert_tag"), "tech": s.get("mitre_technique"),
+                           "tactic": s.get("mitre_tactic"), "source": s.get("event_source"),
+                           "sev": s.get("risk_severity"), "score": s.get("risk_score"),
+                           "user": _rd(s.get("user") or ""), "host": _rd(s.get("host") or ""),
+                           "ip": _rd(s.get("src_ip") or ""), "event_id": s.get("event_id"),
+                           "command": str(s.get("command_line") or "")[:400],
+                           "process": str(s.get("process_path") or "")[:300],
+                           "file": str(s.get("file_path") or "")[:300],
+                           "msg": str(s.get("message") or s.get("short_message") or "")[:600]})
+    state = load_cases()
+    seen = {}
+    for member in members:
+        for entry in (state.get(member.get("id") or "") or {}).get("history", []):
+            ident = (entry.get("ts"), entry.get("by"), entry.get("action"), entry.get("value"))
+            seen[ident] = seen.get(ident, 0) + 1
+    history = [{"ts": k[0], "by": k[1], "action": k[2], "value": k[3], "n": n}
+               for k, n in sorted(seen.items(), key=lambda kv: str(kv[0][0]))][-40:]
+    return {"found": True, "id": cid, "incidents": len(members),
+            "window": {"from": start.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "to": end.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                       "pad_s": CASE_DETAIL_PAD_S, "clamped": clamped},
+            "signals": inc.get("signals") or [], "tactics": inc.get("tactics") or [], "level": inc.get("level"),
+            "events": events, "events_total": total, "events_max": CASE_DETAIL_MAX_EVENTS, "history": history}
 # --- Boucle faux positifs : l'analyste marque une alerte FP -> le triage eteint le
 #     mail futur pour (entite [+ titre]). Scope + TTL cote service ; JAMAIS un CRITICAL.
 def triage_fp_add(entity, title_sub, by, tag=""):
@@ -5091,6 +5208,13 @@ class H(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 days = CASE_WINDOW_DAYS
             return self._json(get_case_groups(days))
+        if p == "/m/api/case-detail":
+            qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            try:
+                days = int(qs.get("days", [str(CASE_WINDOW_DAYS)])[0])
+            except (ValueError, TypeError):
+                days = CASE_WINDOW_DAYS
+            return self._json(get_case_detail(qs.get("id", [""])[0], days))
         if p == "/m/api/watchlist":
             return self._json({"watchlist": get_watchlist()})
         if p == "/m/api/kpis":
@@ -5811,6 +5935,7 @@ get_entity_search = cached(60)(get_entity_search)      # palette : une requête 
 def _case_incidents(limit, days):
     return get_incidents(limit, days)
 _case_incidents = cached(30)(_case_incidents)
+get_case_detail = cached(30)(get_case_detail)
 # indicateurs SOC : jusqu'à ~20 s à froid sur 90 j (délai maximal de la page : 20 s) -> valeur
 # connue rendue tout de suite, recalcul en fond ; préchauffée au démarrage (période par défaut)
 get_soc_kpi = cached_swr(900, 86400)(get_soc_kpi)

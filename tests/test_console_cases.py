@@ -180,3 +180,74 @@ def test_failed_periodic_unit_is_a_warning_not_critical(api, monkeypatch):
     monkeypatch.setattr(api, "_run", run)
     item = next(i for i in api.get_siem_ops.__wrapped__()["items"] if i["k"] == "failed")
     assert item["status"] == "warn" and "(périodique)" in item["detail"]
+# --- refonte de la console (21/12/2026) : signaux des incidents et détail d'un groupe -----------------------
+def _incident_signals(i, signals, tactic, **kw):
+    hit = _incident(i, **kw)
+    hit["_source"].update({"signals": signals, "tactic": tactic, "level": 3})
+    return hit
+def test_incidents_and_groups_carry_signals_and_tactics(api, monkeypatch):
+    hits = [_incident_signals(0, "S_A,S_B", "Persistence,Execution"), _incident_signals(1, "S_B,S_C", "Persistence")]
+    monkeypatch.setattr(api, "os_search", _fake_incidents(hits))
+    api._CACHE.clear()
+    assert api.get_incidents(10, 7)[0]["signals"] == ["S_A", "S_B"]
+    group = api.get_case_groups(14)["groups"][0]
+    assert group["count"] == 2 and group["signals"] == ["S_A", "S_B", "S_C"] and group["tactics"] == ["Persistence", "Execution"]
+    assert api._split_list("None, ,x;y,x") == ["x", "y"]
+def _detail_search(incidents, events, seen):
+    def search(index, body):
+        if body["query"]["bool"]["must"] == [{"term": {"event_source": "xdr_incident"}}]:
+            return {"hits": {"total": {"value": len(incidents)}, "hits": incidents[:body["size"]]}}
+        seen.append(body)
+        return {"hits": {"total": {"value": 57}, "hits": events}}
+    return search
+def test_case_detail_returns_bounded_raw_events_and_the_decision_history(api, monkeypatch):
+    hits = [_incident(i, entities="ACME\\bob,pc-01,192.0.2.7") for i in range(3)]
+    newer = {"_id": "e2", "_source": {"timestamp": "2026-12-03 09:59:00.000", "alert_tag": "tag_b", "user": "ACME\\bob",
+                                      "message": "x" * 900, "command_line": "c" * 500}}
+    older = {"_id": "e1", "_source": {"timestamp": "2026-12-01 10:01:00.000", "alert_tag": "tag_a", "host": "pc-01"}}
+    seen = []
+    monkeypatch.setattr(api, "os_search", _detail_search(hits, [newer, older], seen))
+    api._CACHE.clear()
+    api.update_case({"ids": ["inc-0", "inc-1"], "action": "take"}, "alice")
+    detail = api.get_case_detail("inc-1")
+    assert detail["found"] and detail["incidents"] == 3
+    assert detail["window"] == {"from": "2026-12-01T09:45:00.000Z", "to": "2026-12-03T10:15:02.000Z", "pad_s": 900, "clamped": False}
+    assert [e["tag"] for e in detail["events"]] == ["tag_a", "tag_b"]        # chronologie : du plus ancien au plus récent
+    assert detail["events_total"] == 57 and detail["events_max"] == 40
+    assert len(detail["events"][1]["msg"]) == 600 and len(detail["events"][1]["command"]) == 400
+    assert [h["action"] for h in detail["history"]] == ["assign", "status"] and detail["history"][0]["n"] == 2   # deux incidents, une décision
+    body = seen[0]
+    assert body["size"] == 40 and body["query"]["bool"]["must"][0] == {"exists": {"field": "alert_tag"}}
+    rng = body["query"]["bool"]["filter"][0]["range"]["timestamp"]
+    assert rng["gte"] == "2026-12-01 09:45:00.000" and rng["format"] == "yyyy-MM-dd HH:mm:ss.SSS"
+    should = body["query"]["bool"]["must"][1]["bool"]["should"]
+    users = next(c["terms"]["user"] for c in should if "terms" in c and "user" in c["terms"])
+    assert "bob" in users and "ACME\\bob" in users and "pc-01" in users
+    assert {"terms": {"src_ip": ["192.0.2.7"]}} in should                  # une adresse n'est jamais cherchée comme un nom
+    assert not api.get_case_detail("unknown")["found"] and not api.get_case_detail("bad id!")["found"]
+def test_case_detail_window_is_clamped_to_seven_days_and_entityless_groups_skip_the_query(api, monkeypatch):
+    hits = [_incident(1, entities="alice", ts="2026-12-01 10:00:00.000"), _incident(2, entities="alice", ts="2026-12-20 10:00:00.000")]
+    seen = []
+    monkeypatch.setattr(api, "os_search", _detail_search(hits, [], seen))
+    api._CACHE.clear()
+    detail = api.get_case_detail("inc-1")
+    assert detail["window"]["clamped"] is True and detail["window"]["to"] == "2026-12-20T10:15:00.000Z"
+    assert detail["window"]["from"] == "2026-12-13T10:15:00.000Z"
+    quiet = [_incident(9, entities="None")]
+    seen.clear()
+    monkeypatch.setattr(api, "os_search", _detail_search(quiet, [], seen))
+    api._CACHE.clear()
+    assert api.get_case_detail("inc-9")["events"] == [] and seen == []
+def test_case_detail_route_requires_a_session_and_is_never_cached(api, monkeypatch):
+    monkeypatch.setattr(api, "os_search", _detail_search([_incident(1)], [], []))
+    api._CACHE.clear()
+    with serve(api.H) as base:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(base + "/m/api/case-detail?id=inc-1")
+        assert error.value.code == 401
+        request = urllib.request.Request(base + "/m/api/case-detail?id=inc-1&days=3",
+                                         headers={"Cookie": "oms_session=" + api.sign_session("alice")})
+        with urllib.request.urlopen(request) as response:
+            body = json.load(response)
+            assert response.headers["Cache-Control"] == "no-store"
+        assert body["found"] is True and body["incidents"] == 1
