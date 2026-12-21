@@ -1006,9 +1006,8 @@ function openEntity(full,label,size){
     const loaded=(d.events||[]).length;
     const more=d.has_more?`<button class="entMore" data-onclick="entMore()">${t("load_more")} (${loaded} / ${(d.total||0).toLocaleString("fr")})</button>`:(loaded>20?`<div class="muted" style="text-align:center;margin-top:8px;font-size:11px">${loaded} ${t("events_shown")}</div>`:'');
     $("#emc").innerHTML=`<div class="grip"></div>
-      <div class="ehd"><h2>👤 ${esc(label)}</h2><button class="watchbtn${d.watched?' on':''}" id="watchBtn" data-onclick="toggleWatch()" title="${t("watch_hint")}">👁 <span>${d.watched?t("watch_on"):t("watch_off")}</span></button></div>
-      <div class="muted" style="margin-bottom:4px">${esc(full||"")} · <b style="color:var(--cy)">${(d.total||0).toLocaleString("fr")}</b> ${t("ent_detn")}</div>
-      ${(d.linked&&d.linked.length>1)?`<div class="idu"><span class="idulb">${ic("network")} ${t("id_unified").replace("{n}",d.linked.length)}</span> ${d.linked.map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}</div>`:''}
+      <div class="ehd"><div class="entsum"><span class="entsum__k">${LANG==="en"?"Identity":"Identité"}</span> <b class="entsum__id">${esc(full||label||"")}</b> <span class="muted">· <b style="color:var(--cy)">${(d.total||0).toLocaleString("fr")}</b> ${t("ent_detn")}</span></div><button class="watchbtn${d.watched?' on':''}" id="watchBtn" data-onclick="toggleWatch()" title="${t("watch_hint")}">👁 <span>${d.watched?t("watch_on"):t("watch_off")}</span></button></div>
+      ${(d.linked&&d.linked.length>1)?`<div class="idu"><span class="idulb">${ic("network")} ${t("id_unified").replace("{n}",d.linked.length)}</span> ${d.linked.slice(0,5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}${d.linked.length>5?`<details class="idumore"><summary>${LANG==="en"?"+ "+(d.linked.length-5)+" more accounts":"+ "+(d.linked.length-5)+" autres comptes"}</summary>${d.linked.slice(5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}</details>`:""}</div>`:''}
       ${entScoreBanner(d)}
       <div id="expWrap"></div>
       <div id="emsEntWrap"></div>

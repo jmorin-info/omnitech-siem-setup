@@ -125,6 +125,77 @@ function entLabel(e) {
   if (/^(127\.0\.0\.1|::1|localhost)$/i.test(s)) return T("hôte local", "local host") + " (" + s + ")";
   return s;
 }
+/* ---------- libellés lisibles des signaux et des techniques (le code reste en info-bulle) ---------- */
+var SIGLBL = {
+  S_ADCS_ABUSE: ["Abus des certificats AD CS", "AD CS certificate abuse"], S_ADMINSDHOLDER: ["Modification d'AdminSDHolder", "AdminSDHolder change"],
+  S_ADMINSHARE: ["Accès aux partages d'administration", "Administrative share access"], S_AUDIT_TAMPER: ["Altération de la journalisation d'audit", "Audit log tampering"],
+  S_BRUTEFORCE_VPN: ["Force brute sur le VPN", "VPN brute force"], S_BRUTEFORCE_WIN: ["Force brute sur un compte Windows", "Windows account brute force"],
+  S_CANARY: ["Leurre déclenché", "Canary triggered"], S_DCSYNC: ["Réplication AD suspecte (DCSync)", "Suspicious AD replication (DCSync)"],
+  S_DECOY_IDENTITY: ["Compte leurre utilisé", "Decoy account used"], S_DECOY_KERBEROAST: ["Ticket Kerberos demandé pour un compte leurre", "Kerberos ticket requested for a decoy account"],
+  S_DEFENSE_OFF: ["Défense désactivée", "Defence turned off"], S_EXPLICIT_CRED: ["Identifiants explicites utilisés", "Explicit credentials used"],
+  S_EXPOSITION: ["Service exposé sur Internet", "Service exposed to the Internet"], S_FORTICLIENT_AVOFF: ["Antivirus FortiClient désactivé", "FortiClient antivirus off"],
+  S_FORTICLIENT_MALWARE: ["Programme malveillant vu par FortiClient", "Malware seen by FortiClient"], S_KERBEROAST: ["Kerberoasting", "Kerberoasting"],
+  S_LATERAL: ["Déplacement latéral", "Lateral movement"], S_LOGON_SUCCESS: ["Connexion réussie", "Successful logon"],
+  S_LOGON_SUCCESS_IP: ["Connexion réussie depuis la même adresse", "Successful logon from the same address"], S_LSASS: ["Accès à la mémoire LSASS", "LSASS memory access"],
+  S_LSASS_6H: ["Accès à la mémoire LSASS (6 h)", "LSASS memory access (6 h)"], S_M365_DISTRIBUTED_ATTACK: ["Attaque répartie sur Microsoft 365", "Distributed attack on Microsoft 365"],
+  S_M365_FOREIGN_SIGNIN: ["Connexion Microsoft 365 depuis l'étranger", "Microsoft 365 sign-in from abroad"], S_ML_ANOMALY_HOST: ["Comportement anormal d'un poste", "Abnormal host behaviour"],
+  S_ML_ANOMALY_USER: ["Comportement anormal d'un compte", "Abnormal account behaviour"], S_NEW_ADMIN: ["Nouvel administrateur", "New administrator"],
+  S_OUTBOUND_DENY_SPIKE: ["Pic de connexions sortantes refusées", "Spike of denied outbound connections"], S_PERSIST_AUTORUN: ["Persistance : démarrage automatique", "Persistence: autorun"],
+  S_PERSIST_SERVICE: ["Persistance : nouveau service", "Persistence: new service"], S_PERSIST_TASK: ["Persistance : tâche planifiée", "Persistence: scheduled task"],
+  S_PORTSCAN_FW: ["Balayage de ports (pare-feu)", "Port scan (firewall)"], S_PORTSCAN_NET: ["Balayage de ports (réseau)", "Port scan (network)"],
+  S_PRIV_ACTION_USER: ["Action privilégiée par un compte", "Privileged action by an account"], S_PSSCRIPTBLOCK: ["Script PowerShell suspect", "Suspicious PowerShell script"],
+  S_RANSOMWARE: ["Comportement de rançongiciel", "Ransomware behaviour"], S_RBCD: ["Délégation Kerberos modifiée (RBCD)", "Kerberos delegation changed (RBCD)"],
+  S_SEAL_ACCOUNT_CHANGE: ["SEAL : compte modifié", "SEAL: account changed"], S_SEAL_ADMIN_OFFHOURS: ["SEAL : administration hors horaires", "SEAL: administration off hours"],
+  S_SEAL_ALARM_INHIBIT: ["SEAL : alarme inhibée", "SEAL: alarm inhibited"], S_SEAL_BADGE_IN: ["SEAL : passage de badge", "SEAL: badge-in"],
+  S_SEAL_CONSOLE_BRUTE: ["SEAL : force brute sur la console", "SEAL: console brute force"], S_SEAL_CONSOLE_ID: ["SEAL : identité de la console", "SEAL: console identity"],
+  S_SEAL_CONSOLE_LOGON: ["SEAL : connexion à la console", "SEAL: console logon"], S_SEAL_DOOR_DENY_BURST: ["SEAL : rafale de refus de porte", "SEAL: burst of door denials"],
+  S_SEAL_MASTERKEY: ["SEAL : clé maître", "SEAL: master key"], S_SHADOW_CREDS: ["Identifiants fantômes (Shadow Credentials)", "Shadow Credentials"],
+  S_SPN_USER: ["SPN ajouté à un compte utilisateur", "SPN added to a user account"], S_SPRAY_WIN: ["Pulvérisation de mots de passe (plusieurs comptes)", "Password spraying (several accounts)"],
+  S_UEBA_HIGH_USER: ["Risque élevé d'un compte (UEBA)", "High account risk (UEBA)"], S_USER_CREATED: ["Compte créé", "Account created"], S_ZEROLOGON: ["Tentative Zerologon", "Zerologon attempt"]
+};
+function sigLabel(s) {
+  var k = String(s == null ? "" : s), v = SIGLBL[k];
+  if (v) return T(v[0], v[1]);
+  var t = k.replace(/^S_/, "").replace(/_/g, " ").toLowerCase(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : k;
+}
+var MITRE = { T1003: "OS Credential Dumping", "T1003.001": "LSASS Memory", "T1003.006": "DCSync", T1005: "Data from Local System", T1018: "Remote System Discovery", T1021: "Remote Services",
+  "T1021.002": "SMB/Windows Admin Shares", T1041: "Exfiltration Over C2 Channel", T1046: "Network Service Discovery", T1047: "Windows Management Instrumentation", "T1053.005": "Scheduled Task",
+  "T1059.001": "PowerShell", T1069: "Permission Groups Discovery", T1071: "Application Layer Protocol", T1078: "Valid Accounts", "T1078.002": "Domain Accounts", "T1078.004": "Cloud Accounts",
+  T1087: "Account Discovery", T1098: "Account Manipulation", "T1098.005": "Device Registration", T1110: "Brute Force", "T1110.001": "Password Guessing", "T1110.003": "Password Spraying",
+  "T1110.004": "Credential Stuffing", T1134: "Access Token Manipulation", T1136: "Create Account", T1189: "Drive-by Compromise", T1190: "Exploit Public-Facing Application", T1204: "User Execution",
+  T1207: "Rogue Domain Controller", T1210: "Exploitation of Remote Services", T1219: "Remote Access Software", T1484: "Domain Policy Modification", T1486: "Data Encrypted for Impact",
+  T1490: "Inhibit System Recovery", T1543: "Create or Modify System Process", "T1543.003": "Windows Service", "T1547.001": "Registry Run Keys / Startup Folder", T1550: "Use Alternate Authentication Material",
+  T1552: "Unsecured Credentials", T1556: "Modify Authentication Process", "T1556.005": "Reversible Encryption", T1557: "Adversary-in-the-Middle", T1558: "Steal or Forge Kerberos Tickets",
+  "T1558.003": "Kerberoasting", T1562: "Impair Defenses", "T1562.001": "Disable or Modify Tools", "T1562.002": "Disable Windows Event Logging", T1566: "Phishing", T1567: "Exfiltration Over Web Service",
+  T1649: "Steal or Forge Authentication Certificates" };
+function techList(m) { return String(m || "").split(/[,;]\s*/).map(function (x) { return x.trim(); }).filter(Boolean); }
+function techLabel(code) { var n = MITRE[String(code).toUpperCase()]; return n ? code + " · " + n : code; }
+function techChips(m, max) {
+  var l = techList(m), cut = max && l.length > max ? l.slice(0, max) : l;
+  return cut.map(function (c) { return '<span class="cs-chip cs-tech" title="' + esc(T("Technique MITRE ATT&CK ", "MITRE ATT&CK technique ") + c) + '">' + esc(techLabel(c)) + '</span>'; }).join(" ") + (l.length > cut.length ? ' <span class="muted">+' + (l.length - cut.length) + '</span>' : "");
+}
+function sigChips(list, max) {
+  var l = list || [], cut = max && l.length > max ? l.slice(0, max) : l;
+  return cut.map(function (s) { return '<span class="cs-chip cs-sig" title="' + esc(T("Signal qui a déclenché la règle : ", "Signal that triggered the rule: ") + s) + '">' + esc(sigLabel(s)) + '</span>'; }).join(" ") + (l.length > cut.length ? ' <span class="muted">+' + (l.length - cut.length) + '</span>' : "");
+}
+/* Rôle d'une entité dans l'incident : la règle dit si une adresse est la source d'une attaque ; les noms de compte, de poste et de groupe se reconnaissent à leur forme. */
+function entRole(e, g) {
+  var s = String(e == null ? "" : e).trim();
+  if (/^(\d{1,3}(\.\d{1,3}){3}|::1)$/.test(s)) {
+    var attack = /SPRAY|BRUTE|PORTSCAN/i.test([g && g.rule].concat((g && g.signals) || []).join(" "));
+    return attack ? T("source", "source") : T("adresse", "address");
+  }
+  if (/^(gg|g|gl|dl)_/i.test(s)) return T("groupe", "group");
+  if (/^(bx|iv|lc|in)-[a-z0-9-]+/i.test(s) || (s.indexOf(".") > 0 && s.indexOf("@") < 0)) return T("poste", "host");
+  return T("compte", "account");
+}
+function isLoop(e) { return /^(127\.0\.0\.1|::1|localhost)$/i.test(String(e == null ? "" : e).trim()); }
+function loopTip() { return T("Adresse de bouclage : l'attaque est vue comme venant de la machine elle-même ou d'un relais local. La vraie adresse source n'est pas journalisée par cette source ; les événements bruts de l'incident indiquent le poste et le compte visés.", "Loopback address: the attack appears to come from the machine itself or a local relay. The real source address is not logged by this source; the incident's raw events show the host and account targeted."); }
+function entChipHtml(e, g, k) {
+  var s = String(e), loop = isLoop(s);
+  return '<button type="button" class="echip" data-onclick="socCaseEnt(event,' + k.i + ',' + k.k + ')" title="' + esc((loop ? loopTip() + " " : "") + T("Dossier 360°", "360° dossier")) + '"><span class="echip__k">' + esc(entRole(s, g)) + '</span> ' + esc(s) +
+    (loop ? ' <span class="echip__loop">' + esc(T("boucle locale", "loopback")) + '</span>' : "") + '</button>';
+}
 /* Contexte du formulaire « Proposer une réponse » (app-interactions.js) déduit des entités d'un incident ou d'une entité. */
 function respondCtx(list, incident, motif) {
   var ctx = { motif: motif || "" }; if (incident) ctx.incident = incident;
@@ -141,10 +212,10 @@ function canRespond() { return typeof window.socRespond === "function" && !!q1("
 function respondBtn(act) { return canRespond() ? '<button type="button" class="ui-btn" data-cs-act="' + act + '" title="' + esc(T("Ouvre le formulaire de réponse, prérempli ; rien n'est envoyé avant votre validation", "Opens the pre-filled response form; nothing is sent before you confirm")) + '">' + esc(T("Proposer une réponse", "Propose a response")) + '</button>' : ""; }
 function rowHtml(g, i) {
   var c = sev(g), sel = !!SEL[g.key], tt = titleOf(g);
-  var ents = (g.entities || []).slice(0, 4).map(function (e, k) { var lb = entLabel(e); return lb === null ? "" : '<button type="button" class="echip" data-onclick="socCaseEnt(event,' + i + ',' + k + ')" title="' + esc(T("Dossier 360°", "360° dossier")) + '">' + esc(lb) + '</button>'; }).join("");
+  var ents = (g.entities || []).slice(0, 4).map(function (e, k) { return entLabel(e) === null ? "" : entChipHtml(e, g, { i: i, k: k }); }).join("");
   if (!ents) ents = '<span class="muted">' + esc(T("aucune entité identifiée", "no entity identified")) + '</span>';
   if ((g.entities || []).length > 4) ents += '<span class="muted"> +' + (g.entities.length - 4) + '</span>';
-  var sigs = (g.signals || []).slice(0, 3).map(function (s) { return '<span class="cs-chip" title="' + esc(T("Signal qui a déclenché la règle", "Signal that triggered the rule")) + '">' + esc(s) + '</span>'; }).join("");
+  var sigs = sigChips(g.signals, 3);
   var disp = g.disposition === "false_positive" ? '<b class="dfp">' + T("Faux positif", "False positive") + '</b>' : g.disposition === "true_positive" ? '<b class="dvp">' + T("Vrai positif", "True positive") + '</b>' :
              g.disposition === "mixed" ? '<span class="muted">' + T("qualifications mixtes", "mixed verdicts") + '</span>' : "";
   var acts = g.open ? '<button type="button" class="ui-btn ui-btn--sm ui-btn--primary" data-onclick="socCaseQuick(event,' + i + ',\'take\')" title="' + esc(T("M'assigner et passer en cours (t)", "Assign to me and start (t)")) + '">' + esc(T("Prendre en charge", "Take")) + '</button>' : "";   // une seule action par ligne ; clore, Graylog et le reste sont dans le tiroir
@@ -155,7 +226,7 @@ function rowHtml(g, i) {
     (g.count > 1 ? '<span class="gcount" title="' + esc(g.count + T(" incidents identiques (même règle, mêmes entités)", " identical incidents (same rule, same entities)")) + '">×' + g.count + '</span>' : "") +
     (ALLNEW && !(g.open && g.open < g.count) ? "" : stPill(g.status, g.open && g.open < g.count ? g.open + "/" + g.count : "")) +
     '<span class="ts" title="' + esc(fmt(g.last_ts)) + '">' + esc(ago(g.last_ts)) + '</span></div>' +
-    '<div class="meta">' + ents + (g.mitre ? '<span class="gmitre">' + esc(g.mitre) + '</span>' : "") + sigs + (g.assignee ? '<span class="gwho">' + esc(g.assignee) + '</span>' : "") + disp + '</div>' +
+    '<div class="meta">' + ents + (g.mitre ? '<span class="gmitre">' + techChips(g.mitre, 2) + '</span>' : "") + sigs + (g.assignee ? '<span class="gwho">' + esc(g.assignee) + '</span>' : "") + disp + '</div>' +
     (acts ? '<div class="gacts">' + acts + '</div>' : "") + '</div>';
 }
 function bulkHtml() {
@@ -164,8 +235,8 @@ function bulkHtml() {
   return '<b>' + keys.length + T(" groupe(s) · ", " group(s) · ") + n + T(" incident(s)", " incident(s)") + '</b>' +
     '<input id="incBulkNote" class="ui-input motif" maxlength="300" placeholder="' + esc(T("Motif (facultatif, ajouté aux incidents)", "Reason (optional, added to the incidents)")) + '" aria-label="' + esc(T("Motif", "Reason")) + '">' +
     '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseBulk(\'take\')">' + esc(T("Prendre en charge", "Take")) + '</button>' +
-    '<button type="button" class="ui-btn ui-btn--sm ui-btn--danger" data-onclick="socCaseBulk(\'fp\')">' + esc(T("Clore comme faux positif…", "Close as false positive…")) + '</button>' +
-    '<button type="button" class="ui-btn ui-btn--sm ui-btn--danger" data-onclick="socCaseBulk(\'tp\')">' + esc(T("Clore comme vrai positif…", "Close as true positive…")) + '</button>' +
+    '<button type="button" class="ui-btn ui-btn--sm ui-btn--strong" data-onclick="socCaseBulk(\'fp\')">' + esc(T("Clore comme faux positif…", "Close as false positive…")) + '</button>' +
+    '<button type="button" class="ui-btn ui-btn--sm ui-btn--ok" data-onclick="socCaseBulk(\'tp\')">' + esc(T("Clore comme vrai positif…", "Close as true positive…")) + '</button>' +
     '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseSelNone()">' + esc(T("Désélectionner", "Clear")) + '</button>';
 }
 function render() {
@@ -251,7 +322,7 @@ function confirmDialog(o) {
       '<h3 class="cs-confirm__title" id="' + id + 't">' + esc(o.title) + '</h3>' +
       '<div id="' + id + 'd" class="cs-confirm__body">' + lines + items + note + ask + '</div>' +
       '<div class="ui-btn-row ui-btn-row--end"><button type="button" class="ui-btn" data-cf="cancel">' + esc(T("Annuler", "Cancel")) + '</button>' +
-      '<button type="button" class="ui-btn ' + (o.tone === "primary" ? "ui-btn--primary" : "ui-btn--danger") + '" data-cf="ok">' + esc(o.confirm || T("Confirmer", "Confirm")) + '</button></div></div>';
+      '<button type="button" class="ui-btn ' + (o.tone === "primary" ? "ui-btn--primary" : o.tone === "ok" ? "ui-btn--ok" : o.tone === "neutral" ? "ui-btn--strong" : "ui-btn--danger") + '" data-cf="ok">' + esc(o.confirm || T("Confirmer", "Confirm")) + '</button></div></div>';
     host.appendChild(wrap);
     var emc = q1("#emc"); if (modal && emc) emc.setAttribute("inert", "");
     CONF = { wrap: wrap, resolve: resolve, opener: document.activeElement, id: id, inert: !!modal };
@@ -285,7 +356,7 @@ function closeAsk(verdict, groups, n, note, askNote) {
   return confirmDialog({ title: fp ? T("Clore comme faux positif ?", "Close as false positive?") : T("Clore comme vrai positif traité ?", "Close as handled true positive?"),
     lines: [nlist(n, T("incident ouvert sera clos", "open incident will be closed"), T("incidents ouverts seront clos", "open incidents will be closed")) + T(" et qualifié(s) « ", " and marked “") + dispLbl(verdict) + T(" ».", "”."),
             T("Cette qualification alimente le modèle de réduction des faux positifs. Elle reste annulable : « Rouvrir » remet les incidents en cours.", "This verdict feeds the false-positive reduction model. It can be undone: “Reopen” puts the incidents back in progress.")],
-    items: titlesOf(groups), noteShown: note, askNote: askNote, tone: "danger", confirm: T("Clore ", "Close ") + nlist(n, T("incident", "incident"), T("incidents", "incidents")) });
+    items: titlesOf(groups), noteShown: note, askNote: askNote, tone: fp ? "neutral" : "ok", confirm: T("Clore ", "Close ") + nlist(n, T("incident", "incident"), T("incidents", "incidents")) });
 }
 function act(ids, action, value, note, okMsg, btn) {
   if (BUSY || !ids.length) { if (BUSY) { try { toastInfo(T("Une action est déjà en cours.", "An action is already running.")); } catch (e) { /* toasts */ } } return Promise.resolve(false); }
@@ -342,8 +413,34 @@ function relatedGroups(g) {
   return GROUPS.filter(function (x) { return x.key !== g.key && (x.entities || []).some(function (e) { return mine[String(e).toLowerCase()]; }); })
     .sort(function (a, b) { return ((b.open ? 1 : 0) - (a.open ? 1 : 0)) || (rank(sev(b)) - rank(sev(a))); }).slice(0, 6);
 }
-function groupBtn(x) { return '<button type="button" class="cs-rel" data-cs-act="open-group" data-key="' + esc(x.key) + '">' + sevUi(sev(x)) + ' <span class="cs-rel__t">' + esc(titleOf(x)) + '</span><span class="ui-muted"> ' + esc(stLbl(x.status)) + (x.count > 1 ? " · ×" + x.count : "") + '</span></button>'; }
+/* Ligne d'incident lié : titre, puis ce qui la distingue des autres (date, autres entités du groupe avec leur rôle), statut et nombre. `excl` = noms déjà connus du lecteur. */
+function groupBtn(x, excl) {
+  var skip = {}; (excl || []).forEach(function (v) { v = String(v || "").toLowerCase(); if (v) { skip[v] = 1; skip[v.split("\\").pop()] = 1; } });
+  var others = (x.entities || []).filter(function (e) { var s = String(e).toLowerCase(); return entLabel(e) !== null && !skip[s] && !skip[s.split("\\").pop()]; }).slice(0, 3)
+    .map(function (e) { return entRole(e, x) + " " + e; });
+  var tail = [ago(x.last_ts)].concat(others.length ? [T("avec ", "with ") + others.join(", ")] : []).concat([stLbl(x.status) + (x.count > 1 ? " · ×" + x.count : "")]);
+  return '<button type="button" class="cs-rel" data-cs-act="open-group" data-key="' + esc(x.key) + '" title="' + esc(fmt(x.last_ts)) + '">' + sevUi(sev(x)) + ' <span class="cs-rel__t">' + esc(titleOf(x)) + '</span><span class="ui-muted cs-rel__w"> ' + esc(tail.join(" · ")) + '</span></button>';
+}
 
+/* Source et cibles : adresses de l'incident (rôle « source » quand la règle porte sur une adresse), puis postes et comptes lus dans les détections liées une fois chargées. */
+function evValues(field) {
+  var d = DETAIL.state === "ok" && DETAIL.data ? DETAIL.data.events || [] : [], seen = {}, out = [];
+  d.forEach(function (e) { var v = String(e[field] || "").trim(); if (v && !isLoop(v) && !seen[v.toLowerCase()]) { seen[v.toLowerCase()] = 1; out.push(v); } });
+  return out;
+}
+function srcHtml(g) {
+  var ips = (g.entities || []).filter(function (e) { return entRole(e, g) === T("source", "source"); });
+  if (!ips.length) return "";
+  return ips.map(function (e) { return '<span class="ui-mono">' + esc(e) + '</span>' + (isLoop(e) ? ' <span class="ui-muted">(' + esc(T("boucle locale", "loopback")) + ')</span>' : ""); }).join(", ") +
+    (ips.some(isLoop) ? '<div class="ui-muted cs-note-small">' + esc(loopTip()) + '</div>' : "");
+}
+function targetHtml(g) {
+  var hosts = evValues("host").slice(0, 8), users = evValues("user").slice(0, 8);
+  var fromEnt = (g.entities || []).filter(function (e) { var r = entRole(e, g); return r === T("poste", "host") || r === T("compte", "account"); });
+  var all = (hosts.length || users.length) ? hosts.concat(users) : fromEnt;
+  if (!all.length) return DETAIL.state === "loading" ? '<span class="ui-muted">' + esc(T("chargement…", "loading…")) + '</span>' : "";
+  return all.map(function (v) { return '<span class="ui-mono">' + esc(v) + '</span>'; }).join(", ");
+}
 function summaryHtml(g) {
   var d = g.dispositions || {}, dl = [];
   if (d.false_positive) dl.push(d.false_positive + " " + T("faux positif", "false positive")); if (d.true_positive) dl.push(d.true_positive + " " + T("vrai positif", "true positive"));
@@ -352,9 +449,11 @@ function summaryHtml(g) {
     [T("Règle", "Rule"), '<span class="ui-mono">' + esc(g.rule || "—") + '</span>'],
     [T("Gravité", "Severity"), sevUi(sev(g))],
     [T("Statut", "Status"), stPill(g.status) + (g.assignee ? ' <span class="ui-muted">' + esc(T("assigné à ", "assigned to ")) + '</span>' + esc(g.assignee) : ' <span class="ui-muted">' + esc(T("non assigné", "unassigned")) + '</span>')],
-    [T("Techniques MITRE", "MITRE techniques"), g.mitre ? chipList(String(g.mitre).split(/[,;]\s*/)) : ""],
+    [T("Techniques MITRE", "MITRE techniques"), g.mitre ? techChips(g.mitre) : ""],
     [T("Tactiques", "Tactics"), chipList(g.tactics)],
-    [T("Signaux déclencheurs", "Triggering signals"), chipList(g.signals)],
+    [T("Signaux déclencheurs", "Triggering signals"), sigChips(g.signals)],
+    [T("Source de l'attaque", "Attack source"), srcHtml(g)],
+    [T("Postes et comptes visés", "Hosts and accounts targeted"), targetHtml(g)],
     [T("Premier incident", "First incident"), timeHtml(g.first_ts) + ' <span class="ui-muted">(' + esc(ago(g.first_ts)) + ')</span>'],
     [T("Dernier incident", "Last incident"), timeHtml(g.last_ts) + ' <span class="ui-muted">(' + esc(ago(g.last_ts)) + ')</span>'],
     [T("Incidents du groupe", "Group incidents"), g.count + T(" dont ", " of which ") + g.open + T(" ouvert(s)", " open") + (dl.length ? " · " + esc(dl.join(", ")) : "")],
@@ -369,7 +468,7 @@ function linkedHtml(g) {
   }).join("") || '<span class="ui-muted">—</span>';
   var rel = relatedGroups(g);
   return '<div class="cs-lbl">' + esc(T("Entités concernées", "Entities involved")) + '</div><div class="cs-ents">' + ents + '</div>' +
-    (rel.length ? '<div class="cs-lbl">' + esc(T("Autres incidents sur les mêmes entités", "Other incidents on the same entities")) + '</div><div class="cs-rels">' + rel.map(groupBtn).join("") + '</div>' : "");
+    (rel.length ? '<div class="cs-lbl">' + esc(T("Autres incidents sur les mêmes entités", "Other incidents on the same entities")) + '</div><div class="cs-rels">' + rel.map(function (x) { return groupBtn(x, g.entities); }).join("") + '</div>' : "");
 }
 function analysisHtml(g) {
   var h = "";
@@ -468,13 +567,18 @@ function caseShell(g) {
     '<section class="ui-drawer__section"><h3>' + esc(T("Résumé", "Summary")) + '</h3><div id="csSummary"></div></section>' +
     '<section class="ui-drawer__section"><h3>' + esc(T("Décision", "Decision")) + '</h3>' +
     '<textarea id="cgNote" class="ui-textarea" rows="2" maxlength="1000" placeholder="' + esc(T("Motif ou note d'investigation (facultatif, joint à l'action)", "Reason or investigation note (optional, attached to the action)")) + '" aria-label="' + esc(T("Motif ou note", "Reason or note")) + '"></textarea>' +
-    '<div class="ui-btn-row cs-acts"><button type="button" class="ui-btn ui-btn--primary" id="cgTake" data-cs-act="take" title="t"></button>' +
-    '<button type="button" class="ui-btn ui-btn--danger" id="cgFp" data-cs-act="fp" title="f">' + esc(T("Clore comme faux positif…", "Close as false positive…")) + ' <kbd class="cs-kbd">f</kbd></button>' +
-    '<button type="button" class="ui-btn ui-btn--danger" id="cgTp" data-cs-act="tp" title="v">' + esc(T("Clore comme vrai positif traité…", "Close as handled true positive…")) + ' <kbd class="cs-kbd">v</kbd></button>' + respondBtn("respond") +
-    '<button type="button" class="ui-btn" id="cgNoteBtn" data-cs-act="note" title="n">' + esc(T("Ajouter la note", "Add note")) + ' <kbd class="cs-kbd">n</kbd></button>' +
-    '<button type="button" class="ui-btn" id="cgReopen" data-cs-act="reopen" hidden>' + esc(T("Rouvrir", "Reopen")) + '</button></div>' +
-    '<div class="ui-btn-row cs-assign"><label class="ui-muted" for="cgAsg">' + esc(T("Assigner à", "Assign to")) + '</label><input id="cgAsg" class="ui-input" autocomplete="off" placeholder="' + esc(T("compte à assigner", "account to assign")) + '">' +
-    '<button type="button" class="ui-btn" data-cs-act="assign">' + esc(T("Assigner", "Assign")) + '</button></div>' +
+    '<div class="cs-grp"><div class="cs-lbl">' + esc(T("Prise en charge", "Ownership")) + '</div>' +
+    '<div class="ui-btn-row cs-acts"><button type="button" class="ui-btn ui-btn--primary" id="cgTake" data-cs-act="take" title="t"></button></div>' +
+    '<div class="ui-btn-row cs-assign"><label class="ui-muted" for="cgAsg">' + esc(T("Assigner à", "Assign to")) + '</label><input id="cgAsg" class="ui-input" autocomplete="off" list="cgAsgList" placeholder="' + esc(T("compte à assigner (suggestions : personnes déjà assignées)", "account to assign (suggestions: people already assigned)")) + '">' +
+    '<datalist id="cgAsgList"></datalist><button type="button" class="ui-btn" data-cs-act="assign">' + esc(T("Assigner", "Assign")) + '</button></div></div>' +
+    '<div class="cs-grp"><div class="cs-lbl">' + esc(T("Clôture", "Closure")) + '</div>' +
+    '<div class="ui-btn-row cs-acts">' +
+    '<button type="button" class="ui-btn ui-btn--ok" id="cgTp" data-cs-act="tp" title="v">' + esc(T("Clore comme vrai positif traité…", "Close as handled true positive…")) + ' <kbd class="cs-kbd">v</kbd></button>' +
+    '<button type="button" class="ui-btn ui-btn--strong" id="cgFp" data-cs-act="fp" title="f">' + esc(T("Clore comme faux positif…", "Close as false positive…")) + ' <kbd class="cs-kbd">f</kbd></button>' +
+    '<button type="button" class="ui-btn" id="cgReopen" data-cs-act="reopen" hidden>' + esc(T("Rouvrir", "Reopen")) + '</button></div></div>' +
+    '<div class="cs-grp"><div class="cs-lbl">' + esc(T("Autres actions", "Other actions")) + '</div>' +
+    '<div class="ui-btn-row cs-acts">' + respondBtn("respond") +
+    '<button type="button" class="ui-btn" id="cgNoteBtn" data-cs-act="note" title="n">' + esc(T("Ajouter la note", "Add note")) + ' <kbd class="cs-kbd">n</kbd></button></div></div>' +
     '<p class="cs-hint">' + esc(T("Clore applique la qualification aux incidents ouverts du groupe, après confirmation. Raccourcis : t, f, v, n pour aller au bouton, j / k pour changer d'incident, Échap pour fermer.", "Closing applies the verdict to the open incidents of the group, after confirmation. Shortcuts: t, f, v, n to jump to a button, j / k to change incident, Esc to close.")) + '</p></section>' +
     '<section class="ui-drawer__section"><h3>' + esc(T("Objets liés", "Linked objects")) + '</h3><div id="csLinked"></div></section>' +
     '<section class="ui-drawer__section"><h3>' + esc(T("Analyse et remédiation", "Analysis and remediation")) + '</h3><div id="csAnalysis"></div></section>' +
@@ -514,6 +618,8 @@ function refreshCase(g) {
   var take = q1("#cgTake"); if (take && !take.getAttribute("aria-busy")) { take.hidden = !g.open; setHtml(take, esc(T("Prendre en charge", "Take")) + (ME ? " (" + esc(ME) + ")" : "") + ' <kbd class="cs-kbd">t</kbd>'); }
   var fp = q1("#cgFp"), tp = q1("#cgTp"); if (fp) fp.hidden = !g.open; if (tp) tp.hidden = !g.open;
   var ro = q1("#cgReopen"); if (ro) ro.hidden = !!g.open;
+  var who = {}; GROUPS.forEach(function (x) { if (x.assignee) who[x.assignee] = 1; (x.notes || []).forEach(function (n) { if (n.by) who[n.by] = 1; }); }); if (ME) who[ME] = 1;
+  setHtml(q1("#cgAsgList"), Object.keys(who).sort().map(function (a) { return '<option value="' + esc(a) + '">'; }).join(""));
   var asg = q1("#cgAsg"); if (asg && document.activeElement !== asg && asg.value === asg.getAttribute("data-init")) { asg.value = g.assignee || ""; asg.setAttribute("data-init", g.assignee || ""); }
   setHtml(q1("#csAnalysis"), analysisHtml(g));
   setHtml(q1("#csNotes"), notesHtml(g));
@@ -603,7 +709,7 @@ function chromeEnt() {
       .sort(function (a, b) { return ((b.open ? 1 : 0) - (a.open ? 1 : 0)) || (rank(sev(b)) - rank(sev(a))); }).slice(0, 8);
     var box = document.createElement("div"); box.className = "cs-linked blk";
     var rb = canRespond() ? '<div class="ui-btn-row">' + respondBtn("respond-ent") + '</div>' : "";
-    box.innerHTML = '<div class="lbl">' + esc(T("Incidents liés à cette entité", "Incidents tied to this entity")) + '</div>' + (list.length ? '<div class="cs-rels">' + list.map(groupBtn).join("") + '</div>' : '<div class="ui-muted">' + esc(T("Aucun incident corrélé sur la période.", "No correlated incident over the period.")) + '</div>') + rb;
+    box.innerHTML = '<div class="lbl">' + esc(T("Incidents liés à cette entité", "Incidents tied to this entity")) + '</div>' + (list.length ? '<div class="cs-rels">' + list.map(function (x) { return groupBtn(x, [top.full, top.label]); }).join("") + '</div>' : '<div class="ui-muted">' + esc(T("Aucun incident corrélé sur la période.", "No correlated incident over the period.")) + '</div>') + rb;
     ehd.parentNode.insertBefore(box, ehd.nextSibling);
   }
 }
