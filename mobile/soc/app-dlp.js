@@ -630,8 +630,8 @@
   function namedFetch(path, motifIn, reuse) {
     var last = S.inv.last, motif = motifIn || "";
     if (reuse) {
-      /* 21/12/2026 : la reprise ne vaut que pour la vue du résultat ouvert (le nom de la vue est dans le chemin) */
-      if (last && last.kind === "named" && last.view === String(path).split("?")[0].slice(1) && Date.now() - last.at < INV_TTL_MS) motif = last.motif; else motif = "";
+      /* 21/12/2026 : la reprise ne vaut que dans l'onglet du résultat ouvert (fiche, filtre, page) : jamais pour une autre vue */
+      if (last && last.kind === "named" && last.view === S.view && Date.now() - last.at < INV_TTL_MS) motif = last.motif; else motif = "";
     }
     if (motif.length < 10) {
       return Promise.resolve({ status: 400, data: { message: reuse ? T("Le motif de cette consultation a expiré : saisissez-le à nouveau.", "The reason for this lookup has expired: enter it again.") : T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum).") }, local: true, motif: "" });

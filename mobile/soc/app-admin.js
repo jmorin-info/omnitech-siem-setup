@@ -216,12 +216,14 @@
   function drawerBack() {
     var L = DR.pop();
     drawerRender();
+    if (!DR.length && typeof window.socCrumb === "function") window.socCrumb("");   // le dernier niveau du fil d'Ariane suit le dernier tiroir
     if (L && L.opener && !DR.length) { try { L.opener.focus(); } catch (e) { /* élément disparu */ } }
   }
   function drawerCloseAll() {
     var first = DR[0];
     DR = [];
     drawerRender();
+    if (typeof window.socCrumb === "function") window.socCrumb("");
     if (first && first.opener) { try { first.opener.focus(); } catch (e) { /* élément disparu */ } }
   }
   window.admDrawerClose = function () { drawerCloseAll(); };
