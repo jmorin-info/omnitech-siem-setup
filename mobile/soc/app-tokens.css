@@ -332,7 +332,8 @@ html[data-theme=light] {
 .ui-table tbody tr:last-child td { border-bottom: 0; }
 .ui-table tbody tr:hover td { background: var(--accent-soft); }
 .ui-table tbody tr[tabindex], .ui-table tbody tr[data-open] { cursor: pointer; }
-.ui-table tbody tr[aria-selected=true] td, .ui-table tbody tr.is-selected td { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.ui-table tbody tr[aria-selected=true] td, .ui-table tbody tr.is-selected td { background: var(--accent-soft); }
+.ui-table tbody tr[aria-selected=true] td:first-child, .ui-table tbody tr.is-selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .ui-table .ui-cell-path { min-width: 14ch; font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; word-break: break-word; }   /* titre complet : attribut title */
 .ui-table .ui-cell-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ui-table .ui-cell-time { white-space: nowrap; }
@@ -354,11 +355,11 @@ html[data-theme=light] {
 /* 10. Tiroir de détail (une couche à la fois : Échap ferme la plus haute) */
 /* ===================================================================== */
 /* <div class="ui-scrim"></div>
-   <aside class="ui-drawer" role="dialog" aria-modal="true" aria-labelledby="...">
-     <header class="ui-drawer__head"> [bouton Retour] <h2 class="ui-drawer__title">…</h2> [bouton Fermer] </header>
+   <div class="ui-drawer" role="dialog" aria-modal="true" aria-labelledby="...">
+     <div class="ui-drawer__head"> [bouton Retour] <h2 class="ui-drawer__title">…</h2> [bouton Fermer] </div>
      <div class="ui-drawer__body"> <section class="ui-drawer__section">…</section> </div>
-     <footer class="ui-drawer__foot">…</footer>
-   </aside>
+     <div class="ui-drawer__foot">…</div>
+   </div>
    Un second tiroir ouvert par-dessus le premier porte .ui-drawer--nested (et son propre .ui-scrim--nested). */
 .ui-scrim { position: fixed; inset: 0; z-index: var(--z-drawer); background: var(--scrim); }
 .ui-scrim--nested { z-index: calc(var(--z-drawer) + 2); }
@@ -369,6 +370,10 @@ html[data-theme=light] {
   animation: ui-slide-in .2s ease-out;
 }
 .ui-drawer[hidden], .ui-scrim[hidden] { display: none; }
+/* neutralise les règles génériques aside / header / header h2 de la feuille de base si le tiroir en utilise les balises (le plus sûr reste div) */
+.ui-drawer { padding: 0; gap: 0; grid-row: auto; grid-column: auto; background-image: none; }
+.ui-drawer__head { grid-column: auto; min-height: 0; backdrop-filter: none; box-shadow: none; }
+.ui-drawer__title { max-width: none; white-space: normal; overflow: visible; text-overflow: clip; letter-spacing: 0; }
 .ui-drawer--wide { width: min(840px, 100vw); }
 .ui-drawer--nested { z-index: calc(var(--z-drawer) + 3); width: min(520px, 100vw); }
 .ui-drawer__head { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface-raised); }
@@ -406,7 +411,7 @@ html[data-theme=light] {
 .ui-state--error .ui-state__title { color: var(--sev-critical); }
 .ui-state--loading { border-style: solid; border-color: var(--border); }
 .ui-skel {
-  display: block; width: 100%; min-height: 14px; border-radius: var(--r-sm);
+  display: block; align-self: stretch; width: 100%; min-height: 14px; border-radius: var(--r-sm);
   background: linear-gradient(100deg, var(--surface-raised) 30%, var(--border) 50%, var(--surface-raised) 70%) 120% 0 / 220% 100%;
   animation: ui-shimmer 1.4s ease-in-out infinite;
 }

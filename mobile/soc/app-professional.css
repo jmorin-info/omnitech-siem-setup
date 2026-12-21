@@ -38,7 +38,7 @@ aside::after {display:none;}
 .side-foot {border-top:1px solid #ffffff1c;color:#aebfda;font-size:var(--fs-xs);padding:16px 12px 4px;margin-top:12px;line-height:1.8;}
 #app > header,html[data-theme=light] #app > header {
   background:var(--card)!important;backdrop-filter:none;border-bottom:1px solid var(--bd)!important;
-  padding:0 30px;gap:9px;box-shadow:none;min-height:72px;
+  padding:0 24px;gap:6px;box-shadow:none;min-height:72px;
 }
 #ptitle {font-size:12px;font-weight:550;color:var(--mut);max-width:26%;}
 #ptitle::before {content:var(--soc-crumb,"OMNI / ");color:var(--dim);font-weight:400;}
@@ -53,7 +53,7 @@ aside::after {display:none;}
 header .iconbtn {min-width:34px;min-height:34px;padding:6px 9px;background:var(--card)!important;border-color:var(--bd);border-radius:7px;color:var(--mut);font-size:var(--fs-xs);box-shadow:none;}
 header .pill {font-family:inherit;font-size:var(--fs-xs);background:transparent!important;border:0;padding:5px 6px;}
 header .pill .dot {width:6px;height:6px;box-shadow:none;animation:none;}
-.pro-header-search {order:-1;display:inline-flex!important;gap:10px!important;min-width:190px!important;justify-content:flex-start!important;color:var(--mut)!important;background:var(--card2)!important;font-size:var(--fs-xs)!important;}
+.pro-header-search {order:-1;display:inline-flex!important;gap:10px!important;min-width:205px!important;justify-content:flex-start!important;color:var(--mut)!important;background:var(--card2)!important;font-size:var(--fs-xs)!important;}
 .pro-header-search kbd {margin-left:auto;font:12px inherit;color:var(--dim);border:1px solid var(--bd);border-radius:4px;padding:1px 4px;}
 header .cadsel {min-height:34px;background:var(--card)!important;color:var(--mut);border-color:var(--bd);font-size:var(--fs-xs);padding:4px 7px;border-radius:7px;}
 #app > main {padding:28px 32px 48px;scrollbar-gutter:stable;min-width:0;}
@@ -342,3 +342,13 @@ html .card,html .kpi,html .threat,html .pill,html .iconbtn {backdrop-filter:none
 /* nombres alignés : chiffres tabulaires par défaut sur les chiffres clés et les horodatages */
 html .kpi .val,html .inc .ts,html .gcount,html .tlt {font-variant-numeric:tabular-nums;}
 
+/* grille de chiffres sans carte orpheline : les cartes se répartissent sur la ligne, la dernière ligne s'étire (même règle que .ui-grid) */
+html .kpis {display:flex;flex-wrap:wrap;gap:var(--sp-4);}
+html .kpis > * {flex:1 1 200px;min-width:0;}
+@media (min-width:960px) {
+  html .kpis:has(> :nth-child(5):last-child) > * {flex-basis:calc((100% - 4 * var(--sp-4)) / 5);}
+  html .kpis:has(> :nth-child(6):last-child) > * {flex-basis:calc((100% - 2 * var(--sp-4)) / 3);}
+}
+@media (max-width:640px) {html .kpis {gap:var(--sp-3);}html .kpis > * {flex-basis:calc((100% - var(--sp-3)) / 2);}}
+/* liste déroulante native : mêmes couleurs que les champs, dans les deux thèmes */
+html select {background:var(--surface-sunken);color:var(--text);}
