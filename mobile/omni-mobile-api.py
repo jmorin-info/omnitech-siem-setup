@@ -1917,11 +1917,20 @@ def get_health():
         ch = json.load(urllib.request.urlopen(OS_URL + "/_cluster/health", timeout=10))
     except Exception:
         ch = {}
-    res = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-24h"}}},
-        "aggs": {"src": {"terms": {"field": "event_source", "size": 30},
+    # 21/12/2026 (refonte console, constat D08) : la liste n'est plus coupée à 30 types de journaux (la tuile
+    # affichait 30 pour 42 types actifs) ; le nombre de types vient d'une cardinalité, et les messages sans
+    # type de source sont comptés à part (events_untyped) au lieu de disparaître du total.
+    res = os_search("omni-*", {"size": 0, "track_total_hits": True, "query": {"range": {"timestamp": {"gte": "now-24h"}}},
+        "aggs": {"src": {"terms": {"field": "event_source", "size": 150},
                          "aggs": {"last": {"max": {"field": "timestamp"}}}},
+                 "nsrc": {"cardinality": {"field": "event_source"}},
                  "tot": {"value_count": {"field": "event_source"}}}})
     ag = res.get("aggregations", {})
+    try:
+        all_docs = int(((res.get("hits") or {}).get("total") or {}).get("value") or 0)
+    except (TypeError, ValueError):
+        all_docs = 0
+    typed_docs = int((ag.get("tot", {}) or {}).get("value", 0) or 0)
     sources = [{"k": b["key"], "n": b["doc_count"], "last": (b.get("last", {}) or {}).get("value_as_string")}
                for b in ag.get("src", {}).get("buckets", [])]
 
@@ -1949,8 +1958,17 @@ def get_health():
         "query": {"bool": {"filter": [{"term": {"alert_tag": "host_go_dark"}},
                                       {"range": {"timestamp": {"gte": "now-26h"}}}]}},
         "aggs": {"h": {"terms": {"field": "dark_host", "size": 40},
-                       "aggs": {"hrs": {"max": {"field": "hours_silent"}}}}}})
-    dark = [{"host": _rd(b["key"]), "hours": round((b.get("hrs", {}) or {}).get("value", 0) or 0, 1)}
+                       "aggs": {"hrs": {"max": {"field": "hours_silent"}},
+                                "seen": {"max": {"field": "timestamp"}}}}}})
+    def _dark_last_event(bucket):
+        # 21/12/2026 (constat D13) : date du dernier événement reçu = instant du dernier signalement moins la durée de silence.
+        seen = (bucket.get("seen", {}) or {}).get("value")
+        hrs = (bucket.get("hrs", {}) or {}).get("value")
+        if not seen or hrs is None:
+            return None
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seen / 1000.0 - float(hrs) * 3600.0))
+    dark = [{"host": _rd(b["key"]), "hours": round((b.get("hrs", {}) or {}).get("value", 0) or 0, 1),
+             "last_event": _dark_last_event(b)}
             for b in dres.get("aggregations", {}).get("h", {}).get("buckets", []) if b.get("key")]
     dark.sort(key=lambda d: -d["hours"])
     # Référentiel des sources ATTENDUES : detecte une integration entiere qui decroche
@@ -1983,6 +2001,8 @@ def get_health():
     integrations.sort(key=lambda i: (order.get(i["status"], 3), i["k"]))
     return {"cluster": ch.get("status", "?"), "nodes": ch.get("number_of_nodes"),
             "shards": ch.get("active_shards"), "events_24h": ag.get("tot", {}).get("value", 0),
+            "events_untyped": max(0, all_docs - typed_docs),
+            "sources_total": int((ag.get("nsrc", {}) or {}).get("value", len(sources)) or len(sources)),
             "sources": sources, "robots": robots, "sla": sla, "dark_hosts": dark,
             "integrations": integrations, "maintenance": maint, "inputs": get_inputs_collect()}
 
