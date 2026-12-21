@@ -5,6 +5,11 @@
 (function () {
   "use strict";
   var q = function (selector) { return document.querySelector(selector); };
+  /* Style sheet of this lot: loaded here until index.html links it statically (the static link, once added, takes over). */
+  if (!document.querySelector('link[href^="/soc/app-shell.css"]')) {
+    var shellCss = document.createElement("link"); shellCss.rel = "stylesheet"; shellCss.href = "/soc/app-shell.css?v=2026122101";
+    document.head.appendChild(shellCss);
+  }
   var main = q("#app > main"), nav = q("#nav"), header = q("#app > header");
   if (!main || !nav || !header) return;
   var en = function () { return document.documentElement.lang === "en"; };
