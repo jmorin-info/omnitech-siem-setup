@@ -698,3 +698,21 @@ def test_executor_refuses_production_paths_in_test_mode(tmp_path):
     r = subprocess.run([sys.executable, str(EXEC)], env=env, capture_output=True, text=True, timeout=20)
     assert r.returncode != 0 and "production refusé" in r.stderr
     assert not (tmp_path / "admin").exists()
+
+
+# --- Lot 5 : composants communs de l'administration (confirmation, tiroir, lisibilite) ---
+
+def test_admin_front_shares_confirmation_and_drawer():
+    js = (ROOT / "mobile" / "soc" / "app-admin.js").read_text(encoding="utf-8")
+    for name in ("window.socAsk", "window.socDrawer", "window.socDetail", "window.admAskOk", "window.admAskNo"):
+        assert name in js, name
+    assert "socAppearance" in js and "aria-invalid" in js      # controle de lisibilite des couleurs
+    ix = (ROOT / "mobile" / "soc" / "app-interactions.js").read_text(encoding="utf-8")
+    assert "window.socAsk" in ix and "window.socDetail" in ix
+
+
+def test_admin_stylesheet_exists_and_uses_tokens_only():
+    css = (ROOT / "mobile" / "soc" / "app-admin.css").read_text(encoding="utf-8")
+    assert ".adm-modal" in css and ".ix-card" in css
+    import re
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css), "no hard-coded colour in app-admin.css"
