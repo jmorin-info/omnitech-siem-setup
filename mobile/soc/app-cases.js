@@ -463,7 +463,7 @@ function summaryHtml(g) {
 function linkedHtml(g) {
   var win = winOfGroup(g);
   var ents = (g.entities || []).map(function (e, k) {
-    return '<div class="cs-ent"><button type="button" class="ui-btn ui-btn--sm" data-cs-act="entity" data-k="' + k + '" title="' + esc(T("Ouvrir le dossier 360° de cette entité", "Open this entity's 360° dossier")) + '"><span class="ui-mono">' + esc(e) + '</span></button>' +
+    return '<div class="cs-ent"><button type="button" class="ui-btn ui-btn--sm" data-cs-act="entity" data-k="' + k + '" title="' + esc(T("Ouvrir le dossier 360° de cette entité", "Open this entity's 360° dossier")) + '"><span class="echip__k">' + esc(entRole(e, g)) + '</span> <span class="ui-mono">' + esc(e) + '</span>' + (isLoop(e) ? ' <span class="echip__loop">' + esc(T("boucle locale", "loopback")) + '</span>' : "") + '</button>' +
       '<a class="ui-btn ui-btn--sm" href="' + esc(glFor(qEnt(e), win)) + '" target="_blank" rel="noopener" title="' + esc(T("Graylog, fenêtre de l'incident : ", "Graylog, incident window: ") + winLabel(win)) + '">Graylog ↗</a></div>';
   }).join("") || '<span class="ui-muted">—</span>';
   var rel = relatedGroups(g);
@@ -612,7 +612,7 @@ function refreshCase(g) {
   var c = sev(g), pos = VIEW.findIndex(function (x) { return x.key === g.key; });
   setHtml(q1("#csBadges"), sevUi(c) + " " + stPill(g.status, g.open && g.open < g.count ? g.open + "/" + g.count : ""));
   var t = q1("#csTitle"); if (t) t.textContent = titleOf(g);
-  var sub = q1("#csSub"); if (sub) sub.textContent = [g.rule || "", g.mitre || "", g.count + T(" incident(s)", " incident(s)") + " · " + g.open + T(" ouvert(s)", " open")].filter(Boolean).join(" · ");
+  var sub = q1("#csSub"); if (sub) sub.textContent = [g.rule || "", techList(g.mitre).join(", "), g.count + T(" incident(s)", " incident(s)") + " · " + g.open + T(" ouvert(s)", " open")].filter(Boolean).join(" · ");
   var back = q1("#csBack"); if (back) back.hidden = STACK.length < 2;
   var pv = q1("#csPrev"), nx = q1("#csNext"); if (pv) pv.setAttribute("aria-disabled", pos <= 0 ? "true" : "false"); if (nx) nx.setAttribute("aria-disabled", (pos < 0 || pos >= VIEW.length - 1) ? "true" : "false");
   var take = q1("#cgTake"); if (take && !take.getAttribute("aria-busy")) { take.hidden = !g.open; setHtml(take, esc(T("Prendre en charge", "Take")) + (ME ? " (" + esc(ME) + ")" : "") + ' <kbd class="cs-kbd">t</kbd>'); }

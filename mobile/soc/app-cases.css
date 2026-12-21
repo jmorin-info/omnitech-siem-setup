@@ -99,7 +99,9 @@
 #emc .cs-rel__w { flex: 1 1 100%; font-size: var(--fs-xs); overflow-wrap: anywhere; }
 /* ---------- liste d'incidents ---------- */
 .inc.grp .top { flex-wrap: wrap; row-gap: var(--sp-1); }
-.inc.grp .meta .cs-chip { background: transparent; color: var(--text-2); }
+.inc.grp .meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.inc.grp .meta .gmitre { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); }
+.inc.grp .meta .cs-chip { display: inline-block; padding: 0 var(--sp-2); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: transparent; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.7; }
 .gacts .ui-btn { margin: 0; }
 .gacts .ui-btn[aria-disabled=true], .incbulk .ui-btn[aria-disabled=true] { opacity: .5; pointer-events: none; }
 .incbulk .ui-input { flex: 1 1 220px; min-width: 0; width: auto; margin: 0; }

@@ -12,6 +12,7 @@ ceiling, the top bar and menu fit a 1440 px screen (collapsible Reports and Admi
 every day of the period and one summary line per state, the health page reads the DLP index for the expected `dlp` source,
 the KPI page names unresolved streams and lists every alert level, false-positive and page-removal confirmations use the
 shared confirmation box, and all dates use one local form with seconds.
+Third review pass (21 December 2026): the DLP signal sheet no longer fails (the member-event window is sent in the index time format and the sheet links to the exact Graylog search), the signal list fits 1440 px, incident closing actions are told apart by effect with assignee suggestions, signals and techniques show readable names, loopback sources are qualified, the entity drawer rows show date and related entities, and the KPI page groups unresolved streams and explains the detection-time bounds. Service worker `soc-v24-2026122104`.
 
 Seven work streams delivered together: platform, detections, dashboards, SOC console, response and interactions,
 compatibility, and repository with documentation.

@@ -789,7 +789,11 @@
   function personCell(r) {
     var box = el("div", "dlp-person");
     box.appendChild(el("div", "dlp-person-name", r.user || r.dlp_identity_key || "–"));
-    if (r.dlp_attribution && r.dlp_attribution !== "deterministic") box.appendChild(el("span", "ui-pill " + (r.dlp_attribution === "unknown" ? "ui-pill--idle" : "ui-pill--info"), L(ATTR, r.dlp_attribution)));
+    if (r.dlp_attribution && r.dlp_attribution !== "deterministic") {
+      // en liste : mot court, le libellé complet est en info-bulle et dans la fiche
+      var ap = el("span", "ui-pill " + (r.dlp_attribution === "unknown" ? "ui-pill--idle" : "ui-pill--info"), r.dlp_attribution === "unknown" ? T("Inconnue", "Unknown") : T("Probable", "Probable"));
+      ap.title = T("Attribution : ", "Attribution: ") + L(ATTR, r.dlp_attribution); box.appendChild(ap);
+    }
     return box;
   }
   function renderSignals(out, res) {
