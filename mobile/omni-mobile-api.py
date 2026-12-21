@@ -4909,7 +4909,7 @@ def _dlp_row(hit):
             continue
         row[k] = v if isinstance(v, (int, float, bool)) else str(v)[:500]
     return row
-def get_dlp_investigation(kind, subject, days, tab, limit):
+def get_dlp_investigation(kind, subject, days, tab, limit, offset=0, category="", min_class=""):
     """Vue nominative : l'appelant a déjà été contrôlé (rôle, motif, débit) ; la consultation est journalisée par la route."""
     state = _dlp_state()
     if state != "ready":
@@ -4919,6 +4919,14 @@ def get_dlp_investigation(kind, subject, days, tab, limit):
                          "minimum_should_match": 1}}
     who_target = {"terms": {"dlp_target_account": [subject, low]}}
     body = {"size": limit, "track_total_hits": True, "_source": DLP_FIELDS, "timeout": "10s"}
+    # 21/12/2026 : pagination et filtres (action, sensibilité) ; ils s'ajoutent à la base commune, donc aussi aux compteurs d'onglets
+    filters = []
+    if category:
+        filters.append({"term": {"dlp_category": category}})
+    if min_class:
+        filters.append({"terms": {"dlp_file_classification": [c for c, r in _DLP_CLASS_RANK.items() if r >= _DLP_CLASS_RANK[min_class]]}})
+    if offset and kind != "incident":
+        body["from"] = offset
     if kind == "account":
         def clause(name):
             if name == "received":
@@ -4929,7 +4937,7 @@ def get_dlp_investigation(kind, subject, days, tab, limit):
                 return {"bool": {"should": [who_user, who_target], "minimum_should_match": 1}}
             return {"bool": {"filter": [who_user, {"terms": {"dlp_category": DLP_TABS[name]}}]}}
         # la requête garde la base commune ; l'onglet n'est qu'un post_filter : les compteurs d'onglets restent calculés sur toute la base
-        body["query"] = _dlp_query(days, [clause("all")])
+        body["query"] = _dlp_query(days, [clause("all")] + filters)
         if tab != "all":
             body["post_filter"] = clause(tab)
         body["sort"] = [{"timestamp": "desc"}]
@@ -4941,7 +4949,7 @@ def get_dlp_investigation(kind, subject, days, tab, limit):
             # les chemins Windows ne tiennent pas compte de la casse ; sans séparateur, on cherche le nom de fichier
             field = "file_path" if ("\\" in subject or "/" in subject) else "file_name"
             match = {"term": {field: {"value": subject, "case_insensitive": True}}}
-        body["query"] = _dlp_query(days, [match])
+        body["query"] = _dlp_query(days, [match] + filters)
         body["sort"] = [{"timestamp": "desc"}]
         body["aggs"] = {"users": {"terms": {"field": "user", "size": 20}}, "recipients": {"terms": {"field": "dlp_target_account", "size": 20}},
                         "actions": {"terms": {"field": "dlp_category", "size": 12}}}
@@ -4952,7 +4960,7 @@ def get_dlp_investigation(kind, subject, days, tab, limit):
     res = os_search(DLP_INDEX, body)
     rows = [_dlp_row(h) for h in res["hits"]["hits"]]
     out = {"available": True, "state": "ready", "kind": kind, "days": days, "total": res["hits"]["total"]["value"],
-           "returned": len(rows), "rows": rows}
+           "returned": len(rows), "offset": offset if kind != "incident" else 0, "rows": rows}
     a = res.get("aggregations") or {}
     if kind == "account":
         out["tab"] = tab
@@ -4980,6 +4988,8 @@ DLP_MEMBER_MAX = 200
 DLP_NOISE_NAMES = ["AllItems.aspx", "__siteIcon__.jpg"]        # fichiers d'interface, pas des documents
 _DLP_CLASS_RANK = {"PUBLIC": 0, "INTERNE": 1, "CONFIDENTIEL": 2, "STRICTEMENT_CONFIDENTIEL": 3}
 _DLP_PRIORITIES = ["a_regarder", "normale", "information"]
+DLP_CATEGORIES = ["usb", "file_access", "archive", "download", "sync", "share", "cloud_upload", "ai_usage", "ai_transfer", "tamper",
+                  "unknown_destination", "delete", "permission_change"]      # même liste que l'énumération dlp_category du contrat (test d'égalité)
 _DLP_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 DLP_MEMBER_FIELDS = ["timestamp", "dlp_event_id", "user", "host_name", "src_ip", "file_path", "file_name", "process_name",
                      "dlp_source_type", "dlp_operation", "dlp_signal", "dlp_category", "dlp_destination", "dlp_service_id",
@@ -5103,13 +5113,15 @@ def _dlp_scan_signals(days):
     hits = (res.get("hits") or {}).get("hits") or []
     total = ((res.get("hits") or {}).get("total") or {}).get("value", len(hits))
     return [_dlp_signal_row(h) for h in hits], total
-def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", page=1, size=25):
+def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", page=1, size=25, who=""):
     state = _dlp_state()
     if state != "ready":
         return _dlp_empty(state)
     rows, total = _dlp_scan_signals(days)
     def keep(r, ignore_priority=False):
         if rule and r.get("dlp_rule_id") != rule:
+            return False
+        if who and str(r.get("dlp_identity_key", "")).lower() != who.lower():
             return False
         if min_class and _DLP_CLASS_RANK.get(r.get("dlp_file_classification", ""), -1) < _DLP_CLASS_RANK[min_class]:
             return False
@@ -5317,8 +5329,11 @@ def dlp_named_view(name, q1, days):
         priority, rule = q1("priority", "all"), q1("rule", "")
         if priority not in ["all"] + _DLP_PRIORITIES or (rule and not re.fullmatch(r"DLP-\d{3}", rule)) or q1("attributed", "") not in ("", "known"):
             raise DlpError(400, "bad_request", "Paramètre invalide.")
-        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size)
-        target = f"{days}j priorité={priority} règle={rule or '-'} sensibilité>={min_class or '-'} page={data.get('page', 1)}"
+        who = q1("who", "")[:128]
+        if any(ord(c) < 32 for c in who):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who)
+        target = f"{days}j priorité={priority} règle={rule or '-'} sensibilité>={min_class or '-'} personne={who or '-'} page={data.get('page', 1)}"
     elif name == "signal":
         ident = q1("id", "")
         if not _DLP_UUID.fullmatch(ident):
@@ -5677,7 +5692,14 @@ class H(BaseHTTPRequestHandler):
                     raise DlpError(429, "rate_limited", "Trop de consultations nominatives en peu de temps.")
                 subject = _RD_REV.get(subject, subject)
                 limit = _dlp_days(q1("limit", "100"), 100, DLP_MAX_ROWS)
-                data = get_dlp_investigation(kind, subject, days, tab, limit)
+                try:
+                    offset = max(0, min(9800, int(q1("offset", "0"))))
+                except ValueError:
+                    offset = 0
+                category, min_class = q1("category", ""), q1("min_class", "")
+                if (category and category not in DLP_CATEGORIES) or (min_class and min_class not in _DLP_CLASS_RANK):
+                    raise DlpError(400, "bad_request", "Paramètre invalide.")
+                data = get_dlp_investigation(kind, subject, days, tab, limit, offset, category, min_class)
                 try:
                     extra = {"tab": tab, "days": days}
                     if self.headers.get("X-DLP-Reuse") == "1":
