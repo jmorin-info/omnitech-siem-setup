@@ -908,6 +908,62 @@ def _critical_situations(days=7):
             "documents": sum(g["docs"] for g in crit), "window_days": days, "truncated": len(incs) >= CASE_MAX}
 
 
+def _iso_from_case_ts(value):
+    """Horodatage d'incident (UTC naïf) en ISO 8601 avec Z, ou None."""
+    d = _parse_case_ts(value)
+    return d.strftime("%Y-%m-%dT%H:%M:%SZ") if d else None
+def _age_hours(iso_utc):
+    import datetime as _dt
+    try:
+        d = _dt.datetime.strptime(iso_utc, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+    return round(max(0.0, (_dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None) - d).total_seconds() / 3600.0), 1)
+def _oldest_todo() -> dict:
+    """22/12/2026 (console épurée, lot D) : ancienneté du plus vieux élément « à traiter ».
+    incidents : groupes d'incidents encore ouverts (le plus ancien membre ouvert ; fenêtre = CASE_WINDOW_DAYS, donc
+    l'ancienneté est bornée par cette fenêtre : `window_days`) ; silent_hosts : hôte silencieux depuis le plus longtemps
+    (durée de silence signalée par la détection host_go_dark). Chaque bloc vaut None si sa lecture échoue ou s'il n'y a rien."""
+    out = {"incidents": None, "silent_hosts": None}
+    try:
+        cg = get_case_groups()
+        opened = [g for g in cg["groups"] if g["open"]]
+        olds = []
+        for g in opened:
+            for m in g["members"]:
+                if m["status"] not in ("closed", "resolved"):
+                    iso = _iso_from_case_ts(m["ts"])
+                    if iso:
+                        olds.append((iso, g))
+        if opened:
+            iso, g = min(olds, key=lambda x: x[0]) if olds else (None, opened[0])
+            out["incidents"] = {"open_groups": len(opened), "never_triaged": sum(1 for g2 in opened if g2["status"] == "new"),
+                                "oldest_since": iso, "age_hours": _age_hours(iso), "severity": g["severity"], "rule": g["rule"],
+                                "window_days": cg["window_days"], "truncated": cg["truncated"]}
+    except SearchBackendError:
+        pass
+    except Exception:
+        pass
+    try:
+        res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [
+            {"term": {"alert_tag": "host_go_dark"}}, {"range": {"timestamp": {"gte": "now-26h"}}}]}},
+            "aggs": {"n": {"cardinality": {"field": "dark_host"}},
+                     "top": {"terms": {"field": "dark_host", "size": 1, "order": {"hrs": "desc"}},
+                             "aggs": {"hrs": {"max": {"field": "hours_silent"}}, "seen": {"max": {"field": "timestamp"}}}}}})
+        ag = res.get("aggregations", {})
+        n = int((ag.get("n", {}) or {}).get("value", 0) or 0)
+        tops = (ag.get("top", {}) or {}).get("buckets", [])
+        if n and tops:
+            b = tops[0]
+            hrs = (b.get("hrs", {}) or {}).get("value")
+            seen = (b.get("seen", {}) or {}).get("value")
+            since = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seen / 1000.0 - float(hrs) * 3600.0))
+                     if seen and hrs is not None else None)
+            out["silent_hosts"] = {"count": n, "oldest_since": since,
+                                   "age_hours": round(float(hrs), 1) if hrs is not None else None, "host": _rd(b.get("key"))}
+    except Exception:
+        pass
+    return out
 def get_overview_stats() -> dict:
     caps = (site_profile()["caps"] or {}).get("kpis", {})
 
@@ -929,6 +985,7 @@ def get_overview_stats() -> dict:
             raise
         except Exception:
             out["situations"] = None
+    out["oldest_todo"] = _oldest_todo()
     return out
 
 

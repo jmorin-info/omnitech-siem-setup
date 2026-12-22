@@ -135,3 +135,30 @@ def test_critical_situations_are_split_between_this_week_and_the_one_before(api,
             {"id": "5", "severity": "low", "ts": fmt(now - dt.timedelta(days=9)), "rule": "R4", "entities": ["d"]}]
     monkeypatch.setattr(api, "_case_incidents", lambda limit, days: incs)
     assert api._critical_situation_counts() == (2, 1)
+
+
+def test_oldest_todo_gives_since_and_age_for_incidents_and_silent_hosts(api, monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    old = (now - dt.timedelta(hours=50)).strftime("%Y-%m-%d %H:%M:%S.000")
+    new = (now - dt.timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S.000")
+    groups = [{"open": 1, "status": "new", "severity": "high", "rule": "R1",
+               "members": [{"ts": new, "status": "new"}]},
+              {"open": 1, "status": "in_progress", "severity": "critical", "rule": "R2",
+               "members": [{"ts": new, "status": "closed"}, {"ts": old, "status": "in_progress"}]},
+              {"open": 0, "status": "closed", "severity": "low", "rule": "R3", "members": [{"ts": "2020-01-01 00:00:00.000", "status": "closed"}]}]
+    monkeypatch.setattr(api, "get_case_groups", lambda days=None: {"groups": groups, "window_days": 14, "truncated": False})
+    seen_ms = int(now.timestamp() * 1000)
+    _fake_search(monkeypatch, api, lambda body: {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {
+        "n": {"value": 4}, "top": {"buckets": [{"key": "pc-9", "hrs": {"value": 72.0}, "seen": {"value": seen_ms}}]}}})
+    out = api._oldest_todo()
+    inc = out["incidents"]
+    assert inc["open_groups"] == 2 and inc["never_triaged"] == 1 and inc["rule"] == "R2" and inc["severity"] == "critical"
+    assert 49.5 <= inc["age_hours"] <= 50.5 and inc["oldest_since"].endswith("Z") and inc["window_days"] == 14
+    sil = out["silent_hosts"]
+    assert sil["count"] == 4 and sil["age_hours"] == 72.0 and sil["host"] and sil["oldest_since"].endswith("Z")
+
+
+def test_oldest_todo_is_empty_when_nothing_is_open_or_silent(api, monkeypatch):
+    monkeypatch.setattr(api, "get_case_groups", lambda days=None: {"groups": [], "window_days": 14, "truncated": False})
+    _fake_search(monkeypatch, api, lambda body: {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {"n": {"value": 0}, "top": {"buckets": []}}})
+    assert api._oldest_todo() == {"incidents": None, "silent_hosts": None}
