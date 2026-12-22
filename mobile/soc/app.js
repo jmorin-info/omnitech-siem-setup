@@ -1769,7 +1769,7 @@ function detDrawer(x){DRAWDET=x;
   const gl=x.id&&x.index&&/^[\w.-]+$/.test(x.index)&&/^[\w-]+$/.test(x.id)?`<a class="ui-btn" href="/messages/${encodeURIComponent(x.index)}/${encodeURIComponent(x.id)}" target="_blank" rel="noopener">${E?"Open in Graylog":"Ouvrir dans Graylog"}</a>`:"";
   const foot=gl+(x.ref?`<button type="button" class="ui-btn" data-onclick="detEvidence()">${E?"Details and provenance":"Détails et provenance"}</button>`:"")+`<button type="button" class="ui-btn" data-onclick="detCopyMsg()">${E?"Copy message":"Copier le message"}</button>`
     +(x.entity?`<button type="button" class="ui-btn" data-onclick="detFP()">${E?"Mark false positive":"Marquer comme faux positif"}</button>`:"");
-  socDrawer({title:detLabel(x),subtitle:esc(x.source||"")+(who?" · "+esc(who):""),body:body,foot:foot,onClose:()=>{DRAWDET=null;if(window.socCrumb)window.socCrumb("");}});
+  const dsub=esc(x.source||"")+(who?" · "+esc(who):"");socDrawer({title:detLabel(x),subtitle:dsub,sub:dsub,body:body,foot:foot,onClose:()=>{DRAWDET=null;if(window.socCrumb)window.socCrumb("");}});
   if(window.socCrumb)window.socCrumb((x.tag?String(x.tag).replace(/_/g," "):"")+(who?" · "+who:""));}
 function detEntity(){const x=DRAWDET;if(!x||!x.entity)return;socDrawerCloseAll();openEntity(x.entity,((x.entity||"")+"").split("\\").pop(),20,x.entity_kind||"user");}
 function detLabel(x){const E=LANG==="en";return x.tag?String(x.tag).replace(/_/g," ").replace(/\b\w/g,ch=>ch.toUpperCase()):(E?"Detection":"Détection");}
