@@ -101,7 +101,9 @@ winlogbeat.event_logs:
       - Application Error
       - Application Hang
       - Windows Error Reporting
-    event_id: 1000, 1001, 1002
+      # File Server Resource Manager: passive file-screen hits (ransomware extensions)
+      - SRMSVC
+    event_id: 1000, 1001, 1002, 8215
     ignore_older: 72h
     processors:
       - drop_event:
