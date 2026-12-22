@@ -1769,10 +1769,12 @@ function detDrawer(x){DRAWDET=x;
   const gl=x.id&&x.index&&/^[\w.-]+$/.test(x.index)&&/^[\w-]+$/.test(x.id)?`<a class="ui-btn" href="/messages/${encodeURIComponent(x.index)}/${encodeURIComponent(x.id)}" target="_blank" rel="noopener">${E?"Open in Graylog":"Ouvrir dans Graylog"}</a>`:"";
   const foot=gl+(x.ref?`<button type="button" class="ui-btn" data-onclick="detEvidence()">${E?"Details and provenance":"Détails et provenance"}</button>`:"")+`<button type="button" class="ui-btn" data-onclick="detCopyMsg()">${E?"Copy message":"Copier le message"}</button>`
     +(x.entity?`<button type="button" class="ui-btn" data-onclick="detFP()">${E?"Mark false positive":"Marquer comme faux positif"}</button>`:"");
-  socDrawer({title:(x.tag?String(x.tag).replace(/_/g," ").replace(/\b\w/g,ch=>ch.toUpperCase()):(E?"Detection":"Détection")),subtitle:esc(x.source||"")+(who?" · "+esc(who):""),body:body,foot:foot,onClose:()=>{DRAWDET=null;if(window.socCrumb)window.socCrumb("");}});
+  socDrawer({title:detLabel(x),subtitle:esc(x.source||"")+(who?" · "+esc(who):""),body:body,foot:foot,onClose:()=>{DRAWDET=null;if(window.socCrumb)window.socCrumb("");}});
   if(window.socCrumb)window.socCrumb((x.tag?String(x.tag).replace(/_/g," "):"")+(who?" · "+who:""));}
 function detEntity(){const x=DRAWDET;if(!x||!x.entity)return;socDrawerCloseAll();openEntity(x.entity,((x.entity||"")+"").split("\\").pop(),20,x.entity_kind||"user");}
-function detEvidence(){const x=DRAWDET;if(x&&x.ref&&window.openSocEvidence)window.openSocEvidence(x.ref);}
+function detLabel(x){const E=LANG==="en";return x.tag?String(x.tag).replace(/_/g," ").replace(/\b\w/g,ch=>ch.toUpperCase()):(E?"Detection":"Détection");}
+/* 22/12/2026 : le panneau « Détails et provenance » s'ouvre comme une couche du tiroir commun ; message et champs de contexte restent ceux du tiroir de détection */
+function detEvidence(){const x=DRAWDET;if(x&&x.ref&&window.openSocEvidence)window.openSocEvidence(x.ref,{label:detLabel(x),hideMessage:true,hideContext:true});}
 function detTech(){const x=DRAWDET;if(!x||!x.tech)return;socDrawerCloseAll();openTech(x.tech);}
 function detCopyMsg(){const x=DRAWDET;if(!x)return;const E=LANG==="en",m=(x.msg||"")+"";
   const ok=()=>toastOk(E?"Message copied.":"Message copié.");

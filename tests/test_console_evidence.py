@@ -81,3 +81,28 @@ def test_evidence_http_requires_session_and_valid_reference(tmp_path):
         assert instance.call("GET","/m/api/evidence?ref=invalid")[0]==401
         assert instance.call("GET","/m/api/evidence?ref=invalid","alice")[0]==400
     finally:instance.close()
+
+SOC_DIR = __import__("pathlib").Path(__file__).resolve().parents[1] / "mobile" / "soc"
+
+
+def test_evidence_panel_is_a_layer_of_the_common_drawer():
+    import re
+    js = (SOC_DIR / "app-evidence.js").read_text(encoding="utf-8")
+    css = (SOC_DIR / "app-evidence.css").read_text(encoding="utf-8")
+    assert "window.socDrawer(" in js and "showModal" not in js and "createElement(\"dialog\")" not in js and "node(\"dialog\"" not in js
+    # server values only through textContent, never innerHTML of raw values; no inline style or handler
+    assert ".style" not in js and "setAttribute(\"style\"" not in js and "onclick" not in js
+    assert "socTimeText" in js
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css) and "rgb(" not in css and "rgba(" not in css
+    app = (SOC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "hideMessage:true" in app and "detLabel(x)" in app
+
+
+def test_evidence_front_versions_are_in_step():
+    import re
+    index = (SOC_DIR / "index.html").read_text(encoding="utf-8")
+    sw = (SOC_DIR / "sw.js").read_text(encoding="utf-8")
+    for name in ("app-evidence.js", "app-evidence.css", "app-admin.js", "app.js"):
+        a = re.search(re.escape("/soc/" + name) + r"\?v=(\d+)", index)
+        b = re.search(re.escape("/soc/" + name) + r"\?v=(\d+)", sw)
+        assert a and b and a.group(1) == b.group(1), name
