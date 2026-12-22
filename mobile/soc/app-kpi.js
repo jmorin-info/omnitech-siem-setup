@@ -13,6 +13,7 @@
   var last = null;
   function T(fr, en) { try { return LANG === "en" ? en : fr; } catch (e) { return fr; } }
   function locale() { return T("fr-FR", "en-GB"); }
+  document.addEventListener("soc:ui", function () { var r = document.getElementById("kpiRoot"); if (r && last) render(r, last); });
   document.addEventListener("soc:lang", function () { var r = document.getElementById("kpiRoot"); if (r && last) render(r, last); });   // au-delà, message clair et « Réessayer » (jamais de chargement sans fin)
 
   function el(tag, cls, text) {
@@ -22,6 +23,47 @@
     return n;
   }
   function isNull(v) { return v === null || v === undefined; }
+  /* 22/12/2026 (lot E5, console épurée) : en affichage épuré, les chiffres maîtres passent en tête avec leur tendance et les tableaux
+   * de méthode sont repliés ; l'affichage classique garde la page de la production. */
+  function epure() { return !!(window.socUi && !window.socUi.classic()); }
+  /* un bloc de la page replié : le titre et l'étiquette restent visibles, le contenu s'ouvre à la demande */
+  function fold(c) {
+    if (!epure()) return c;
+    var h = c.firstChild, d = el("details", "kpi-more"), s = el("summary");
+    var t = h && h.querySelector("span");
+    s.appendChild(el("span", "", t ? t.textContent : ""));
+    var tag = h && h.querySelector(".tag");
+    if (tag) s.appendChild(el("span", "kpi-more__tag", tag.textContent));
+    var tp = h && h.querySelector(".ui-tip");
+    if (tp) s.title = tp.getAttribute("data-tip") || "";
+    d.appendChild(s);
+    while (h && h.nextSibling) d.appendChild(h.nextSibling);
+    return d;
+  }
+  /* tendance des alertes : la période précédente s'obtient en retranchant la période courante d'un calcul sur le double de durée (pas de paramètre de décalage côté API) */
+  var prevCache = {};
+  function trendFor(days, cur, holder) {
+    if (days > 45 || isNull(cur)) return;
+    var key = days + ":" + cur, done = function (prev) {
+      if (!holder.isConnected) return;
+      var old = holder.querySelector(".kpi-trendline"); if (old) old.parentNode.removeChild(old);
+      if (isNull(prev) || prev < 0) return;
+      var up = cur > prev, flat = cur === prev, pc = prev ? Math.round(Math.abs(cur - prev) / prev * 100) : null;
+      var t = el("div", "kpi-trendline" + (up && !flat ? " kpi-trendline--bad" : ""),
+        flat ? T("= stable", "= stable") : (up ? "▲ " : "▼ ") + (pc === null ? T("nouveau", "new") : pc + " %") + T(" par rapport aux ", " vs the previous ") + days + T(" j précédents", " d"));
+      t.title = T("Alertes sur les " + days + " jours précédents : ", "Alerts over the previous " + days + " days: ") + num(prev);
+      holder.appendChild(t);
+    };
+    if (key in prevCache) { done(prevCache[key]); return; }
+    var ctl = typeof AbortController === "function" ? new AbortController() : null, timer = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : 0;
+    fetch(API_KPI + "?days=" + (days * 2), { credentials: "same-origin", signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j2) {
+        var tot = j2 && j2.alertes ? j2.alertes.total : null;
+        prevCache[key] = isNull(tot) ? null : tot - cur;
+        done(prevCache[key]);
+      }).catch(function () { /* sans tendance */ }).then(function () { if (timer) clearTimeout(timer); });
+  }
   /* durée : [nombre, unité] ; l'unité est séparée pour être affichée en petit à côté du chiffre */
   function durParts(s) {
     if (isNull(s)) return null;
@@ -105,6 +147,7 @@
   function table(head, rows, numericFrom, caption) {
     var frag = el("div", "kpi-tblblock");
     if (caption) frag.appendChild(el("p", "ui-table-caption", caption));
+    if (caption && epure()) frag.title = caption;   // épuré : la légende passe en info-bulle
     var wrap = el("div", "ui-tablewrap");
     var t = el("table", "ui-table ui-table--compact");
     var tr = el("tr");
@@ -157,7 +200,7 @@
     root.appendChild(bar);
 
     /* cartes de chiffres : une mesure impossible n'a pas le poids d'une mesure valide, elle est listée à part */
-    var tiles = el("div", "ui-grid"), missing = [];
+    var tiles = el("div", epure() ? "ui-grid kpi-heads" : "ui-grid"), missing = [];
     tiles.appendChild(stat({ label: T("Alertes Graylog", "Graylog alerts"), value: num(a.total), tone: "accent", period: perLabel,
       tip: T("Événements de type alerte produits par Graylog sur la période choisie. Ce n'est pas le chiffre « Événements détectés » de l'accueil, qui compte les détections des dernières 24 heures.",
         "Alert-type events raised by Graylog over the chosen period. Not the home page \"Detected events\" figure, which counts detections over the last 24 hours."),
@@ -185,11 +228,12 @@
         tip: T("Part des décisions de triage automatique qui ont écarté une alerte comme faux positif (règles FP).", "Share of automatic triage decisions that dismissed an alert as a false positive (FP rules)."),
         sub: T("sur ", "of ") + num(t.decisions_total) + T(" décisions de triage ; analystes : ", " triage decisions; analysts: ") + (isNull(cs.part_faux_positifs_analyste) ? T("aucun dossier qualifié", "no qualified case") : pct(cs.part_faux_positifs_analyste) + T(" des dossiers qualifiés", " of qualified cases")) }));
     } else missing.push([T("Part de faux positifs", "False-positive share"), T("aucune décision de triage sur la période", "no triage decision in the period")]);
-    if (c.disponible) {
+    if (c.disponible && !epure()) {   // épuré : le détail de la couverture est dans le bloc replié « Couverture ATT&CK »
       tiles.appendChild(stat({ label: T("Techniques ATT&CK actives", "Active ATT&CK techniques"), value: num(c.techniques_actives), tone: "info", period: T("état actuel", "current state"),
         tip: T("Techniques du référentiel MITRE ATT&CK couvertes par au moins une règle de détection active.", "MITRE ATT&CK techniques covered by at least one active detection rule."),
         sub: c.tactiques_couvertes + "/" + c.tactiques_total + T(" tactiques ; ", " tactics; ") + num(c.techniques_actives_avec_alerte) + T(" avec alerte sur la période", " with alerts in the period") }));
-    } else missing.push([T("Techniques ATT&CK actives", "Active ATT&CK techniques"), T("définitions de détection non lues", "detection definitions not read")]);
+    } else if (!c.disponible) missing.push([T("Techniques ATT&CK actives", "Active ATT&CK techniques"), T("définitions de détection non lues", "detection definitions not read")]);
+    if (epure() && tiles.firstChild) trendFor(state.days, a.total, tiles.firstChild);
     root.appendChild(tiles);
     if (missing.length) {
       var nm = el("div", "ui-note ui-note--info kpi-missing");
@@ -242,7 +286,7 @@
     c4.appendChild(table([T("Sévérité", "Severity"), T("Mesures (n)", "Samples (n)"), T("Médiane, borne basse", "Median, lower bound"), T("Médiane, borne haute", "Median, upper bound"), T("p90, borne haute", "p90, upper bound")], (m.par_severite || []).map(function (x) {
       return [x.libelle, num((x.borne_basse || {}).n), dur((x.borne_basse || {}).mediane), dur((x.borne_haute || {}).mediane), dur((x.borne_haute || {}).p90)];
     }), 1));
-    root.appendChild(c4);
+    root.appendChild(fold(c4));
 
     var c5 = card(T("Délai de réponse (MTTR) : prise en charge, clôture, blocage", "Time to respond (MTTR): take over, close, block"), num(cs.incidents_xdr_periode) + T(" incidents de corrélation", " correlated incidents"),
       T("MTTR : temps pour prendre en charge, clore un dossier ou bloquer une adresse.", "MTTR: time to take over, close a case or block an address."));
@@ -255,16 +299,16 @@
     var acts = so.actions || {};
     c5.appendChild(para(T("Actions automatiques : ", "Automatic actions: ") + (Object.keys(acts).map(function (k) { return k.replace(/_/g, " ") + " " + num(acts[k]); }).join(", ") || T("aucune", "none")) +
       T(". Incidents qualifiés : ", ". Qualified incidents: ") + pct(cs.part_incidents_qualifies) + "."));
-    root.appendChild(c5);
+    root.appendChild(fold(c5));
 
-    var g2 = el("div", "ui-grid ui-grid--wide");
+    var g2 = epure() ? root : el("div", "ui-grid ui-grid--wide");
     var c6 = card(T("Triage des alertes", "Alert triage"), num(t.decisions_total) + T(" décisions", " decisions"));
     c6.appendChild(para(t.methode || ""));
     var dec = t.par_decision || {};
     c6.appendChild(table([T("Décision", "Decision"), T("Nombre", "Count")], Object.keys(dec).sort(function (x, y) { return dec[y] - dec[x]; }).map(function (k) { return [k, num(dec[k])]; }), 1));
     c6.appendChild(para(T("Faux positifs (règles FP) : ", "False positives (FP rules): ") + num(t.faux_positifs) + " (" + pct(t.part_faux_positifs) + T(" des ", " of ") + num(t.decisions_total) + T(" décisions) ; rejets du juge automatique : ", " decisions); automatic judge rejections: ") +
       num(t.rejets_juge_llm) + T(" ; bruit écarté sous le seuil : ", "; noise dropped below threshold: ") + pct(t.part_bruit_sous_seuil) + "."));
-    g2.appendChild(c6);
+    g2.appendChild(fold(c6));
     var c7 = card(T("Couverture ATT&CK", "ATT&CK coverage"), c.disponible ? num(c.definitions_actives) + T(" définitions actives", " active definitions") : T("indisponible", "unavailable"));
     if (c.disponible) {
       c7.appendChild(para(c.methode || ""));
@@ -274,15 +318,15 @@
     } else {
       c7.appendChild(para(c.raison || T("Couverture non calculée.", "Coverage not computed.")));
     }
-    g2.appendChild(c7);
-    root.appendChild(g2);
+    g2.appendChild(fold(c7));
+    if (g2 !== root) root.appendChild(g2);
 
     var c8 = card(T("Lacunes de données", "Data gaps"), T("ce qui n'est pas mesurable aujourd'hui", "what cannot be measured today"));
     var ul = el("ul", "kpi-gaps");
     (d.lacunes || []).concat(d.avertissements || []).forEach(function (x) { ul.appendChild(el("li", "", x)); });
     if (!ul.childNodes.length) ul.appendChild(el("li", "", T("Aucune lacune signalée.", "No gap reported.")));
     c8.appendChild(ul);
-    root.appendChild(c8);
+    root.appendChild(fold(c8));
   }
 
   /* gabarit commun : erreur lisible avec « Réessayer » (jamais de chargement sans fin) */
