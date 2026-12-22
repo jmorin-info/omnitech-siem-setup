@@ -2492,6 +2492,30 @@ def get_health():
 
     robots = _latest([{"term": {"event_source": "siem_health"}}, {"term": {"health_type": "summary"}}],
                      ["health_ok", "health_fail", "health_total", "health_maint"])
+    # 22/12/2026 : nommer les robots en panne (derniers événements job_fail / infra_fail, un par robot, au plus health_fail).
+    # robots["failed"] = [{"job": ..., "reason": ...}] ; liste vide si aucun robot n'est en panne ou si la lecture échoue.
+    robots = dict(robots or {})
+    robots["failed"] = []
+    try:
+        n_fail = int(robots.get("health_fail", 0) or 0)
+    except (TypeError, ValueError):
+        n_fail = 0
+    if n_fail > 0:
+        try:
+            fr = os_search("omni-*", {"size": 30, "sort": [{"timestamp": {"order": "desc"}}],
+                "query": {"bool": {"filter": [{"term": {"event_source": "siem_health"}},
+                                              {"terms": {"health_type": ["job_fail", "infra_fail"]}},
+                                              {"range": {"timestamp": {"gte": "now-3h"}}}]}},
+                "_source": ["health_job", "health_reason"]})
+            seen_jobs = set()
+            for hit in fr.get("hits", {}).get("hits", []):
+                src_doc = hit.get("_source", {}) or {}
+                job = str(src_doc.get("health_job") or "")[:80]
+                if job and job not in seen_jobs and len(robots["failed"]) < n_fail:
+                    seen_jobs.add(job)
+                    robots["failed"].append({"job": job, "reason": str(src_doc.get("health_reason") or "")[:200]})
+        except Exception:
+            robots["failed"] = []
     # rappel de maintenance (reboot sécurité) — distinct d'une panne de robot.
     # Piloté par le DERNIER run self-health (health_maint, qui re-vérifie needrestart/
     # reboot-required à chaque passage) et NON par un vieil événement reboot_required :
