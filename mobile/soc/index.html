@@ -15,10 +15,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="OMNI SOC">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<script src="/soc/app-boot.js?v=2026112101"></script><script src="/soc/app-theme.js?v=2026121802"></script><script src="/soc/app-csp.js?v=2026112101"></script>
+<script src="/soc/app-boot.js?v=2026112101"></script><script src="/soc/app-theme.js?v=2026122302"></script><script src="/soc/app-csp.js?v=2026112101"></script>
 <!-- cytoscape (graphe) + globe.gl (1,8 Mo, carte) : charges A LA DEMANDE (lazy) -> ne bloquent plus le rendu initial -->
 <script src="/soc/app-loader.js?v=2026112101"></script>
-<link rel="stylesheet" href="/soc/app-tokens.css?v=2026122301">
+<link rel="stylesheet" href="/soc/app-tokens.css?v=2026122302">
 <link rel="stylesheet" href="/soc/app-base.css?v=2026121802">
 <link rel="stylesheet" href="/soc/app-professional.css?v=2026121802">
 <link rel="stylesheet" href="/soc/app-modules.css?v=2026112401">
@@ -28,7 +28,7 @@
 <link rel="stylesheet" href="/soc/app-cases.css?v=2026122105">
 <link rel="stylesheet" href="/soc/app-admin.css?v=2026122211">
 <link rel="stylesheet" href="/soc/app-exploit.css?v=2026122211">
-<link rel="stylesheet" href="/soc/app-epure.css?v=2026122301">
+<link rel="stylesheet" href="/soc/app-epure.css?v=2026122302">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -61,6 +61,7 @@
 <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
 <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
 <symbol id="i-wifioff" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.6a10 10 0 0 1 4.2-2.4M13 10a10 10 0 0 1 6 2.6"/><path d="M2 8.8a15 15 0 0 1 4.3-2.7M10.6 5.1A15 15 0 0 1 22 8.8"/><line x1="12" y1="20" x2="12" y2="20"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c.6-4 3.6-6.5 7.5-6.5s6.9 2.5 7.5 6.5"/></symbol>
 <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/></symbol>
 </defs></svg>
 <div id="login">
@@ -122,6 +123,7 @@
     <button class="iconbtn" id="helpBtn" data-onclick="openHelp()" aria-haspopup="dialog" aria-expanded="false" data-i18n-t="t_help" data-i18n-al="al_help" title="Aide et raccourcis (touche ?)" aria-label="Ouvrir l'aide et les raccourcis clavier"><svg class="svi"><use href="#i-help"></use></svg></button>
     <button class="iconbtn" id="appBtn" type="button" data-onclick="socSheet()" aria-haspopup="dialog" aria-expanded="false" title="Application, notifications et réglages" aria-label="Application, notifications et réglages"><svg class="svi" aria-hidden="true"><use href="#i-bell"></use></svg><i class="appdot" hidden></i></button>
     <button class="iconbtn lo" data-onclick="logout()" data-i18n-t="t_logout" data-i18n-al="al_logout" title="Se déconnecter" aria-label="Se déconnecter"><svg class="svi"><use href="#i-logout"></use></svg></button>
+    <button class="iconbtn" id="acctBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="acctMenu" title="Compte et préférences" aria-label="Compte et préférences"><svg class="svi" aria-hidden="true"><use href="#i-user"></use></svg></button>
   </header>
 
   <main>
@@ -323,8 +325,8 @@
 
 <script src="/soc/app.js?v=2026122301"></script>
 <script src="/soc/app-soar.js?v=2026122301"></script>
-<script src="/soc/app-v3.js?v=2026122210"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
-<script src="/soc/app-professional.js?v=2026122105"></script>
+<script src="/soc/app-v3.js?v=2026122302"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
+<script src="/soc/app-professional.js?v=2026122302"></script>
 <script src="/soc/app-admin.js?v=2026122211"></script>
 <script src="/soc/app-interactions.js?v=2026122210"></script>
 <script src="/soc/app-exploit.js?v=2026122211"></script>
@@ -334,5 +336,6 @@
 <script src="/soc/app-site.js?v=2026112801"></script>
 <script src="/soc/app-cases.js?v=2026122105"></script>
 <script src="/soc/app-dlp.js?v=2026122211"></script>
+<script src="/soc/app-epure.js?v=2026122302"></script>
 </body>
 </html>
