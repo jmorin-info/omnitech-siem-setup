@@ -25,6 +25,7 @@ fixtures={
  '/top-detections':{'data':[{'k':'Brute force','n':125},{'k':'Firewall denied','n':95},{'k':'Admin login','n':43}]},
  '/top-sources':{'data':[{'k':'WatchGuard','n':1642},{'k':'UniFi','n':890},{'k':'Palo Alto','n':1052}]},
  '/cases':{'cases':[{'id':'demo-1','severity':'high','status':'new','title':'Authentifications répétées depuis une adresse externe','ts':'2026-11-20T08:12:00Z','entities':'demo-account','mitre':'T1110'},{'id':'demo-2','severity':'medium','status':'in_progress','title':'Modification de la configuration réseau','ts':'2026-11-20T08:05:00Z','entities':'demo-switch','mitre':'T1562'}]},
+ '/overview-stats':{'situations':{'critical_open':2,'critical':2,'documents':7,'truncated':False},'ueba':{'entities':8,'threshold':80,'documents':240},'kev':{'hosts':2,'findings':5},'ti':{'matches':120},'detections':{'total':1400,'behavior':1246,'threat_intel':154}},
  '/attack-matrix':{'matrix':[]},'/detections':{'items':[]},
  '/network':{'days':7,'aruba':{'total':4,'switches_seen':1}},
  '/entity-search':{'results':[{'entity':'demo-account','kind':'user','n':42}]},
@@ -37,6 +38,8 @@ fixtures={
                   'widgets':[{'id':'volume','title':'Volume reçu','type':'count','status':'ok','data':{'value':1642}}]},
 }
 
+# The incident list reads /case-groups; a plain list is the legacy shape the console groups itself.
+fixtures['/case-groups']=[dict(c,entities=[c['entities']]) for c in fixtures['/cases']['cases']]
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True)
  for width,height in [(1440,1000),(1024,900),(390,844)]:
@@ -60,7 +63,7 @@ with sync_playwright() as p:
     if path.startswith('/m/api/'):
      if mode['value']=='error' and path=='/m/api/risk':return r.fulfill(status=503,content_type='application/json',body='{"available":false}')
      if mode['value']=='network_error' and path=='/m/api/network':return r.fulfill(status=503,content_type='application/json',body='{"available":false}')
-     headers={'X-SOC-Cache':'1795161600000'} if mode['value']=='cached' and path=='/m/api/kpis' else {}
+     headers={'X-SOC-Cache':'1795161600000'} if mode['value']=='cached' and path in ('/m/api/kpis','/m/api/overview-stats') else {}
      return r.fulfill(status=200,headers=headers,content_type='application/json',body=json.dumps(fixtures.get(path[6:],{})))
     if path=='/soc/':path='/soc/index.html'
     file=ROOT/path.removeprefix('/soc/')
@@ -80,12 +83,15 @@ with sync_playwright() as p:
    page.wait_for_selector('#pal.on')
    page.locator('#palIn').fill('demo-account')
    assert page.locator('#palIn').input_value()=='demo-account'
-   page.locator('#palList .pi').filter(has_text='dans les logs').click()
+   page.locator('#palList .pi').filter(has_text='dans les journaux').click()
    page.wait_for_selector('#palList',state='visible')
    page.wait_for_timeout(150)
    assert 'Fixture:' in page.locator('#palList').inner_text()
    page.keyboard.press('Escape')
-   page.locator('#nav a[data-p=health]').click()
+   if width>820:page.locator('#nav a[data-p=health]').click()
+   else:
+    page.locator('#bMore').click()
+    page.locator('#shBody button[data-onclick="goNav(\'health\')"]').click()
    page.wait_for_timeout(120)
    assert page.locator('#p-health').is_visible()
    assert 'WatchGuard' in page.locator('#hsrc').inner_text()

@@ -217,7 +217,9 @@ function showUpd(w){var b=q1("#updbar");if(!b)return;b.querySelector(".ubt").tex
   g.onclick=function(){UPD_ASKED=true;try{w.postMessage({type:"skip-waiting"});}catch(e){}setTimeout(function(){location.reload();},3000);};
   b.classList.add("on");}
 function swInit(){if(!("serviceWorker" in navigator))return;
-  navigator.serviceWorker.register("/soc/sw.js",{scope:"/soc/",updateViaCache:"none"}).then(function(reg){SWREG=reg;
+  navigator.serviceWorker.register("/soc/sw.js",{scope:"/soc/",updateViaCache:"none"}).then(function(reg){
+    /* 22/12/2026 : l'enregistrement peut être indéfini (outil de test, navigateur restreint) : on s'arrête là sans exception. */
+    if(!reg)return;SWREG=reg;
     if(reg.waiting&&navigator.serviceWorker.controller)showUpd(reg.waiting);
     reg.addEventListener("updatefound",function(){var w=reg.installing;if(!w)return;w.addEventListener("statechange",function(){if(w.state==="installed"&&navigator.serviceWorker.controller)showUpd(w);});});
     sendCfg();
@@ -331,11 +333,39 @@ document.addEventListener("keydown",function(e){var s=q1("#sheet.on");if(!s)retu
   var first=f[0],last=f[f.length-1],a=document.activeElement;
   if(e.shiftKey&&(a===first||!s.contains(a))){e.preventDefault();last.focus();}else if(!e.shiftKey&&a===last){e.preventDefault();first.focus();}},true);
 
+/* ---------- 22/12/2026 : le bouton Retour du navigateur ferme la couche du dessus (tiroir), sans quitter la page ----------
+   Une entrée d'historique est ajoutée à l'ouverture du premier tiroir ; Retour ferme une couche et, s'il en reste,
+   en ré-ajoute une pour que le Retour suivant ferme la suivante. La fermeture par l'interface retire l'entrée. */
+var LAYER={on:false,swallow:0};
+function layerCount(){return document.querySelectorAll('.ui-drawer[role="dialog"]').length;}
+function layerPush(){try{history.pushState({socLayer:1},"",location.href);return true;}catch(e){return false;}}
+function layerCloseTop(){
+  var host=q1("#admDrawerHost");
+  if(host&&host.querySelector(".ui-drawer")&&typeof window.admDrawerBack==="function"){window.admDrawerBack();return;}
+  if(typeof window.socDrawerCloseAll==="function")window.socDrawerCloseAll();}
+function layerSync(){var n=layerCount();
+  if(n>0&&!LAYER.on){LAYER.on=true;if(!(history.state&&history.state.socLayer)&&!layerPush())LAYER.on=false;}
+  else if(n===0&&LAYER.on){LAYER.on=false;
+    setTimeout(function(){if(!layerCount()&&history.state&&history.state.socLayer){LAYER.swallow++;try{history.back();}catch(e){LAYER.swallow--;}}},0);}}
+window.addEventListener("popstate",function(e){
+  if(LAYER.swallow>0){LAYER.swallow--;e.stopImmediatePropagation();return;}
+  if(LAYER.on&&!(e.state&&e.state.socLayer)){
+    e.stopImmediatePropagation();LAYER.on=false;layerCloseTop();
+    if(layerCount()>0){LAYER.on=layerPush();}}});
+try{new MutationObserver(layerSync).observe(document.body,{childList:true});}catch(e){}
+/* ---------- 22/12/2026 : info-bulles du menu (raccourci clavier ; ce que compte le badge des incidents) ---------- */
+function setAttr(el,k,v){if(el&&el.getAttribute(k)!==v)el.setAttribute(k,v);}   /* n'écrit que si la valeur change (l'observateur ne boucle pas) */
+function navDecorate(){
+  [].forEach.call(document.querySelectorAll("#nav .pro-nav-key"),function(k){setAttr(k,"title",T("Raccourci clavier : touche ","Keyboard shortcut: key ")+k.textContent);});
+  var a=q1('#nav a[data-p="incidents"]'),b=a&&a.querySelector(".navbadge");
+  if(b){var tip=b.getAttribute("title")||(b.textContent+T(" groupes critiques ou élevés à traiter"," critical or high groups to handle"));
+    setAttr(a,"title",tip);setAttr(b,"aria-label",tip);var bb=q1("#bbInc");if(bb&&!bb.hidden)setAttr(bb,"title",tip);}}
+try{var navEl2=q1("#nav");if(navEl2){new MutationObserver(navDecorate).observe(navEl2,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["title"]});}}catch(e){}
 /* ---------- démarrage ---------- */
 function afterStart(){if(STARTED)return;STARTED=true;var o=hashParams();
   if(o.p){navTo(o.p);applyParams(o);}
   if(o["case"])PENDING_CASE=o["case"];
-  bnavBuild();syncNav(curPage());bnavI18n();metaTheme();
+  bnavBuild();syncNav(curPage());bnavI18n();metaTheme();navDecorate();
   if(o.e||o["case"])setTimeout(function(){var h="#p="+curPage();try{history.replaceState(null,"",h);}catch(e){}LASTH=h;},8000);
   else LASTH=location.hash;
   setTimeout(pushResync,4000);}
