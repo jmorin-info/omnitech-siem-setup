@@ -1,0 +1,225 @@
+/* OMNI SOC : console épurée, lot E5 (22/12/2026) : ATT&CK, fuites, réponse, indicateurs, rapport, administration.
+ * Chaque règle est préfixée par :not([data-ui="classic"]) : le réglage « Affichage classique » la neutralise (un test l'impose).
+ * Chargée après app-epure.css. Couleurs par jetons ; un seul accent ; seul l'écart est coloré.
+ */
+/* ---------- 1. En-tête de page : phrase d'état, au plus quatre chiffres maîtres ---------- */
+html:not([data-ui="classic"]) .e5-head { margin: 0 0 var(--sp-5, 24px); }
+html:not([data-ui="classic"]) .e5-state { margin: 0 0 var(--sp-4, 16px); font-size: var(--fs-lg); font-weight: 500; color: var(--text); display: flex; align-items: center; gap: 10px; }
+html:not([data-ui="classic"]) .e5-state--bad::before, html:not([data-ui="classic"]) .e5-state--warn::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+html:not([data-ui="classic"]) .e5-state--bad::before { background: var(--sev-critical); }
+html:not([data-ui="classic"]) .e5-state--warn::before { background: var(--sev-high); }
+html:not([data-ui="classic"]) .e5-figs { display: flex; flex-wrap: wrap; row-gap: var(--sp-4, 16px); }
+html:not([data-ui="classic"]) .e5-fig { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 28px; border-left: var(--hairline); }
+html:not([data-ui="classic"]) .e5-fig:first-child { padding-left: 0; border-left: 0; }
+html:not([data-ui="classic"]) .e5-fig__v { font-size: var(--fs-kpi); font-weight: var(--fw-semi); line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); }
+html:not([data-ui="classic"]) .e5-fig__v--text { font-size: var(--fs-2xl); line-height: 1.3; letter-spacing: 0; }
+html:not([data-ui="classic"]) .e5-fig__l { font-size: var(--fs-sm); color: var(--text-2); }
+html:not([data-ui="classic"]) .e5-trend { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+html:not([data-ui="classic"]) .e5-trend--bad { color: var(--sev-critical); }
+html:not([data-ui="classic"]) .e5-tip { display: none; }
+html:not([data-ui="classic"]) .e5-bar { margin: 0 0 var(--sp-3, 12px); }
+html:not([data-ui="classic"]) .e5-fold.e5-folded { display: none; }
+html:not([data-ui="classic"]) .e5-fold { margin-top: var(--sp-4, 16px); }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) .e5-state { font-size: var(--fs-md); align-items: flex-start; }
+  html:not([data-ui="classic"]) .e5-state--bad::before, html:not([data-ui="classic"]) .e5-state--warn::before { margin-top: 6px; }
+  html:not([data-ui="classic"]) .e5-figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--sp-4, 16px); }
+  html:not([data-ui="classic"]) .e5-fig { padding: 0; border-left: 0; }
+  html:not([data-ui="classic"]) .e5-fig__v { font-size: var(--fs-3xl); }
+  html:not([data-ui="classic"]) .e5-fig__v--text { font-size: var(--fs-xl); overflow-wrap: anywhere; }
+}
+@media print { html:not([data-ui="classic"]) .e5-head, html:not([data-ui="classic"]) .e5-bar { display: none !important; } }
+/* ---------- 2. Cartes sans cadre, un seul séparateur, titres sobres (pages du lot) ---------- */
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .card,
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .ui-card {
+  background: transparent !important; border: 0; border-radius: 0; box-shadow: none; padding: 0; transform: none; backdrop-filter: none;
+}
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .card::before { display: none; }
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .card:hover { transform: none; border-color: transparent; box-shadow: none; }
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .card + .card,
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .ui-card + .ui-card { margin-top: var(--sp-6, 32px); }
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .card h3,
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .ui-card__title {
+  border: 0; padding: 0; margin: 0 0 var(--sp-3, 12px); font-size: var(--fs-lg); font-weight: var(--fw-semi); letter-spacing: var(--ls-title); text-transform: none; color: var(--text);
+}
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .card h3 .svi { display: none; }
+html:not([data-ui="classic"]) :is(#p-attack, #p-twin, #p-leaks, #p-soar, #p-playbooks, #p-kpi, #p-interactions, #p-admin) .card h3 .tag {
+  background: transparent; border: 0; padding: 0; margin-left: 8px; color: var(--text-3); font-size: var(--fs-sm); font-weight: var(--fw-regular); letter-spacing: 0; text-transform: none;
+}
+/* ---------- 3. Rangées de chiffres des pages (tuiles d'origine, mises en chiffres maîtres) ---------- */
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) { display: flex; flex-wrap: wrap; row-gap: var(--sp-4, 16px); margin: 0 0 var(--sp-5, 24px); }
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi {
+  display: flex; flex-direction: column; gap: 2px; flex: 0 1 auto; min-width: 0; min-height: 0; padding: 0 28px; background: transparent !important;
+  border: 0 !important; border-left: var(--hairline) !important; border-radius: 0; box-shadow: none; transform: none;
+}
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi:first-child { padding-left: 0; border-left: 0 !important; }
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi::before { display: none; }
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi .val { order: 1; font-size: var(--fs-kpi); font-weight: var(--fw-semi); line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); }
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi .lab { order: 2; font-size: var(--fs-sm); font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-2); }
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi .lab .svi { display: none; }
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi .sub { display: none; }
+html:not([data-ui="classic"]) :is(#skpis, #leakSummary) .kpi .e5-trend { order: 3; }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--sp-4, 16px); }
+  html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi { padding: 0; border-left: 0 !important; }
+  html:not([data-ui="classic"]) :is(#skpis, #leakSummary, #twinWrap .grid.kpis) .kpi .val { font-size: var(--fs-3xl); }
+}
+/* ---------- 4. ATT&CK : matrice sobre, un seul accent, intensité par paliers ---------- */
+html:not([data-ui="classic"]) #atkMatrix { gap: var(--sp-3, 12px); padding-bottom: var(--sp-3, 12px); scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
+html:not([data-ui="classic"]) #atkMatrix .mcol { flex: 0 0 176px; gap: 2px; scroll-snap-align: start; }
+html:not([data-ui="classic"]) #atkMatrix .mhead {
+  background: transparent; border: 0; border-bottom: var(--hairline); border-radius: 0; padding: 0 2px 8px; margin-bottom: 4px;
+  text-align: left; font-size: var(--fs-sm); font-weight: var(--fw-semi); color: var(--text);
+}
+html:not([data-ui="classic"]) #atkMatrix .mhead span { display: inline; margin: 0 0 0 6px; font-weight: var(--fw-regular); color: var(--text-3); }
+html:not([data-ui="classic"]) #atkMatrix .mcell { border: 0; border-radius: var(--r-sm); padding: 7px 8px; box-shadow: none; background: transparent !important; transition: background var(--dur) var(--ease); }
+html:not([data-ui="classic"]) #atkMatrix .mcell:hover { transform: none; border: 0; box-shadow: none; background: var(--fill-1) !important; }
+html:not([data-ui="classic"]) #atkMatrix .mcell b { color: var(--text-2); font-weight: 500; opacity: 1; font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #atkMatrix .mcell em { color: var(--text-2); }
+html:not([data-ui="classic"]) #atkMatrix .mcell i { color: var(--text); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #atkMatrix .mcell.h0 b, html:not([data-ui="classic"]) #atkMatrix .mcell.h0 em { color: var(--text-3); }
+html:not([data-ui="classic"]) #atkMatrix .mcell.h1 { background: color-mix(in srgb, var(--accent) 8%, transparent) !important; }
+html:not([data-ui="classic"]) #atkMatrix .mcell.h2 { background: color-mix(in srgb, var(--accent) 16%, transparent) !important; }
+html:not([data-ui="classic"]) #atkMatrix .mcell.h3 { background: color-mix(in srgb, var(--accent) 26%, transparent) !important; }
+html:not([data-ui="classic"]) #atkMatrix .mcell.h4 { background: color-mix(in srgb, var(--accent) 38%, transparent) !important; box-shadow: none; }
+html:not([data-ui="classic"]) #atkMatrix .mcell.h1 b, html:not([data-ui="classic"]) #atkMatrix .mcell.h2 b, html:not([data-ui="classic"]) #atkMatrix .mcell.h3 b, html:not([data-ui="classic"]) #atkMatrix .mcell.h4 b { color: var(--accent); }
+html:not([data-ui="classic"]) #atkMatrix.e5-hide-idle .mcell[data-e5-idle="1"] { display: none; }
+html:not([data-ui="classic"]) #p-attack .mlegend { gap: var(--sp-4, 16px); margin-top: var(--sp-4, 16px); }
+html:not([data-ui="classic"]) #p-attack .mlegend .muted { display: none; }
+html:not([data-ui="classic"]) #p-attack .mlegend i { border-radius: 3px; border: 1px solid transparent !important; opacity: 1 !important; }
+html:not([data-ui="classic"]) #p-attack .mlegend span:nth-child(1) i { background: transparent !important; border: 1px dashed var(--bd2) !important; }
+html:not([data-ui="classic"]) #p-attack .mlegend span:nth-child(2) i { background: color-mix(in srgb, var(--accent) 12%, transparent) !important; }
+html:not([data-ui="classic"]) #p-attack .mlegend span:nth-child(3) i { background: color-mix(in srgb, var(--accent) 26%, transparent) !important; }
+html:not([data-ui="classic"]) #p-attack .mlegend span:nth-child(4) i { background: color-mix(in srgb, var(--accent) 40%, transparent) !important; }
+@media (max-width: 640px) {
+  /* liste par tactique : une ligne par technique (identifiant, nom, volume) */
+  html:not([data-ui="classic"]) #atkMatrix { display: block; overflow: visible; }
+  html:not([data-ui="classic"]) #atkMatrix .mcol { display: block; margin-bottom: var(--sp-5, 24px); }
+  html:not([data-ui="classic"]) #atkMatrix .mcell { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; padding: 9px 4px; border-radius: 0; border-bottom: var(--hairline); }
+  html:not([data-ui="classic"]) #atkMatrix .mcell em { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html:not([data-ui="classic"]) #atkMatrix .mcell i { float: none; }
+}
+/* ---------- 5. Chemins d'attaque, fuites : listes d'une ligne ---------- */
+html:not([data-ui="classic"]) #p-twin .twinfo { background: transparent; border: 0; padding: 0; }
+html:not([data-ui="classic"]) #p-twin .frow { border-left: 0; }
+html:not([data-ui="classic"]) #p-leaks .lsrc { display: flex; flex-wrap: wrap; gap: 6px; }
+html:not([data-ui="classic"]) #p-leaks .pchip, html:not([data-ui="classic"]) #p-soar .pchip { background: var(--fill-1); border: 0; color: var(--text-2); font-size: var(--fs-xs); }
+html:not([data-ui="classic"]) :is(#leakCats, #sactive, #shist, #sreq) .inc {
+  background: transparent !important; border: 0; border-left: 0 !important; border-bottom: var(--hairline); border-radius: 0; box-shadow: none; padding: 10px 0; transform: none;
+}
+html:not([data-ui="classic"]) :is(#leakCats, #sactive, #shist, #sreq) .inc:hover { background: var(--fill-1) !important; }
+html:not([data-ui="classic"]) :is(#leakCats, #shist, #sreq) .inc .top { flex-wrap: nowrap; gap: 10px; min-width: 0; }
+html:not([data-ui="classic"]) :is(#leakCats, #shist, #sreq) .inc .ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html:not([data-ui="classic"]) :is(#leakCats, #sactive, #shist, #sreq) .inc .meta { margin: 2px 0 0; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html:not([data-ui="classic"]) :is(#leakCats, #shist, #sreq) .inc .ts { white-space: nowrap; font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #leakCats .chip { background: var(--fill-1); border: 0; color: var(--text-2); }
+html:not([data-ui="classic"]) #leakCats .sev-critical .chip { color: var(--sev-critical); }
+html:not([data-ui="classic"]) #shist .inc .ttl { flex: 0 0 auto; white-space: nowrap; }
+html:not([data-ui="classic"]) #shist .inc .chip { background: var(--fill-1); border: 0; color: var(--text-2); }
+/* ---------- 6. Réponse : blocages actifs, une ligne par IP (qui, pourquoi, expire quand, action) ---------- */
+html:not([data-ui="classic"]) #p-soar #sactive > .inc {
+  display: grid; grid-template-columns: minmax(9.5em, auto) 2.8em minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 14px;
+}
+html:not([data-ui="classic"]) #p-soar #sactive > .inc .top { display: contents; }
+html:not([data-ui="classic"]) #p-soar #sactive > .inc .ttl { grid-column: 1; grid-row: 1; white-space: nowrap; font-weight: var(--fw-semi); }
+html:not([data-ui="classic"]) #p-soar #sactive > .inc .pchip { grid-column: 2; grid-row: 1; justify-self: start; }
+html:not([data-ui="classic"]) #p-soar #sactive > .inc .meta { grid-column: 3; grid-row: 1; margin: 0; }
+html:not([data-ui="classic"]) #p-soar #sactive > .inc .ts { grid-column: 4; grid-row: 1; margin: 0 !important; white-space: nowrap; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; font-family: inherit; font-size: var(--fs-sm); }
+html:not([data-ui="classic"]) #p-soar #sactive > .inc .e5-gl { grid-column: 5; grid-row: 1; white-space: nowrap; font-size: var(--fs-sm); }
+html:not([data-ui="classic"]) #p-soar #sactive > .inc button.iconbtn { grid-column: 6; grid-row: 1; margin: 0 !important; }
+html:not([data-ui="classic"]) #p-soar #sactive > .inc [id^="sub"] { grid-column: 1 / -1; grid-row: 2; }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 4px; column-gap: 10px; }
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc .ttl { grid-column: 1; grid-row: 1; }
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc .pchip { grid-column: 2; grid-row: 1; }
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc button.iconbtn { grid-column: 3; grid-row: 1; }
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc .ts { grid-column: 1 / 3; grid-row: 2; text-align: left; }
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc .meta { grid-column: 1 / 3; grid-row: 3; }
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc .e5-gl { grid-column: 3; grid-row: 3; }
+  html:not([data-ui="classic"]) #p-soar #sactive > .inc [id^="sub"] { grid-row: 4; }
+}
+html:not([data-ui="classic"]) #p-soar .grid.cols { gap: var(--sp-6, 32px); }
+/* ---------- 7. Playbooks ---------- */
+html:not([data-ui="classic"]) #p-playbooks #pbSearch { background: var(--fill-1); border: 0; border-radius: var(--r-sm); }
+html:not([data-ui="classic"]) #p-playbooks .pbgrp { border: 0; }
+html:not([data-ui="classic"]) #p-playbooks .pbtac { border: 0 !important; border-bottom: var(--hairline) !important; background: transparent !important; color: var(--text) !important; font-weight: var(--fw-semi); padding-left: 0; }
+html:not([data-ui="classic"]) #p-playbooks .pbcard { background: transparent; border: 0; border-bottom: var(--hairline); border-radius: 0; }
+html:not([data-ui="classic"]) #p-playbooks .pbhd .srcb { background: var(--fill-1); border: 0; color: var(--text-2); }
+html:not([data-ui="classic"]) #p-playbooks .pbsev { background: transparent; border: 0; padding: 0; }
+html:not([data-ui="classic"]) #p-playbooks .pbsev.low, html:not([data-ui="classic"]) #p-playbooks .pbsev.info { color: var(--text-3); }
+/* ---------- 8. Indicateurs : chiffres maîtres, tendance, tableaux allégés ---------- */
+html:not([data-ui="classic"]) #kpiRoot .kpi-bar { margin-bottom: var(--sp-4, 16px); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads { display: flex; flex-wrap: wrap; row-gap: var(--sp-4, 16px); margin: 0 0 var(--sp-5, 24px); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat {
+  flex: 0 1 auto; min-width: 0; padding: 0 28px; background: transparent !important; border: 0 !important; border-left: var(--hairline) !important; border-radius: 0; box-shadow: none;
+}
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat:first-child { padding-left: 0; border-left: 0 !important; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat::before { display: none; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat__value, html:not([data-ui="classic"]) #kpiRoot .kpi-heads .kpi-range__value { font-size: var(--fs-kpi); font-weight: var(--fw-semi); letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat__label { font-size: var(--fs-sm); font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-2); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat__sub, html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat__meta { display: none; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .kpi-range { gap: var(--sp-4, 16px); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-more { margin: 0 0 var(--sp-4, 16px); border: 0; border-bottom: var(--hairline); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary { cursor: pointer; padding: 12px 0; font-size: var(--fs-lg); font-weight: var(--fw-semi); list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary::-webkit-details-marker { display: none; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary .kpi-more__tag { color: var(--text-3); font-size: var(--fs-sm); font-weight: var(--fw-regular); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary::after { content: "+"; color: var(--text-3); font-weight: var(--fw-regular); margin-left: auto; padding-left: 12px; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-more[open] > summary::after { content: "−"; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-more > :not(summary) { margin-bottom: var(--sp-4, 16px); }
+html:not([data-ui="classic"]) #kpiRoot .ui-table th, html:not([data-ui="classic"]) #kpiRoot .ui-table td { font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #kpiRoot .ui-table { background: transparent; border: 0; }
+html:not([data-ui="classic"]) #kpiRoot .ui-table th { background: transparent; border-bottom: var(--hairline); font-size: var(--fs-xs); font-weight: 500; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+html:not([data-ui="classic"]) #kpiRoot .ui-table td { border-bottom: var(--hairline); }
+html:not([data-ui="classic"]) #kpiRoot .ui-table tbody tr:hover td { background: var(--fill-1); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-note, html:not([data-ui="classic"]) #kpiRoot .ui-table-caption { color: var(--text-3); font-size: var(--fs-sm); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-missing { background: transparent; border: 0; padding: 0; color: var(--text-2); margin: 0 0 var(--sp-4, 16px); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-gaps { color: var(--text-2); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-trendline { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--text-3); }
+html:not([data-ui="classic"]) #kpiRoot .kpi-trendline--bad { color: var(--sev-critical); }
+/* ---------- 9. Rapport : la feuille reste un document (fond blanc, impression inchangée) ---------- */
+@media screen {
+  html:not([data-ui="classic"]) #p-report .report { max-width: none; border-radius: var(--r-md, 12px); }
+  html:not([data-ui="classic"]) #p-report .rkpi > div { border: 0; border-left: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 0; text-align: left; padding: 4px 18px; }
+  html:not([data-ui="classic"]) #p-report .rkpi > div:first-child { border-left: 0; padding-left: 0; }
+  html:not([data-ui="classic"]) #p-report .rkpi b { font-variant-numeric: tabular-nums; }
+  html:not([data-ui="classic"]) #p-report .report table { font-variant-numeric: tabular-nums; }
+  html:not([data-ui="classic"]) #p-report .report td.num, html:not([data-ui="classic"]) #p-report .report th.num { text-align: right; }
+  html:not([data-ui="classic"]) #p-report .report .e5-trend { display: block; color: color-mix(in srgb, currentColor 72%, transparent); margin-top: 2px; }
+  html:not([data-ui="classic"]) #p-report .report .e5-trend--bad { color: color-mix(in srgb, var(--sev-critical) 55%, black); }
+  html:not([data-ui="classic"]) #p-report .report th { font-weight: 500; font-size: 11px; }
+}
+@media screen and (max-width: 640px) {
+  html:not([data-ui="classic"]) #p-report .report { padding: 18px; }
+  html:not([data-ui="classic"]) #p-report .rkpi { grid-template-columns: repeat(2, 1fr); row-gap: 14px; }
+  html:not([data-ui="classic"]) #p-report .rkpi > div:nth-child(odd) { border-left: 0; padding-left: 0; }
+  html:not([data-ui="classic"]) #p-report .report td { overflow-wrap: anywhere; }
+}
+/* ---------- 10. Administration et interactions : sections en lignes de réglage ---------- */
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tabs { border-bottom: var(--hairline); gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tab { border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); white-space: nowrap; }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tab:hover { background: var(--fill-1); color: var(--text); }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tab[aria-selected=true] { background: var(--fill-2); color: var(--text); }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-row {
+  display: flex; align-items: center; gap: var(--sp-4, 16px); padding: 12px 0; background: transparent; border: 0; border-bottom: var(--hairline); border-radius: 0;
+}
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-main { flex: 1 1 auto; min-width: 0; }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-meta {
+  margin-top: 2px; color: var(--text-3); font-size: var(--fs-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-actions { flex: none; display: flex; flex-wrap: wrap; gap: var(--sp-2, 8px); justify-content: flex-end; }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-field input, html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-field select, html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-field textarea { background: var(--fill-1); border: 0; }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-note { background: transparent; border: 0; border-left: 2px solid var(--sev-high); border-radius: 0; padding: 2px 0 2px 12px; }
+html:not([data-ui="classic"]) #p-admin .e5-head, html:not([data-ui="classic"]) #p-interactions .e5-head { margin-bottom: var(--sp-3, 12px); }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-row { flex-direction: column; align-items: stretch; gap: var(--sp-2, 8px); }
+  html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-actions { justify-content: flex-start; }
+}
+html:not([data-ui="classic"]) #kpiRoot .ui-table-caption { display: none; }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-pill:is(.ui-pill--ok, .ui-pill--info, .ui-pill--idle), html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-pill:not([class*="--"]) {
+  background: var(--fill-1); border-color: transparent; color: var(--text-2);
+}
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) #kpiRoot .kpi-heads { display: grid; grid-template-columns: minmax(0, 1fr); }
+  html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat { padding: 0; border-left: 0 !important; }
+  html:not([data-ui="classic"]) #kpiRoot .ui-grid--wide > * { flex-basis: 100%; }
+}html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-note .ui-pill { white-space: normal; max-width: 100%; }
