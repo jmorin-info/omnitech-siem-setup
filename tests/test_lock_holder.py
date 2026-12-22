@@ -115,3 +115,69 @@ def test_the_update_tool_chain_is_managed_code():
         assert updater.managed(path), path
     for path in ("deploye/sbin/oms-maj-siem", "manifeste-deploye.txt", "00-vars.env", "tools/ponctuel/x.sh"):
         assert not updater.managed(path), path
+
+# --- an empty or unreadable lock is reported, never removed (the lock is created before its pid is written) ---
+@pytest.mark.parametrize("content", ["", "not a pid", "-", "  \n"])
+def test_deploy_unlock_never_removes_a_lock_without_a_readable_pid(tmp_path, content):
+    deployer = make_deployer(tmp_path)
+    path = deployer.state / "deploy.lock"
+    path.write_text(content)
+    with pytest.raises(engine.DeployError, match="vide ou illisible.*rien n'est supprimé"):
+        deployer.unlock()
+    assert path.exists() and path.read_text() == content
+@pytest.mark.parametrize("content", ["", "not a pid"])
+def test_update_unlock_never_removes_a_lock_without_a_readable_pid(tmp_path, content):
+    source, state = tmp_path / "source", tmp_path / "state"
+    source.mkdir()
+    state.mkdir()
+    path = state / "update.lock"
+    path.write_text(content)
+    with pytest.raises(updater.UpdateError, match="empty or unreadable.*nothing removed"):
+        updater.main(["unlock", "--source", str(source), "--state-dir", str(state)])
+    assert path.exists()
+def test_deploy_unlock_removes_a_lock_once_its_pid_is_written_and_dead(tmp_path):
+    deployer = make_deployer(tmp_path)
+    path = deployer.state / "deploy.lock"
+    path.write_text("")
+    with pytest.raises(engine.DeployError):
+        deployer.unlock()
+    path.write_text(str(dead_pid()))  # the run that was starting died after writing its pid
+    assert deployer.unlock()["removed"] is True and not path.exists()
+def test_deploy_unlock_tolerates_a_lock_that_vanishes_during_the_check(tmp_path, monkeypatch):
+    deployer = make_deployer(tmp_path)
+    path = deployer.state / "deploy.lock"
+    path.write_text(str(dead_pid()))
+    real = engine.lock_holder
+    def vanishing(p):
+        result = real(p)
+        p.unlink()  # its owner finished between our read and our removal
+        return result
+    monkeypatch.setattr(engine, "lock_holder", vanishing)
+    result = deployer.unlock()
+    assert result["removed"] is False and "disparu" in result["reason"]
+def test_deploy_unlock_tolerates_an_empty_lock_that_vanishes_during_the_check(tmp_path, monkeypatch):
+    deployer = make_deployer(tmp_path)
+    path = deployer.state / "deploy.lock"
+    path.write_text("")
+    real = engine.lock_holder
+    def vanishing(p):
+        result = real(p)
+        p.unlink()
+        return result
+    monkeypatch.setattr(engine, "lock_holder", vanishing)
+    assert deployer.unlock() == {"removed": False, "reason": "aucun verrou"}
+def test_update_unlock_tolerates_a_lock_that_vanishes_during_the_check(tmp_path, monkeypatch, capsys):
+    source, state = tmp_path / "source", tmp_path / "state"
+    source.mkdir()
+    state.mkdir()
+    path = state / "update.lock"
+    path.write_text(str(dead_pid()))
+    real = updater.lock_holder
+    def vanishing(p):
+        result = real(p)
+        p.unlink()
+        return result
+    monkeypatch.setattr(updater, "lock_holder", vanishing)
+    assert updater.main(["unlock", "--source", str(source), "--state-dir", str(state)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["removed"] is False and "vanished" in result["reason"]

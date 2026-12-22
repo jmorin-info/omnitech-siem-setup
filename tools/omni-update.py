@@ -548,14 +548,20 @@ def main(argv=None):
             result = restore(source, state, args.transaction, interrupted=args.command == "recover")
     elif args.command == "unlock":
         path = state / "update.lock"
-        if not path.exists():
+        pid, alive = lock_holder(path) if path.exists() else (None, False)
+        if alive:
+            raise UpdateError("The lock belongs to running process %d; nothing removed" % pid)
+        if pid is None and path.exists():
+            raise UpdateError("The lock %s is empty or unreadable (a run may be writing it right now); nothing removed. "
+                              "Look again in a few seconds, then remove it by hand only if no update is running" % path)
+        if pid is None:  # no lock, or removed by its owner between the read and now
             result = {"removed": False, "reason": "no lock"}
         else:
-            pid, alive = lock_holder(path)
-            if alive:
-                raise UpdateError("The lock belongs to running process %d; nothing removed" % pid)
-            path.unlink()
-            result = {"removed": True, "pid": pid, "note": "check the latest transaction: recover it if it is still applying"}
+            try:
+                path.unlink()
+                result = {"removed": True, "pid": pid, "note": "check the latest transaction: recover it if it is still applying"}
+            except FileNotFoundError:  # already gone: nothing left to do
+                result = {"removed": False, "reason": "lock vanished meanwhile", "pid": pid}
     else:
         path = state / "update.lock"
         result = {"source_root": str(source), "source_head": resolve(source, "HEAD"), "update": read_json(state / "current.json"),

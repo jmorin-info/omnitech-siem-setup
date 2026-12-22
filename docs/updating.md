@@ -575,7 +575,9 @@ As a last resort, follow the full restore in [Backup and restore](backup-and-res
 - **Orphan lock.** After a crash, `omni-deploy` and `omni-update` refuse to start and now say whether the process that
   holds the lock is still running. When it is gone, read `omni-deploy.py history` (a transaction left `en_cours`
   needs its rollback), then run `omni-deploy.py unlock` or `omni-update.py unlock`. Both refuse to remove the lock of a
-  live process.
+  live process, and also a lock file that is empty or unreadable: the lock is created before its process id is written,
+  so such a file may belong to a run that is just starting. Look again a few seconds later; remove it by hand only when
+  no deploy or update is running.
 - **Argument typos on the shell robots.** `oms-maj-siem` and `oms-snap-siem` refuse any argument they do not know (exit
   code 2, nothing executed) and print their usage with `--help`. `--plan` is an alias of `--simuler`.
 - **Installers that embed a robot.** Some numbered installers carry their own copy of a robot that is also published
@@ -607,6 +609,7 @@ As a last resort, follow the full restore in [Backup and restore](backup-and-res
 | Stack upgrade `blocked` on cluster health | OpenSearch yellow (single node with replicas) | Set replicas to 0 for the affected indices, or wait for green |
 | `verification_failed` after a stack upgrade | Inputs or ingestion did not come back | Check `journalctl -u graylog-server`; decide on rollback |
 | `unlock` refuses: lock belongs to a running process | A deploy or update is genuinely in progress | Wait for it; never delete the lock file by hand |
+| `unlock` refuses: lock is empty or unreadable | A run is starting (the process id is written just after the file is created), or the file was damaged | Retry in a few seconds; if it stays empty and nothing runs, remove it by hand |
 | `oms-maj-siem` ends `ANNULE (prealables)` with a `[KO]` line | Not enough memory, `/var` space, or backup space for the pre-update backup | Free the space or add memory; thresholds `OMS_MAJ_MEM_MIN_MO`, `OMS_MAJ_VAR_MIN_MO`, `OMS_MAJ_SAUV_MIN_MO`, `OMS_MAJ_DISQUE_MAX_PCT` in `00-vars.env` |
 | `--layer os` reports the last real run older than 8 days | The host was off on Sunday morning | Start `oms-maj-siem.service` at a chosen time |
 

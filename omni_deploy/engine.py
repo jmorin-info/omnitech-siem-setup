@@ -121,6 +121,8 @@ def unit_name(target: str) -> str | None:
 def lock_holder(path: Path):
     """(pid, alive) of the process written in a lock file; (None, False) when the file has no readable pid.
 
+    (None, False) does NOT mean "orphan": the lock is created before its pid is written, so an empty file can belong to
+    a run that is starting. Callers must treat pid None as unknown and never remove such a lock (see unlock).
     A pid that exists but started after the lock file was written is a recycled pid (reboot), not the holder."""
     try:
         pid = int(path.read_text(encoding="utf-8").strip())
@@ -481,8 +483,17 @@ class Deployer:
         pid, alive = lock_holder(path)
         if alive:
             raise DeployError(f"le verrou appartient au processus {pid}, toujours actif : rien n'est supprimé")
+        if pid is None:
+            if not path.exists():  # removed by its owner between the read and now
+                return {"removed": False, "reason": "aucun verrou"}
+            raise DeployError(f"le verrou {path} est vide ou illisible (une exécution peut être en train de l'écrire) : "
+                              "rien n'est supprimé ; le relire dans quelques secondes, puis le supprimer à la main "
+                              "seulement si aucun omni-deploy ne tourne")
         interrupted = [e["id"] for e in self.history() if e["status"] == "en_cours"]
-        path.unlink()
+        try:
+            path.unlink()
+        except FileNotFoundError:  # already gone: nothing left to do
+            return {"removed": False, "reason": "verrou disparu entre-temps", "pid": pid}
         return {"removed": True, "pid": pid, "interrupted_transactions": interrupted}
     def tx_dir(self, transaction):
         if not isinstance(transaction, str) or not TRANSACTION_RE.fullmatch(transaction):
