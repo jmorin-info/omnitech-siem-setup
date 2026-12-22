@@ -533,11 +533,20 @@ function renderTimeline(w,d){const items=(d&&d.items)||[];if(!w)return;if(!items
 function renderSentinelPosture(d){const c=$("#sentinelCard"),b=$("#sentinelBody");if(!c||!b||!d||d.error)return;
   const EN=LANG==="en";const jx=d.jewel_exposure||[];const minh=jx.length?jx[0].min_hops:null;
   const spof=(d.single_points_of_failure||[]).length;const chk=(d.chokepoints||[]).length;
-  const tile=(v,l,col)=>'<div class="kpi '+(col||'cy')+'"><div class="lab">'+l+'</div><div class="val mono">'+v+'</div></div>';
-  b.innerHTML=tile(jx.length,(EN?"jewels exposed":"joyaux exposés"),jx.length?'red':'cy')
-    +tile(minh==null?'—':'≤'+minh,(EN?"hops to nearest":"sauts au + proche"),(minh!=null&&minh<=3)?'red':'amb')
-    +tile(chk,(EN?"chokepoints":"chokepoints"),'amb')
-    +tile(spof,(EN?"single points":"points uniques"),spof?'red':'cy');
+  /* 22/12/2026 : libellés en toutes lettres, avec une phrase d'explication (le « ≤2 » disait « au plus 2 sauts » sans le dire) */
+  const tile=(v,l,col,sub,tip)=>'<div class="kpi '+(col||'cy')+'" title="'+esc(tip)+'"><div class="lab">'+l+'</div><div class="val mono">'+v+'</div><div class="sub">'+esc(sub)+'</div></div>';
+  b.innerHTML=tile(jx.length,(EN?"Crown jewels exposed":"Joyaux exposés"),jx.length?'red':'cy',
+      EN?"critical systems reachable from a compromised workstation":"systèmes critiques atteignables depuis un poste compromis",
+      EN?"Crown jewels (domain controllers, PKI, backup…) that an attacker could reach.":"Joyaux (contrôleurs de domaine, PKI, sauvegarde…) qu'un attaquant pourrait atteindre.")
+    +tile(minh==null?'—':'≤'+minh,(EN?"Hops to the nearest jewel":"Sauts jusqu'au joyau le plus proche"),(minh!=null&&minh<=3)?'red':'amb',
+      minh==null?(EN?"no jewel reachable":"aucun joyau atteignable"):(EN?"at most "+minh+" hop(s) from a foothold":"au plus "+minh+" saut(s) depuis un poste d'entrée"),
+      EN?"Fewest steps an attacker needs from a first foothold to a crown jewel (the lower, the more urgent).":"Nombre minimal d'étapes entre un premier poste compromis et un joyau (plus il est bas, plus c'est urgent).")
+    +tile(chk,(EN?"Chokepoints":"Points de passage"),'amb',
+      EN?"nodes many attack paths go through":"nœuds où passent de nombreux chemins d'attaque",
+      EN?"Chokepoints: securing them cuts the most attack paths.":"Points de passage obligés : les sécuriser coupe le plus de chemins d'attaque.")
+    +tile(spof,(EN?"Single points of failure":"Points uniques"),spof?'red':'cy',
+      EN?"one account or host the whole path depends on":"un seul compte ou poste dont dépend tout un chemin",
+      EN?"Single points of failure on attack paths.":"Points uniques de défaillance sur les chemins d'attaque.");
   c.style.display="block";}
 function renderUnavailable(which){
   const label=LANG==="en"?"Data unavailable":"Données indisponibles";
@@ -640,7 +649,9 @@ function ovScopeBar(){
   const E=LANG==="en",sc=window.socScope;
   const opts=[["behavior",E?"Behaviour":"Comportement"],["ti",E?"Threat intelligence":"Renseignement"],["all",E?"All":"Toutes"]];
   const html='<span class="ov-scope__lab">'+(E?"Detections shown below:":"Détections affichées ci-dessous :")+'</span><span class="ui-seg" role="group" aria-label="'+(E?"Scope":"Portée")+'">'+
-    opts.map(o=>'<button type="button" aria-pressed="'+(sc===o[0])+'" data-onclick="setScope(\''+o[0]+'\')">'+o[1]+'</button>').join("")+'</span>';
+    opts.map(o=>'<button type="button" aria-pressed="'+(sc===o[0])+'" data-onclick="setScope(\''+o[0]+'\')">'+o[1]+'</button>').join("")+'</span>'
+    /* 22/12/2026 : les périodes sont dites en clair (indicateurs et courbe : 24 h ; classements : 7 j) */
+    +'<span class="ov-scope__note">'+(E?"Indicators and curve: last 24 h. Rankings below: last 7 days.":"Indicateurs et courbe : dernières 24 h. Classements en dessous : 7 derniers jours.")+'</span>';
   if(bar.getAttribute("data-sig")!==sc+LANG){bar.innerHTML=html;bar.setAttribute("data-sig",sc+LANG);}
 }
 function setScope(s){
@@ -716,9 +727,20 @@ function ovOpen(id,i){const o=OVROWS[id];if(!o||!o.rows[i])return;const k=o.rows
   if(id==="cTac")return socGo("detections",{tactic:k,kind:kind,w:7});
   if(id==="cDet")return socGo("detections",{tag:k,kind:kind,w:7});
   if(id==="cSrc")return socGo("detections",{source:k,kind:"all",w:7});}
-function renderTac(d){ovBars("cTac",d,"det",LANG==="en"?"ATT&CK tactics":"Tactiques ATT&CK");}
+/* 22/12/2026 : quand la première tactique a exactement le total de la première détection, on dit pourquoi (une détection compte dans la tactique de sa technique) */
+function ovNotes(){
+  const tac=OVROWS.cTac,det=OVROWS.cDet,box=document.querySelector('[data-box="cTac"]');if(!box)return;
+  const old=box.querySelector(".ov-note");if(old)old.remove();
+  if(!tac||!det||!tac.rows.length||!det.rows.length)return;
+  const t=tac.rows[0],d=det.rows[0];if(!t.n||t.n!==d.n)return;
+  const E=LANG==="en",n=(t.n||0).toLocaleString("fr");
+  const p=document.createElement("p");p.className="ov-note muted";
+  p.textContent=E?"“"+nice(t.k)+"” ("+n+") equals “"+nice(d.k)+"” ("+n+"): these are the same detections, each counted under the tactic of its technique; it is not double counting."
+    :"« "+nice(t.k)+" » ("+n+") est égal à « "+nice(d.k)+" » ("+n+") : ce sont les mêmes détections, chacune comptée dans la tactique de sa technique ; ce n'est pas un double comptage.";
+  box.appendChild(p);}
+function renderTac(d){ovBars("cTac",d,"det",LANG==="en"?"ATT&CK tactics":"Tactiques ATT&CK");ovNotes();}
 function renderSrc(d){ovBars("cSrc",d,"logs",LANG==="en"?"Log volume by source":"Volume de journaux par source");}
-function renderDet(d){ovBars("cDet",d,"det",LANG==="en"?"Most frequent detections":"Détections les plus fréquentes");}
+function renderDet(d){ovBars("cDet",d,"det",LANG==="en"?"Most frequent detections":"Détections les plus fréquentes");ovNotes();}
 let cy=null,GRAPH=null;
 const GCFG={name:"cose",animate:false,padding:36,nodeRepulsion:22000,idealEdgeLength:120,nodeOverlap:24,gravity:.6,componentSpacing:90};
 function renderGraph(d){GRAPH=d||{nodes:[],edges:[]};buildGraph();}
@@ -1666,15 +1688,42 @@ function renderDetRows(){
   const SEV={critical:"CRIT",high:E?"HIGH":"HAUT",medium:E?"MED":"MOY",low:E?"LOW":"BAS"};
   feed.innerHTML=DETV.length?DETV.map((x,i)=>{const c=detSevOf(x);const who=((x.entity||"")+"").split("\\").pop();
     const dt=detTime(x.ts),clock=dt?dt.toLocaleTimeString(E?"en-GB":"fr-FR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
-    const msg=(x.msg||"").toString().replace(/\s+/g," ").trim();
+    const msg=detSummary(x);
     return `<div class="inc sev-${c}" role="button" tabindex="0" data-onclick="openDet(${i})" data-onkeydown="detKey(event,${i})" style="cursor:pointer"><div class="top">
-      <span class="ui-sev ui-sev--${c}">${SEV[c]||esc((c||"").toUpperCase())}</span>
+      <span class="ui-sev ui-sev--${c}" title="${esc(detSevWhy(x,c))}">${SEV[c]||esc((c||"").toUpperCase())}</span>
       <span class="chip">${esc((x.source||"").toUpperCase())}</span>
       <span class="ttl">${nice(x.tag)}</span>${x.score?`<span class="mono det-score" title="${E?"Risk score (0 to 100) computed by the SIEM":"Score de risque (0 à 100) calculé par le SIEM"}">${E?"score":"score"} ${x.score}</span>`:""}<span class="ts" title="${esc(dt?dt.toISOString().replace("T"," ").slice(0,19)+" UTC":"")}">${esc(socTime(x.ts))} · ${ago(x.ts)}</span></div>
-      <div class="meta">${esc(x.tech||"")}${x.tactic?" · "+esc(x.tactic):""}${who?" · "+esc(who):""}${x.entity?`<a class="dgbtn" data-onclick="event.stopPropagation();markFP(${i})" title="${E?"Mark false positive — mute non-critical mail (critical stays)":"Marquer faux positif — sourdine du mail non-critique (le critique reste)"}">${E?"False positive":"Faux positif"}</a>`:""}</div>
+      <div class="meta">${[x.tech,x.tactic,who].filter(Boolean).map(esc).join(" · ")}${x.entity?`<button type="button" class="ui-btn ui-btn--sm dgbtn" data-onclick="event.stopPropagation();markFP(${i})" title="${E?"Mute the non-critical mail of this detection for this entity (critical alerts stay)":"Mettre en sourdine le mail non critique de cette détection pour cette entité (les alertes critiques restent)"}">${E?"Mark as false positive":"Marquer comme faux positif"}</button>`:""}</div>
       ${msg?`<div class="det-msg">${esc(msg.length>220?msg.slice(0,220)+"…":msg)}</div>`:""}</div>`;}).join(""):'<div class="empty">'+t("empty_det")+'</div>';}
+/* 22/12/2026 : résumé lisible d'une détection, tiré des champs du message (processus, commande, compte, poste) ; le message brut reste dans le tiroir */
+function detSummary(x){const E=LANG==="en",f=x.fields||{};
+  const m=(x.msg||"").toString().replace(/\s+/g," ").trim();if(!m&&!f.process_name&&!f.host)return "";
+  const kv=k=>{const r=new RegExp("(?:^|\\s)"+k+":\\s+(.*?)(?=\\s+[A-Z][A-Za-z]{2,}:\\s|$)").exec(m);const v=r?r[1].trim():"";return v==="-"?"":v;};
+  const base=p=>String(p||"").split(/[\\/]/).pop();
+  const cut=(s,n)=>s.length>n?s.slice(0,n-1)+"…":s;
+  const host=f.host||kv("Computer")||"";
+  const parts=[];
+  let s=/^sudo:\s*(\S+)\s*:.*?USER=(\S+)\s*;\s*COMMAND=(.*)$/.exec(m);
+  if(!s)s=/\bsudo\b.*?(\S+)\s*:.*?USER=(\S+)\s*;\s*COMMAND=(.*)$/.exec(m);
+  if(s){parts.push((E?"sudo as ":"sudo en tant que ")+s[2]);parts.push((E?"command: ":"commande : ")+cut(s[3].trim(),90));parts.push((E?"account: ":"compte : ")+s[1]);}
+  else{
+    const img=kv("Image")||f.process_name||"";
+    if(img)parts.push((E?"process: ":"processus : ")+base(img));
+    const cl=kv("CommandLine");
+    if(cl){let a=cl;const first=a.match(/^"[^"]*"|^\S+/);if(first&&base(first[0].replace(/"/g,""))===base(img))a=a.slice(first[0].length).trim();if(a)parts.push((E?"arguments: ":"arguments : ")+cut(a,80));}
+    const u=kv("User");if(u)parts.push((E?"account: ":"compte : ")+u);
+    const pi=kv("ParentImage");if(pi&&img)parts.push((E?"started by ":"lancé par ")+base(pi));
+  }
+  if(!parts.length){const g=m.replace(/\b(RuleName|UtcTime|ProcessGuid|LogonGuid|LogonId|ProcessId|TerminalSessionId):\s*\S+\s*/g,"");return cut(g,160);}
+  if(host)parts.push((E?"host: ":"poste : ")+host);
+  return parts.join(" · ");}
+/* 22/12/2026 : pourquoi cette gravité, d'après ce que l'API fournit (score calculé, sinon priorité de la règle) */
+function detSevWhy(x,c){const E=LANG==="en",lab={critical:E?"Critical":"Critique",high:E?"High":"Élevée",medium:E?"Medium":"Moyenne",low:E?"Low":"Faible",info:"Info"}[c]||c;
+  if(x.sev)return lab+" — "+(E?"severity computed by the SIEM from its risk score":"gravité calculée par le SIEM à partir de son score de risque")+(x.score?(E?" (score ":" (score ")+x.score+"/100)":"");
+  return lab+" — "+(E?"taken from the priority of the rule that raised it":"reprise de la priorité de la règle qui l'a levée")+(x.priority?" ("+x.priority+")":"")+(x.score?(E?" · score ":" · score ")+x.score+"/100":"");}
 function detMore(){loadDetections(true);}
-function detKey(ev,i){if(ev&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();openDet(i);}}
+function detKey(ev,i){if(ev&&ev.target&&ev.target.closest&&ev.target.closest(".dgbtn"))return;   /* le bouton « faux positif » garde ses propres touches */
+  if(ev&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();openDet(i);}}
 function markFP(i){var EN=LANG==="en";var x=DETV[i];if(!x||!x.entity){toastInfo(EN?"No entity to mute.":"Pas d'entité.");return;}
   var who=((x.entity||"")+"").split("\\").pop();var det=nice(x.tag||"")||(EN?"this detection":"cette détection");
   const lead=EN?"Only this detection's mail is muted for 30 days. Critical and kill-chain alerts are never touched.":"Seul le mail de cette détection est mis en sourdine pendant 30 jours. Les alertes critiques et de chaîne d'attaque ne sont jamais touchées.";
@@ -1750,7 +1799,7 @@ function detDrawer(x){DRAWDET=x;
   const kv=(k,v)=>v?`<dt>${k}</dt><dd>${v}</dd>`:"";
   const when=dt?esc(dt.toLocaleString(loc,{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",timeZoneName:"short"}))+`<div class="muted">UTC : ${esc(x.ts||"")} · ${ago(x.ts)}</div>`:esc(x.ts||"");
   const summary=`<dl class="ui-kv">
-    ${kv(E?"Severity":"Gravité",`<span class="ui-sev ui-sev--${c}">${SEV[c]||esc(c)}</span>`+(x.score?` <span class="mono">${E?"score":"score"} ${esc(String(x.score))}</span>`:""))}
+    ${kv(E?"Severity":"Gravité",`<span class="ui-sev ui-sev--${c}">${SEV[c]||esc(c)}</span>`+(x.score?` <span class="mono">${E?"score":"score"} ${esc(String(x.score))}</span>`:"")+`<div class="muted">${esc(detSevWhy(x,c))}</div>`)}
     ${kv(E?"Time":"Heure",when)}
     ${kv("Source",esc(x.source||""))}
     ${kv(E?"Entity":"Entité",x.entity?`<a href="#" data-onclick="event.preventDefault();detEntity()">${esc(who)}</a>`:"")}

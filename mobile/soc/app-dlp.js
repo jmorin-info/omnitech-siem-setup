@@ -168,6 +168,10 @@
     if (d) s.title = d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
     return s;
   }
+  /* 22/12/2026 : heure locale (HH:MM:SS) à laquelle un chiffre ou une liste a été calculé */
+  function clockOf(ms) {
+    try { return new Date(ms || Date.now()).toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }); } catch (e) { return "–"; }
+  }
   function ago(min) {
     if (min === null || min === undefined) return "–";
     if (min < 90) return min + " min";
@@ -469,6 +473,7 @@
       b.textContent = "";
       if (r.status === 403) { b.appendChild(msgCard(r.data.message || T("Accès refusé.", "Access denied."))); return; }
       if (r.status >= 400 || r.data.available === false) { b.appendChild(unavailable(load)); return; }
+      r.data.__at = Date.now();
       S.redraw = function () { var bb = body(); if (!bb) return; bb.textContent = ""; fn(bb, r.data); };
       S.redraw();
     });
@@ -512,14 +517,20 @@
     g.appendChild(stat(T("Adresses non attribuées", "Unattributed addresses"), num(d.addresses_unattributed), T("adresse, poste ou compte d'application seul", "address, device or application account only"), "empty",
       T("Activité vue seulement par son adresse réseau (sans connexion ouverte sur le poste) : elle n'est jamais comptée comme une personne.", "Activity seen only by its network address (no sign-in on the device): never counted as a person."), period));
     b.appendChild(g);
+    b.appendChild(mutedNote(T("Chiffres calculés à ", "Figures calculated at ") + clockOf(d.__at) + T(" (heure locale). La liste des signaux est calculée à part, à son ouverture : les totaux peuvent différer de quelques unités si de nouveaux signaux arrivent entre les deux calculs.",
+      " (local time). The signal list is calculated separately, when opened: totals can differ by a few units if new signals arrive between the two calculations.")));
     var go = el("div", "ui-btn-row"), bs = el("button", "ui-btn ui-btn--primary", T("Ouvrir les signaux par priorité", "Open signals by priority")); bs.type = "button";
     bs.addEventListener("click", function () { S.view = "signals"; load(); });
     go.appendChild(bs);
     /* 21/12/2026 : accès direct aux signaux avec noms, fichiers et destinations (la garde et le motif de la vue « Signaux » restent inchangés) */
     if ((S.status || {}).can_investigate) {
-      var bw = el("button", "ui-btn", T("Signaux à regarder : noms, fichiers, destinations", "Signals worth a look: names, files, destinations")); bw.type = "button";
-      bw.title = T("Ouvre la liste nominative filtrée sur « À regarder » ; le motif de consultation est demandé et journalisé.", "Opens the named list filtered on \"Worth a look\"; the reason for the lookup is requested and logged.");
-      bw.addEventListener("click", function () { S.nv.signals.priority = "a_regarder"; S.nv.signals.page = 1; S.view = "signals"; load(); });
+      /* 22/12/2026 : sans signal « À regarder », le bouton ne promet plus rien : libellé neutre, liste non filtrée */
+      var nWatch = Number(pr.a_regarder || 0);
+      var bw = el("button", "ui-btn", nWatch ? T("Signaux à regarder (" + num(nWatch) + ") : noms, fichiers, destinations", "Signals worth a look (" + num(nWatch) + "): names, files, destinations")
+        : T("Voir les signaux avec noms, fichiers et destinations", "See signals with names, files and destinations")); bw.type = "button";
+      bw.title = nWatch ? T("Ouvre la liste nominative filtrée sur « À regarder » ; le motif de consultation est demandé et journalisé.", "Opens the named list filtered on \"Worth a look\"; the reason for the lookup is requested and logged.")
+        : T("Aucun signal « À regarder » sur la période : ouvre la liste nominative de tous les signaux ; le motif de consultation est demandé et journalisé.", "No \"Worth a look\" signal over the period: opens the named list of all signals; the reason for the lookup is requested and logged.");
+      bw.addEventListener("click", function () { S.nv.signals.priority = nWatch ? "a_regarder" : "all"; S.nv.signals.page = 1; S.view = "signals"; load(); });
       go.appendChild(bw);
     } else go.appendChild(mutedNote(T("Les noms et les chemins de fichiers sont réservés aux analystes désignés et aux administrateurs.", "Names and file paths are reserved for designated analysts and administrators.")));
     b.appendChild(go);
@@ -680,6 +691,7 @@
         go.removeAttribute("aria-busy"); go.disabled = false;
         if (r.status >= 400 || r.data.available === false) { err.textContent = ""; err.appendChild(note((r.data.message || T("Consultation impossible.", "Lookup impossible.")) + (r.status >= 500 ? " " + T("Aucune donnée n'est affichée.", "No data is shown.") : ""), "danger")); return; }
         S.inv.last = { kind: "named", subject: view, view: view, at: Date.now() };
+        r.data.__at = Date.now();
         S.nres[view] = r.data;
         rc.motif.value = "";
         armExpiry();
@@ -703,6 +715,7 @@
         if (r.cancelled) { out.appendChild(cancelledBox(T("la page ou le filtre demandé", "the requested page or filter"), function () { refreshNamed(view); })); return; }
         out.appendChild(stateBox("error", T("Consultation impossible", "Lookup impossible"), r.data.message || "", r.status >= 500 ? function () { refreshNamed(view); } : null)); return;
       }
+      r.data.__at = Date.now();
       S.nres[view] = r.data;
       fillNamedOut(out, view);
     }).catch(function (e) { if (e === "auth" || rs !== S.inv.seq) return; out.textContent = ""; out.appendChild(unavailable(function () { refreshNamed(view); })); });
@@ -814,8 +827,11 @@
   function renderSignals(out, res) {
     var cap = el("p", "ui-table-caption");
     cap.textContent = num(res.total) + T(" signaux", " signals") + " · " + T("page ", "page ") + res.page + "/" + res.pages + " · " + res.days + T(" jours", " days") +
-      (res.capped ? " · " + T("top ", "top ") + num(res.scanned) + T(" sur ", " of ") + num(res.matching_period) : "") + " · " + T("triés par priorité calculée, puis fichier ou sensibilité connus, puis date", "sorted by calculated priority, then known file or sensitivity, then date");
+      (res.capped ? " · " + T("top ", "top ") + num(res.scanned) + T(" sur ", " of ") + num(res.matching_period) : "") + " · " + T("calculé à ", "calculated at ") + clockOf(res.__at);
     out.appendChild(cap);
+    /* 22/12/2026 : le tri dit en clair, car un signal plus ancien peut figurer avant un plus récent */
+    out.appendChild(mutedNote(T("Tri : d'abord la priorité calculée (À regarder, puis Normale, puis Information), ensuite les signaux dont le fichier ou la sensibilité sont connus, enfin la date, la plus récente en premier. Un signal plus ancien peut donc passer avant un signal plus récent de priorité inférieure.",
+      "Sort order: calculated priority first (Worth a look, then Normal, then Information), then signals with a known file or sensitivity, then date, most recent first. An older signal can therefore appear before a more recent one of lower priority.")));
     var rows = res.rows || [];
     // sept colonnes : priorité et heure ensemble, règle (titre puis code), puis les colonnes secondaires étroites ; la destination reste visible à 1440 px
     var t = table([T("Priorité et heure", "Priority and time"), T("Règle", "Rule"), T("Personne", "Person"), T("Fichier", "File"), T("Sensibilité", "Sensitivity"), T("Destination ou destinataire", "Destination or recipient"), T("Confiance", "Confidence")],

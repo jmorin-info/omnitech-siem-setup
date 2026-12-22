@@ -102,3 +102,11 @@ h4.adm-key { margin: var(--sp-5) 0 var(--sp-2); color: var(--text-2); font-weigh
 .ix-list { display: grid; gap: var(--sp-2); }
 .ix-draft { margin: 0 0 var(--sp-3); }
 .ix-draft-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+/* 22/12/2026 : les notifications passent au-dessus du tiroir et à côté de lui (pas dessus) sur grand écran */
+@media (min-width: 900px) {
+  body:has(.ui-drawer:not([hidden])) #toasts { right: calc(min(840px, 100vw) + var(--sp-4)); }
+}
+@media (max-width: 899px) {
+  body:has(.ui-drawer:not([hidden])) #toasts { top: auto; bottom: calc(var(--sp-4) + 64px); right: var(--sp-3); left: var(--sp-3); max-width: none; align-items: stretch; }
+  body:has(.ui-drawer:not([hidden])) #toasts .toast { width: auto; max-width: none; }
+}

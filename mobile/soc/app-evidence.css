@@ -9,3 +9,8 @@
 .evidence-links .ui-btn{max-width:100%;white-space:normal;text-align:left;text-decoration:none;overflow-wrap:anywhere}
 .evidence-pivot{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .evidence-open{margin-top:var(--sp-2)}
+/* 22/12/2026 : pastille d'entité = un mot pour le type, puis la valeur (le type n'est plus répété) */
+.evidence-pivot{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-1) var(--sp-2)}
+.evidence-pivot__kind{color:var(--text-3);font-size:var(--fs-xs);font-weight:var(--fw-semi);text-transform:uppercase;letter-spacing:.04em}
+.evidence-pivot__value{color:var(--text);font-family:var(--font-mono);font-size:var(--fs-sm)}
+.evidence-pivot__role{color:var(--text-3);font-size:var(--fs-xs)}

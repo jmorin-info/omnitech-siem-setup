@@ -350,3 +350,35 @@ def test_slow_reading_is_served_from_memory_while_it_refreshes(api):
     time.sleep(0.6)
     assert reading() == {"n": 2}
 
+def test_health_names_the_failed_robots(api, monkeypatch):
+    """The health page must say which robot is down, not only how many (22/12/2026)."""
+    spec = importlib.util.spec_from_file_location("failed_robots_api", api.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    def fake_search(index, body, *args, **kwargs):
+        text = json.dumps(body)
+        if '"summary"' in text:
+            return {"hits": {"total": {"value": 1}, "hits": [{"_source": {"health_ok": 16, "health_fail": 2, "health_total": 18}}]}}
+        if "job_fail" in text:
+            return {"hits": {"total": {"value": 3}, "hits": [
+                {"_source": {"health_job": "robot-a.service", "health_reason": "last result=failed"}},
+                {"_source": {"health_job": "robot-a.service", "health_reason": "older duplicate"}},
+                {"_source": {"health_job": "robot-b.service", "health_reason": "not run for 90 min"}}]}}
+        aggs = {name: ({"value": 0} if name in ("tot", "nsrc") else {"buckets": []}) for name in body.get("aggs", {})}
+        return {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": aggs}
+    monkeypatch.setattr(fresh, "os_search", fake_search)
+    robots = fresh.get_health()["robots"]
+    assert robots["health_fail"] == 2
+    assert [item["job"] for item in robots["failed"]] == ["robot-a.service", "robot-b.service"]
+    assert robots["failed"][0]["reason"] == "last result=failed"
+def test_health_without_failed_robot_has_empty_failed_list(api, monkeypatch):
+    spec = importlib.util.spec_from_file_location("no_failed_robots_api", api.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    def fake_search(index, body, *args, **kwargs):
+        if '"summary"' in json.dumps(body):
+            return {"hits": {"total": {"value": 1}, "hits": [{"_source": {"health_ok": 18, "health_fail": 0, "health_total": 18}}]}}
+        aggs = {name: ({"value": 0} if name in ("tot", "nsrc") else {"buckets": []}) for name in body.get("aggs", {})}
+        return {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": aggs}
+    monkeypatch.setattr(fresh, "os_search", fake_search)
+    assert fresh.get_health()["robots"]["failed"] == []

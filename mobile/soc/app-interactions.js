@@ -87,7 +87,8 @@
     return fetch(API + path, { credentials: "same-origin", headers: { Accept: "application/json" }, signal: ctl ? ctl.signal : undefined }).then(function (r) {
       clearTimeout(timer);
       if (r.status === 401) throw new Error("auth");
-      return r.json().then(function (d) { if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status)); return d; });
+      return r.json().then(function (d) { if (!r.ok) { var er = new Error((d && d.error) || ("HTTP " + r.status)); er.status = r.status; throw er; } return d; },
+        function (err) { if (!r.ok) { var er2 = new Error("HTTP " + r.status); er2.status = r.status; throw er2; } throw err; });
     }, function (e) { clearTimeout(timer); throw (e && e.name === "AbortError" ? new Error("timeout") : e); });
   }
   function post(path, body) {
@@ -580,11 +581,17 @@
   };
 
   /* ------------------------------------------------------------ démarrage */
+  /* 22/12/2026 : quand le service de réponse est absent (404), on ne le réinterroge pas avant 10 minutes (un seul essai, puis le silence). */
+  var ABSENT_KEY = "soc_ix_absent", ABSENT_MS = 600000;
+  function absentRecently() { try { var t = +sessionStorage.getItem(ABSENT_KEY); return !!t && Date.now() - t < ABSENT_MS; } catch (e) { return false; } }
+  function markAbsent() { try { sessionStorage.setItem(ABSENT_KEY, String(Date.now())); } catch (e) { /* stockage indisponible */ } }
   function init() {
+    if (absentRecently()) return;
     get("/etat").then(function (e) {
+      try { sessionStorage.removeItem(ABSENT_KEY); } catch (x) { /* ignoré */ }
       S.etat = e; ensurePage(); badge();
       return get("/catalogue").then(function (c) { S.cat = c; });
-    }).catch(function () { /* service absent ou non connecté : pas de page */ });
+    }).catch(function (e) { if (e && e.status === 404) markAbsent(); /* service absent ou non connecté : pas de page */ });
   }
   var appEl = q("#app");
   function started() { return appEl && appEl.style.display === "grid"; }
