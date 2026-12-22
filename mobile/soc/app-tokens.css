@@ -435,8 +435,9 @@ html[data-theme=light] {
 /* ===================================================================== */
 /* Jetons propres à la direction « Apple / cybersécurité ». Les noms de palette historiques (--bg, --card, --fg…)
  * sont redéfinis dans app-epure.css, chargée en dernier, parce que leurs valeurs d'origine doivent rester égales à
- * APPEARANCE_DEFAULTS de l'API tant que la direction n'est pas validée (voir Proposition.md, question 4). */
-:root {
+ * APPEARANCE_DEFAULTS de l'API tant que la direction n'est pas validée (voir Proposition.md, question 4).
+ * 22/12/2026 (lot E1) : chaque règle est préfixée par :not([data-ui="classic"]) : l'« Affichage classique » (app-theme.js) les neutralise. */
+:root:not([data-ui="classic"]) {
   --r-sm: 8px; --r-md: 12px; --r-lg: 18px;           /* coins réguliers : 8 (contrôle), 12 (carte), 18 (tiroir, fenêtre) */
   --sh-1: none;                                       /* plus d'ombre sur les cartes : la hiérarchie vient de l'espace */
   --sh-2: 0 10px 30px -12px #0008;
@@ -447,7 +448,7 @@ html[data-theme=light] {
   --ease: cubic-bezier(.22, .8, .24, 1); --dur: 160ms;                     /* un seul mouvement : fondu de 160 ms */
   --fw-title: 650; --ls-title: -.022em;                                    /* titres : graisse 650, interlettrage serré */
 }
-html[data-theme=light] {
+html[data-theme=light]:not([data-ui="classic"]) {
   --sh-2: 0 10px 30px -14px #1b2a4430;
   --sh-3: 0 28px 70px -24px #1b2a4440;
 }
