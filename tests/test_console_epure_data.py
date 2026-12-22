@@ -162,3 +162,26 @@ def test_oldest_todo_is_empty_when_nothing_is_open_or_silent(api, monkeypatch):
     monkeypatch.setattr(api, "get_case_groups", lambda days=None: {"groups": [], "window_days": 14, "truncated": False})
     _fake_search(monkeypatch, api, lambda body: {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {"n": {"value": 0}, "top": {"buckets": []}}})
     assert api._oldest_todo() == {"incidents": None, "silent_hosts": None}
+
+
+def _ops(api, monkeypatch, failed_units):
+    def run(args, *a, **k):
+        if args[:2] == ["systemctl", "--failed"]:
+            return "".join(f"{u} loaded failed failed x\n" for u in failed_units)
+        return ""
+    api._CACHE.clear()   # get_siem_ops est mémorisé 60 s
+    monkeypatch.setattr(api, "_run", run)
+    monkeypatch.setattr(api, "_readf", lambda *a, **k: "")
+    return {i["k"]: i for i in api.get_siem_ops()["items"]}
+
+
+def test_failed_services_value_is_never_a_bare_number(api, monkeypatch):
+    """Cause de « 01/02/2001 00:00:00 » : la valeur « 2 » passait par le lecteur de dates de la console, et le navigateur
+    lit « 2 » comme le 1er février 2001. Un nombre nu (« 2 », « 0 ») est donc interdit ; le nombre exact est dans count."""
+    for units in (["a.service", "b.service"], ["a.service"], []):
+        item = _ops(api, monkeypatch, units)["failed"]
+        assert not re.fullmatch(r"\d+", item["value"]), item["value"]
+        assert item["count"] == len(units)
+    assert _ops(api, monkeypatch, ["a.service", "b.service"])["failed"]["value"] == "2 unités"
+    assert _ops(api, monkeypatch, ["a.service"])["failed"]["value"] == "1 unité"
+    assert _ops(api, monkeypatch, [])["failed"]["value"] == "aucun"

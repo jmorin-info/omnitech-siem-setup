@@ -3248,8 +3248,13 @@ def get_siem_ops():
     # « à surveiller ». Un service permanent en échec reste critique.
     periodic = [u for u in failed if _run(["systemctl", "show", u, "-p", "TriggeredBy", "--value"]).strip()]
     lasting = [u for u in failed if u not in periodic]
-    add("failed", "Services en échec", "crit" if lasting else ("warn" if periodic else "ok"), str(len(failed)),
+    # 22/12/2026 : la valeur était un nombre nu (« 2 ») ; la console passe tout texte d'exploitation dans son lecteur
+    # de dates, et le navigateur lit « 2 » comme le 1er février 2001 (« 01/02/2001 00:00:00 »). Jamais de chiffre seul :
+    # un mot l'accompagne ; le nombre exact est dans `count`.
+    add("failed", "Services en échec", "crit" if lasting else ("warn" if periodic else "ok"),
+        "aucun" if not failed else f"{len(failed)} unité" + ("s" if len(failed) > 1 else ""),
         ", ".join(lasting[:8] + [u + " (périodique)" for u in periodic[:8]]))
+    items[-1]["count"] = len(failed)
     # certificat de la console
     end = _run(["openssl", "x509", "-enddate", "-noout", "-in", "/etc/nginx/ssl/graylog.crt"]).replace("notAfter=", "")
     try:
