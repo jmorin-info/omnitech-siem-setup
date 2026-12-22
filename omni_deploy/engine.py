@@ -118,6 +118,41 @@ def unit_name(target: str) -> str | None:
     return relative[0].removesuffix(".d") if len(relative) == 2 else relative[0]
 
 
+def lock_holder(path: Path):
+    """(pid, alive) of the process written in a lock file; (None, False) when the file has no readable pid.
+
+    (None, False) does NOT mean "orphan": the lock is created before its pid is written, so an empty file can belong to
+    a run that is starting. Callers must treat pid None as unknown and never remove such a lock (see unlock).
+    A pid that exists but started after the lock file was written is a recycled pid (reboot), not the holder."""
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+        written = path.stat().st_mtime
+    except (OSError, ValueError):
+        return None, False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return pid, False
+    except PermissionError:
+        return pid, True
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines()
+                    if line.startswith("btime "))
+        started = boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+        if started > written + 2:
+            return pid, False
+    except (OSError, ValueError, IndexError, StopIteration):
+        pass  # no /proc (tests on another platform): trust os.kill
+    return pid, True
+def stale_lock_message(path: Path, what: str):
+    pid, alive = lock_holder(path)
+    if alive:
+        return f"{what} en cours (processus {pid}) : attendre sa fin"
+    if pid is None:
+        return f"{what} en cours ou interrompu, verrou sans processus lisible : examiner {path}"
+    return (f"verrou orphelin : {what} en cours a été interrompu (processus {pid} absent). Examiner "
+            f"l'historique (transaction en_cours), annuler si besoin, puis supprimer le verrou avec « unlock »")
 class Runner:
     """Exécute une commande système ; en racine factice, ne fait que la consigner."""
 
@@ -432,7 +467,7 @@ class Deployer:
         try:
             descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            raise DeployError("un déploiement est en cours ou a été interrompu : examiner " + str(path)) from None
+            raise DeployError(stale_lock_message(path, "un déploiement")) from None
         try:
             os.write(descriptor, str(os.getpid()).encode())
             os.close(descriptor)
@@ -440,6 +475,26 @@ class Deployer:
         finally:
             path.unlink(missing_ok=True)
 
+    def unlock(self):
+        """Remove an ORPHAN lock (its process is gone). Never removes the lock of a live process."""
+        path = self.state / "deploy.lock"
+        if not path.exists():
+            return {"removed": False, "reason": "aucun verrou"}
+        pid, alive = lock_holder(path)
+        if alive:
+            raise DeployError(f"le verrou appartient au processus {pid}, toujours actif : rien n'est supprimé")
+        if pid is None:
+            if not path.exists():  # removed by its owner between the read and now
+                return {"removed": False, "reason": "aucun verrou"}
+            raise DeployError(f"le verrou {path} est vide ou illisible (une exécution peut être en train de l'écrire) : "
+                              "rien n'est supprimé ; le relire dans quelques secondes, puis le supprimer à la main "
+                              "seulement si aucun omni-deploy ne tourne")
+        interrupted = [e["id"] for e in self.history() if e["status"] == "en_cours"]
+        try:
+            path.unlink()
+        except FileNotFoundError:  # already gone: nothing left to do
+            return {"removed": False, "reason": "verrou disparu entre-temps", "pid": pid}
+        return {"removed": True, "pid": pid, "interrupted_transactions": interrupted}
     def tx_dir(self, transaction):
         if not isinstance(transaction, str) or not TRANSACTION_RE.fullmatch(transaction):
             raise DeployError("identifiant de transaction invalide")

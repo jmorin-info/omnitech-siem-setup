@@ -203,7 +203,7 @@ cat > /usr/local/sbin/omni-collect-health <<'PYEOF'
 #   Le host cible (reserve GELF) part en champ custom 'dark_host'.
 # Lance par omni-collect-health.timer (horaire). Config dans 00-vars.env.
 # =============================================================================
-import json, os, re, sys, urllib.request
+import json, os, re, socket, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
 
 OS_URL   = "http://127.0.0.1:9200"
@@ -226,13 +226,42 @@ ENV = load_env()
 GO_DARK_HOURS = float(ENV.get("COLLECT_GO_DARK_HOURS", "26"))   # tolere une nuit + marge
 MANAGED_DAYS  = int(ENV.get("COLLECT_MANAGED_DAYS", "14"))      # au-dela = decommissionne
 BASELINE_DAYS = max(MANAGED_DAYS, 30)
+# 22/12/2026 : la requete sur 30 jours (~3,5 milliards d'evenements) depassait 60 s quand
+# OpenSearch faisait une pause memoire ; delai porte a 180 s et une seconde tentative.
+ES_TIMEOUT = int(ENV.get("COLLECT_ES_TIMEOUT", "180"))
 
-def es(path, body):
+def es(path, body, attempts=2):
     req = urllib.request.Request(OS_URL + path, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    for n in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=ES_TIMEOUT) as r:
+                return json.load(r)
+        except (socket.timeout, TimeoutError, urllib.error.URLError) as e:
+            if n + 1 >= attempts:
+                raise
+            print("requete OpenSearch lente (%s), nouvelle tentative dans 20 s" % e, file=sys.stderr)
+            time.sleep(20)
 
+def window():
+    # Borne arrondie au jour : la requete reste identique toute la journee, donc le cache
+    # des shards anciens (qui ne changent plus) resert d'un passage horaire a l'autre.
+    return {"range": {"timestamp": {"gte": f"now-{BASELINE_DAYS}d/d"}}}
+
+def first_seen(hosts):
+    # Premiere apparition, demandee seulement pour les hotes go-dark (peu nombreux).
+    if not hosts:
+        return {}
+    try:
+        r = es(f"/{IDX}/_search?request_cache=true", {
+            "size": 0, "track_total_hits": False,
+            "query": {"bool": {"filter": [window(), {"terms": {"host": list(hosts)}}]}},
+            "aggs": {"h": {"terms": {"field": "host", "size": len(hosts)},
+                           "aggs": {"first": {"min": {"field": "timestamp"}}}}}})
+    except Exception as e:
+        print("premiere apparition indisponible:", e, file=sys.stderr)
+        return {}
+    return {b["key"]: b["first"]["value"] for b in r["aggregations"]["h"]["buckets"]}
 def gelf(fields):
     # GELF 'host' reserve = emetteur (-> 'source'). Les champs custom sont prefixes '_'.
     base = {"version": "1.1", "host": SIEM, "short_message": fields.get("short_message", "collecte_sla")}
@@ -247,12 +276,12 @@ def gelf(fields):
 def main():
     now = datetime.now(timezone.utc)
     # last_seen + volume par hote sur la fenetre baseline
-    agg = es(f"/{IDX}/_search", {
-        "size": 0,
-        "query": {"range": {"timestamp": {"gte": f"now-{BASELINE_DAYS}d"}}},
+    # 22/12/2026 : derniere date seule (la premiere n'est utile qu'aux hotes go-dark)
+    agg = es(f"/{IDX}/_search?request_cache=true", {
+        "size": 0, "track_total_hits": False,
+        "query": window(),
         "aggs": {"h": {"terms": {"field": "host", "size": 5000},
-                       "aggs": {"last": {"max": {"field": "timestamp"}},
-                                "first": {"min": {"field": "timestamp"}}}}}})
+                       "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
     buckets = agg["aggregations"]["h"]["buckets"]
 
     managed = active24 = go_dark = decommissioned = 0
@@ -273,9 +302,11 @@ def main():
             active24 += 1
         if hours_silent > GO_DARK_HOURS:
             go_dark += 1
-            first = datetime.fromtimestamp(b["first"]["value"] / 1000.0, tz=timezone.utc)
-            dark_hosts.append((host, last, round(hours_silent, 1), b["doc_count"], first))
-
+            dark_hosts.append((host, last, round(hours_silent, 1), b["doc_count"], None))
+    firsts = first_seen([h for h, _, _, _, _ in dark_hosts])
+    dark_hosts = [(h, l, hrs, vol, (datetime.fromtimestamp(firsts[h] / 1000.0, tz=timezone.utc)
+                                    if firsts.get(h) is not None else None))
+                  for h, l, hrs, vol, _ in dark_hosts]
     coverage = round(active24 / managed * 100.0, 1) if managed else 0.0
 
     # 1) evenement de synthese (le KPI couverture lit sla_coverage_pct)
@@ -291,7 +322,7 @@ def main():
               "alert_tag": "host_go_dark", "dark_host": host,
               "last_seen": last.strftime("%Y-%m-%d %H:%M:%S UTC"),
               "hours_silent": hrs, "host_volume_30d": vol,
-              "first_seen": first.strftime("%Y-%m-%d %H:%M:%S UTC"),
+              "first_seen": first.strftime("%Y-%m-%d %H:%M:%S UTC") if first else "",
               "short_message": f"GO-DARK {host} - muet depuis {hrs}h (dernier log {last.strftime('%d/%m %H:%M')})"})
 
     print(f"[collecte] geres={managed} actifs24h={active24} go-dark={go_dark} "

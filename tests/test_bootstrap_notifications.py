@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(os.name == "nt" or not shutil.which("jq"), reaso
 def test_fresh_notifications_work_with_optional_triage(fresh, triage, teams, expected):
     source = (ROOT / "13-graylog-alerts.sh").read_text(encoding="utf-8")
     branch = source[source.index('TRIAGE_TITLE="OMNI - Triage (mail critique)"'):]
-    branch = branch.split("all_event_defs \\\n", 1)[0]
+    branch = branch.split('DEFS_ALL="$(all_event_defs)"', 1)[0]
     script = """set -euo pipefail
 api_get() { printf '%s' "$NOTIFICATIONS_FIXTURE"; }
 warn() { printf '%s\\n' "$*" >&2; }
@@ -37,7 +37,7 @@ die() { printf '%s\\n' "$*" >&2; exit 1; }
 
 def test_existing_instance_does_not_silently_switch_from_triage_to_direct_mail():
     source = (ROOT / "13-graylog-alerts.sh").read_text(encoding="utf-8")
-    branch = source[source.index('TRIAGE_TITLE="OMNI - Triage (mail critique)"'):].split("all_event_defs \\\n", 1)[0]
+    branch = source[source.index('TRIAGE_TITLE="OMNI - Triage (mail critique)"'):].split('DEFS_ALL="$(all_event_defs)"', 1)[0]
     script = """set -euo pipefail
 api_get() { printf '%s' '{"notifications":[]}'; }
 warn() { :; }

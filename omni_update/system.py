@@ -64,6 +64,12 @@ class System:
             return None
         return {"free": usage.free, "total": usage.total}
 
+    def device(self, path):
+        """Device id of the filesystem holding ``path`` (None when unreadable); tells shared filesystems apart."""
+        try:
+            return os.stat(path).st_dev
+        except OSError:
+            return None
     def now(self):
         return time.time()
 

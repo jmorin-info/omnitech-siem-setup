@@ -95,11 +95,24 @@ period = f"{(now-timedelta(days=7)):%d/%m/%Y} -> {now:%d/%m/%Y}"
 
 # definitions id -> (titre, priorite)
 defmap = {}
+defs_error = ""   # set when the catalogue could not be read to the end: the report still goes out, with a warning
 try:
-    for d in gl("/events/definitions?per_page=300")["event_definitions"]:
-        defmap[d["id"]] = (d["title"], d.get("priority", 0))
-except Exception:
-    pass
+    page = 1
+    while True:  # paged: a fixed page of 300 silently truncates the catalogue
+        batch = gl("/events/definitions?per_page=100&page=%d" % page)
+        listing = batch.get("event_definitions") if isinstance(batch, dict) else None
+        if not isinstance(listing, list):  # an error body is not an empty page
+            raise ValueError("page %d has no event_definitions list" % page)
+        for d in listing:
+            defmap[d["id"]] = (d["title"], d.get("priority", 0))
+        if not listing or page * 100 >= int(batch.get("total") or 0):
+            break
+        page += 1
+        if page > 100:
+            raise ValueError("more than 100 pages")
+except Exception as e:
+    defs_error = "%s: %s" % (type(e).__name__, str(e)[:120])
+    print("rapport hebdo: liste des definitions d alertes incomplete (%s)" % defs_error, file=sys.stderr)
 
 # alertes declenchees (gl-events)
 alerts = terms("gl-events_*", "", "event_definition_id", size=50)
@@ -195,6 +208,10 @@ bkp_color = "#2b8a3e" if bkp_fail == 0 and bkp_ok >= 6 else "#e8590c"
 veeam_color = "#2b8a3e" if veeam_fail == 0 else "#e03131"
 disk_color = "#2b8a3e" if disk_pct < 80 else "#e8590c"
 
+warn_html = ('<div style="margin:0 0 12px;padding:10px;background:#fff4e6;border:1px solid #e8590c;border-radius:6px;'
+             'font-size:12px;color:#862e03"><b>Attention</b> : la liste des definitions des alertes n a pas pu etre lue en entier ('
+             + defs_error + '). Les alertes ci-dessous peuvent apparaitre sous leur identifiant ou sans priorite : '
+             'les comptes P3 sont a verifier dans la console.</div>') if defs_error else ""
 html = f"""<!doctype html><html><body style="margin:0;background:#eef1f4">
 <div style="max-width:820px;margin:16px auto;font-family:'Segoe UI',Arial,sans-serif;background:#fff;border:1px solid #dde3ea;border-radius:8px;overflow:hidden">
   <div style="background:#1c2333;padding:18px 24px;border-bottom:4px solid #1971c2">
@@ -202,6 +219,7 @@ html = f"""<!doctype html><html><body style="margin:0;background:#eef1f4">
     <div style="font-size:20px;font-weight:600;color:#fff;margin-top:3px">Semaine {period}</div>
   </div>
   <div style="padding:18px 24px">
+    {warn_html}
     <table style="width:100%;border-collapse:separate;border-spacing:6px"><tr>
       {kpi("Alertes (7j)", total_alerts)}
       {kpi("dont P3", p3, "#c2255c")}

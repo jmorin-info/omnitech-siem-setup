@@ -163,7 +163,8 @@ if [[ -z "$NID" || "$NID" == "null" ]]; then
 else skip "notification push existe"; fi
 # Attache aux definitions critiques (priority 3)
 ATT=0
-for id in $(api_get "/events/definitions?per_page=300" | jq -r '.event_definitions[]?|select(.priority==3)|.id'); do
+DEFS_ALL="$(all_event_defs)" || die_defs
+for id in $(jq -r '.event_definitions[]?|select(.priority==3)|.id' <<<"${DEFS_ALL}"); do
   DEF="$(api_get "/events/definitions/${id}")"
   echo "$DEF" | jq -e --arg n "$NID" '.notifications[]?|select(.notification_id==$n)' >/dev/null && continue
   echo "$DEF" | jq --arg n "$NID" 'del(._scope,.matched_at,.updated_at,.scheduler) | .notifications += [{notification_id:$n, notification_parameters:null}]' \

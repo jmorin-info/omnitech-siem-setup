@@ -151,7 +151,7 @@ NOTIFS="$(jq -n --arg e "${NOTIF_ID}" --arg t "${TEAMS_ID}" \
 ensure_event_m365() { # titre prio query group series cond within every
   local TITLE="$1" PRIO="$2" QUERY="$3" GROUPBY="$4" SERIES="$5" COND="$6" WITHIN="$7" EVERY="$8"
   local EXIST ID
-  EXIST="$(event_def_id "${TITLE}")"
+  EXIST="$(event_def_id "${TITLE}")" || die_defs
   if [[ -n "${EXIST}" ]]; then skip "evenement '${TITLE}' existe"; return 0; fi
   ID="$(jq -n --arg t "${TITLE}" --argjson p "${PRIO}" --arg q "${QUERY}" --arg st "${ST_M365}" \
         --argjson gb "${GROUPBY}" --argjson se "${SERIES}" --argjson co "${COND}" \

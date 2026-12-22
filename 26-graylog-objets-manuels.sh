@@ -194,7 +194,7 @@ echo "==> [3/3] Définitions d'événements (${#DEFINITIONS[@]})"
 FLUX_JSON="$(echo "${FLUX_LISTE}" | jq -c 'map({(.title): .id}) | add // {}')"
 NOTIF_JSON="$(api_get "/events/notifications?per_page=500" | jq -c '(.notifications // .elements // []) | map({(.title): .id}) | add // {}')" \
   || die "lecture des notifications impossible"
-DEFS_JSON="$(all_event_defs)"
+DEFS_JSON="$(all_event_defs)" || die_defs
 for F in "${DEFINITIONS[@]}"; do
   [[ -r "${F}" ]] || die "source absente du dépôt : ${F}"
   TITRE="$(jq -r '.title' "${F}")"

@@ -192,7 +192,7 @@ NMAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?
 NTEAMS="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Teams SOC")|.id')"
 NF="$(jq -n --arg m "$NMAIL" --arg tm "$NTEAMS" '(if $m=="" or $m=="null" then [] else [{notification_id:$m,notification_parameters:null}] end)+(if $tm=="" or $tm=="null" then [] else [{notification_id:$tm,notification_parameters:null}] end)')"
 T_ALERT="OMNI - Orchestrateur de certificats en erreur"
-if api_get "/events/definitions?per_page=300" | jq -e --arg t "$T_ALERT" '.event_definitions[]|select(.title==$t)' >/dev/null; then
+if event_def_exists "$T_ALERT"; then
   skip "alerte '$T_ALERT' existe"
 else
   jq -n --arg t "$T_ALERT" --arg st "$ST_CERT" --argjson n "$NF" \

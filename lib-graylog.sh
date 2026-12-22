@@ -23,23 +23,48 @@ api_post()  { "${CURL[@]}" -X POST "${API}$1" -d @-; }   # JSON sur stdin
 # catalogue depasse ~170 defs, donc un simple ?per_page=100 (1ere page) rend
 # invisibles au garde d'existence les defs au-dela du rang 100 -> re-creation =
 # DOUBLONS (cf incident des 11 alertes en double). Sortie : {event_definitions:[...]}.
+# Une page VIDE (liste vide) termine la lecture ; une ERREUR (HTTP en echec, JSON invalide, reponse sans liste
+# event_definitions, plus de 100 pages) renvoie 1 avec un message sur stderr et RIEN sur stdout : une liste
+# tronquee ferait croire a l'absence d'une alerte et la ferait recreer en double. Les appelants s'arretent
+# (event_def_exists, event_def_id ou `|| die_defs`) ; dans une substitution de commande ou un tube, le code
+# retour doit etre teste par l'appelant, jamais ignore.
 all_event_defs() {
-  local page=1 resp n total tmp; tmp="$(mktemp)"; echo '[]' > "${tmp}"
+  local page=1 resp n total tmp rc=0; tmp="$(mktemp)"; echo '[]' > "${tmp}"
   while :; do
-    resp="$(api_get "/events/definitions?per_page=100&page=${page}")"
-    n="$(echo "${resp}" | jq '(.event_definitions // .elements // []) | length' 2>/dev/null)"
-    [[ -z "${n}" || "${n}" -eq 0 ]] && break
+    if ! resp="$(api_get "/events/definitions?per_page=100&page=${page}")"; then
+      echo "all_event_defs: reading page ${page} failed" >&2; rc=1; break
+    fi
+    if ! jq -e '(.event_definitions // .elements) | type == "array"' <<<"${resp}" >/dev/null 2>&1; then
+      echo "all_event_defs: page ${page} is not a list of event definitions" >&2; rc=1; break
+    fi
+    n="$(jq '(.event_definitions // .elements) | length' <<<"${resp}")"
+    [[ "${n}" -eq 0 ]] && break
     # fusion via fichiers (jq -s) : evite la limite d'argv sur de gros objets
-    echo "${resp}" | jq -c '(.event_definitions // .elements // [])' > "${tmp}.pg"
-    jq -s -c '.[0] + .[1]' "${tmp}" "${tmp}.pg" > "${tmp}.nx" && mv "${tmp}.nx" "${tmp}"
-    total="$(echo "${resp}" | jq -r '.total // 0' 2>/dev/null)"
-    (( page*100 >= ${total:-0} )) && break
-    (( page++ )); (( page > 100 )) && break   # garde-fou anti-boucle
+    jq -c '(.event_definitions // .elements)' <<<"${resp}" > "${tmp}.pg"
+    if ! { jq -s -c '.[0] + .[1]' "${tmp}" "${tmp}.pg" > "${tmp}.nx" && mv "${tmp}.nx" "${tmp}"; }; then
+      echo "all_event_defs: merging page ${page} failed" >&2; rc=1; break
+    fi
+    total="$(jq -r '.total // empty' <<<"${resp}" 2>/dev/null)"   # sans total : on continue jusqu'a une page vide
+    if [[ "${total}" =~ ^[0-9]+$ ]] && (( page*100 >= total )); then break; fi
+    (( page++ )) || true
+    if (( page > 100 )); then echo "all_event_defs: more than 100 pages, list not read to the end" >&2; rc=1; break; fi   # garde-fou anti-boucle
   done
-  jq -c '{event_definitions: .}' "${tmp}"; rm -f "${tmp}" "${tmp}.pg" "${tmp}.nx"
+  if (( rc == 0 )); then jq -c '{event_definitions: .}' "${tmp}" || rc=1; fi
+  rm -f "${tmp}" "${tmp}.pg" "${tmp}.nx"; return "${rc}"
 }
-# Id d'une definition d'evenement par titre (paginee). Vide si absente.
-event_def_id() { all_event_defs | jq -r --arg t "$1" '.event_definitions[] | select(.title==$t) | .id' | head -1; }
+die_defs() { die "event definitions could not be listed: stopping so that no duplicate is created"; }
+# Id d'une definition d'evenement par titre (paginee). Vide si absente ; code 2 si la liste n'a pas pu etre lue
+# (a tester par l'appelant : `ID="$(event_def_id "$T")" || die_defs`).
+event_def_id() {
+  local defs; defs="$(all_event_defs)" || return 2
+  jq -r --arg t "$1" 'first(.event_definitions[] | select(.title==$t) | .id)' <<<"${defs}"
+}
+# 0 si une definition de ce titre existe, 1 si elle est absente ; si la liste n'a pas pu etre lue, ARRETE le script
+# (die) au lieu de repondre « absente ». A appeler dans le shell principal (pas dans $( ) ni dans un tube).
+event_def_exists() {
+  local defs; defs="$(all_event_defs)" || die_defs
+  jq -e --arg t "$1" '.event_definitions[] | select(.title==$t)' <<<"${defs}" >/dev/null
+}
 api_put()   { "${CURL[@]}" -X PUT  "${API}$1" -d @-; }   # JSON sur stdin
 api_del()   { "${CURL[@]}" -X DELETE "${API}$1"; }
 

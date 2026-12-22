@@ -28,8 +28,11 @@ DEFAULT_REMOTE = "https://github.com/jmorin-info/omnitech-siem-setup.git"
 CORE = {"02-mongodb.sh", "03-opensearch.sh", "04-graylog.sh", "docker/docker-compose.yml", "deploye/apt/oms-siem-series", "versions.json", "stack-versions.env", "lib-platform.sh"}
 CODE_FILES = {"mobile/omni-mobile-api.py", "triage/omni-alert-triage", "triage/omni-alert-digest",
               "tools/omni-manager.py", "tools/omni-integrations.py", "tools/omni-update.py", "tools/deploy-console.py",
-              "tools/manage-console-backend.py", "tools/install-console.sh", "tools/verify-installation.py", "tools/omni-soc-kpi.py", "71-soc-console.sh"}
-CODE_PREFIXES = ("manager/", "mobile/soc/", "mobile/www/", "oms-xdr/oms_xdr/", "oms-ml/oms_ml/", "oms-graph/oms_graph/", "omni_update/", "omni_integrations/", "integrations/")
+              "tools/manage-console-backend.py", "tools/install-console.sh", "tools/verify-installation.py", "tools/omni-soc-kpi.py", "71-soc-console.sh",
+              # The update tool chain updates itself: without these, a host updated by overlay keeps old deploy and status tools.
+              "update.sh", "tools/omni-platform-update.py", "tools/omni-update-status.py", "tools/omni-deploy.py",
+              "tools/omni-stack-upgrade.py", "tools/omni-pydeps.py", "tools/omni-console-update.py"}
+CODE_PREFIXES = ("manager/", "mobile/soc/", "mobile/www/", "oms-xdr/oms_xdr/", "oms-ml/oms_ml/", "oms-graph/oms_graph/", "omni_update/", "omni_deploy/", "omni_integrations/", "integrations/")
 CONFIG_SUFFIXES = (".env", ".yaml", ".yml", ".csv", ".key", ".pem", ".pfx", ".p12", ".cred")
 
 
@@ -239,6 +242,37 @@ def plan(source, state, target, reviewed=()):
             "scope": "application code and static assets only; Git HEAD, runtime publication, configuration and databases unchanged"}
 
 
+def lock_holder(path):
+    """(pid, alive) of the process written in a lock file; (None, False) when unreadable.
+    A live pid that started after the lock was written is a recycled pid, not the holder."""
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+        written = path.stat().st_mtime
+    except (OSError, ValueError):
+        return None, False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return pid, False
+    except PermissionError:
+        return pid, True
+    try:
+        fields = Path("/proc/%d/stat" % pid).read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines()
+                    if line.startswith("btime "))
+        if boot + int(fields[19]) / os.sysconf("SC_CLK_TCK") > written + 2:
+            return pid, False
+    except (OSError, ValueError, IndexError, StopIteration):
+        pass
+    return pid, True
+def lock_message(path):
+    pid, alive = lock_holder(path)
+    if alive:
+        return "Updater already locked by running process %d; wait for it to finish" % pid
+    if pid is None:
+        return "Updater already locked (no readable pid); inspect a previous interrupted update before removing update.lock"
+    return ("Updater already locked by an orphan lock (process %d is gone, the update was interrupted): run status, "
+            "recover the transaction left in status applying if any, then run unlock" % pid)
 @contextlib.contextmanager
 def lock(state):
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -246,7 +280,7 @@ def lock(state):
     try:
         descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
-        raise UpdateError("Updater already locked; inspect a previous interrupted update before removing update.lock")
+        raise UpdateError(lock_message(path))
     try:
         os.write(descriptor, str(os.getpid()).encode())
         os.close(descriptor)
@@ -478,7 +512,7 @@ def apply_code(source, state, target, reviewed=()):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["plan", "fetch", "stage", "apply-code", "rollback", "recover", "status"], nargs="?", default="plan")
+    parser.add_argument("command", choices=["plan", "fetch", "stage", "apply-code", "rollback", "recover", "status", "unlock"], nargs="?", default="plan")
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/omni-siem-updater"))
     parser.add_argument("--target", help="commit/tag/ref for plan; pinned full SHA for stage/apply-code")
@@ -512,9 +546,27 @@ def main(argv=None):
                 if journal.get("status") != "applying":
                     raise UpdateError("recover requires an interrupted transaction marked applying")
             result = restore(source, state, args.transaction, interrupted=args.command == "recover")
+    elif args.command == "unlock":
+        path = state / "update.lock"
+        pid, alive = lock_holder(path) if path.exists() else (None, False)
+        if alive:
+            raise UpdateError("The lock belongs to running process %d; nothing removed" % pid)
+        if pid is None and path.exists():
+            raise UpdateError("The lock %s is empty or unreadable (a run may be writing it right now); nothing removed. "
+                              "Look again in a few seconds, then remove it by hand only if no update is running" % path)
+        if pid is None:  # no lock, or removed by its owner between the read and now
+            result = {"removed": False, "reason": "no lock"}
+        else:
+            try:
+                path.unlink()
+                result = {"removed": True, "pid": pid, "note": "check the latest transaction: recover it if it is still applying"}
+            except FileNotFoundError:  # already gone: nothing left to do
+                result = {"removed": False, "reason": "lock vanished meanwhile", "pid": pid}
     else:
+        path = state / "update.lock"
         result = {"source_root": str(source), "source_head": resolve(source, "HEAD"), "update": read_json(state / "current.json"),
-                  "lock_present": (state / "update.lock").exists()}
+                  "lock_present": path.exists(),
+                  "lock_holder": ({"pid": lock_holder(path)[0], "running": lock_holder(path)[1]} if path.exists() else None)}
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

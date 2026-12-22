@@ -134,7 +134,8 @@ def load_config(path=None, environ=None):
         "git_timeout": int(get("UPDATE_GIT_TIMEOUT", "300")),
         "restart_allow": get("UPDATE_RESTART_ALLOW", ""),
         "opensearch": get("UPDATE_OPENSEARCH", stack_mod.OPENSEARCH).rstrip("/"),
-        "graylog_api": get("UPDATE_GRAYLOG_API", stack_mod.GRAYLOG_API).rstrip("/"),
+        "graylog_api": get("UPDATE_GRAYLOG_API", stack_mod.local_graylog_api(
+            System(), get("UPDATE_GRAYLOG_CONF", stack_mod.SERVER_CONF))).rstrip("/"),
         "backup_glob": get("UPDATE_BACKUP_GLOB", stack_mod.CONFIG_BACKUP_GLOB),
         "integration_api": get("UPDATE_INTEGRATION_API", ""),
         "integration_ca": get("UPDATE_INTEGRATION_CA", ""),

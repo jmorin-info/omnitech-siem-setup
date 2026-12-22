@@ -259,7 +259,7 @@ ensure_event() {
   local EXIST ID
   jq -e 'type=="array" and all(.[]; type=="string" and test("^[0-9a-fA-F]{24}$"))' <<<"${STREAMS}" >/dev/null \
     || die "missing or invalid source stream for event '${TITLE}'"
-  EXIST="$(event_def_id "${TITLE}")"
+  EXIST="$(event_def_id "${TITLE}")" || die_defs
   if [[ -n "${EXIST}" ]]; then skip "evenement '${TITLE}' existe"; return 0; fi
   ID="$(jq -n --arg t "${TITLE}" --argjson p "${PRIO}" --arg q "${QUERY}" \
         --argjson st "${STREAMS}" --argjson gb "${GROUPBY}" --argjson se "${SERIES}" \
@@ -734,7 +734,8 @@ elif [[ "${OMNI_FRESH_INSTALL:-0}" == 1 ]]; then
 else
   die "notif triage introuvable (lancer 38-alert-triage.sh d'abord)"
 fi
-all_event_defs \
+DEFS_ALL="$(all_event_defs)" || die_defs
+printf '%s\n' "${DEFS_ALL}" \
   | jq -r '(.event_definitions // .elements // [])[] | select(.title|startswith("OMNI")) | .id' \
   | while read -r DID; do
       DEF="$(api_get "/events/definitions/${DID}")"
@@ -778,6 +779,7 @@ all_event_defs \
     done
 
 echo
-api_get "/events/definitions?per_page=100" | jq -r '(.event_definitions // .elements // [])[] | select(.title|startswith("OMNI")) | "      - \(.title)"'
+DEFS_ALL="$(all_event_defs)" || die_defs
+jq -r '(.event_definitions // .elements // [])[] | select(.title|startswith("OMNI")) | "      - \(.title)"' <<<"${DEFS_ALL}"
 echo
 echo "=== 13-graylog-alerts.sh termine. Lancer 14-graylog-dashboards.sh ==="
