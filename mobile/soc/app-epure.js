@@ -31,6 +31,26 @@
   }
   function classic() { return !!(window.socUi && window.socUi.classic()); }
 
+  /* ---------- tendances : seulement si la période précédente est couverte par des données (22/12/2026, intégration) ----------
+   * covers(première date de données, durée comparée en jours) : vrai si les données commencent avant le début de la période précédente
+   * (tolérance : un dixième de la période, un jour au moins quand la date n'a pas d'heure). Sans date connue : faux (rien n'est affiché). */
+  var DAYMS = 86400000;
+  window.socTrend = {
+    covers: function (first, days) {
+      if (first == null || first === "") return false;
+      var dayOnly = !(first instanceof Date) && String(first).length === 10;
+      var t = first instanceof Date ? first.getTime() : Date.parse(dayOnly ? first + "T00:00:00Z" : first);
+      if (isNaN(t) || !(days > 0)) return false;
+      return t <= Date.now() - 2 * days * DAYMS + Math.max(days * DAYMS * 0.1, dayOnly ? DAYMS : 0);
+    },
+    windowDays: function (label) {
+      var m = /^\s*(\d+(?:[.,]\d+)?)\s*(h|j|d)/i.exec(String(label || ""));
+      if (!m) return 0;
+      var n = parseFloat(m[1].replace(",", "."));
+      return /h/i.test(m[2]) ? n / 24 : n;
+    },
+    note: function () { return T("pas de période de comparaison", "no comparison period"); }
+  };
   /* ---------- états vides : un mot et, au besoin, une action ---------- */
   window.socEmpty = function (host, o) {
     o = o || {};

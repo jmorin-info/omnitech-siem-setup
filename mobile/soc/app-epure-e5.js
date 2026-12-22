@@ -283,7 +283,7 @@
     btn.textContent = (SOARF ? T("Replier", "Collapse") : T("Voir l'historique et les demandes", "Show history and requests")) + (SOARF ? "" : " (" + (bar.dataset.n || "0") + ")");
   }
   /* ================= Rapport ================= */
-  var TRENDS = null, trendTok = 0;
+  var TRENDS = null, DATA_FROM = null, trendTok = 0;
   function reportPost(d) {
     var page = $("#p-report"), body = $("#reportBody");
     if (!page || !body) return;
@@ -302,6 +302,7 @@
         var old = cell ? $(".e5-trend", cell) : null;
         if (old) old.parentNode.removeChild(old);
         if (!cell || !tr) return;
+        if (!window.socTrend || !window.socTrend.covers(DATA_FROM, window.socTrend.windowDays(tr.window))) return;   /* période précédente non couverte : pas de tendance */
         var chip = trend(tr.cur, tr.prev, m[1], tr.window);
         if (chip) { keep(chip); cell.appendChild(chip); }
       });
@@ -310,7 +311,7 @@
     else {
       var tok = ++trendTok;
       fetch("/m/api/kpi-trend", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : {}; })
-        .then(function (r) { if (tok !== trendTok) return; TRENDS = (r && r.trend) || {}; if (!classic()) apply(TRENDS); })
+        .then(function (r) { if (tok !== trendTok) return; TRENDS = (r && r.trend) || {}; DATA_FROM = (r && r.data_from) || null; if (!classic()) apply(TRENDS); })
         .catch(function () { /* sans tendance */ });
     }
   }

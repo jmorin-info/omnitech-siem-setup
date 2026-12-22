@@ -47,6 +47,7 @@
     var key = days + ":" + cur, done = function (prev) {
       if (!holder.isConnected) return;
       var old = holder.querySelector(".kpi-trendline"); if (old) old.parentNode.removeChild(old);
+      if (prev === "none") { holder.appendChild(el("div", "kpi-trendline", window.socTrend ? window.socTrend.note() : "")); return; }
       if (isNull(prev) || prev < 0) return;
       var up = cur > prev, flat = cur === prev, pc = prev ? Math.round(Math.abs(cur - prev) / prev * 100) : null;
       var t = el("div", "kpi-trendline" + (up && !flat ? " kpi-trendline--bad" : ""),
@@ -59,8 +60,10 @@
     fetch(API_KPI + "?days=" + (days * 2), { credentials: "same-origin", signal: ctl ? ctl.signal : undefined })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j2) {
-        var tot = j2 && j2.alertes ? j2.alertes.total : null;
-        prevCache[key] = isNull(tot) ? null : tot - cur;
+        var tot = j2 && j2.alertes ? j2.alertes.total : null, first = null;
+        /* la période précédente doit être couverte : sur 30 j, l'historique conservé peut ne remonter qu'à quelques jours (22/12/2026) */
+        ((j2 && j2.alertes && j2.alertes.par_jour) || []).some(function (x) { if (x && x.alertes > 0) { first = x.jour; return true; } return false; });
+        prevCache[key] = isNull(tot) ? null : (window.socTrend && window.socTrend.covers(first, days) ? tot - cur : "none");
         done(prevCache[key]);
       }).catch(function () { /* sans tendance */ }).then(function () { if (timer) clearTimeout(timer); });
   }

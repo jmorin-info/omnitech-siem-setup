@@ -482,7 +482,7 @@ async function loadAll(opts){
     if(failed.length)throw new Error("SIEM partial refresh: "+failed.map(p=>p[0]).join(","));
     completed=true;
     j("/leaks2").then(l=>renderLeaks(l)).catch(()=>{});
-    j("/kpi-trend").then(t=>renderKpiTrend(t.trend)).catch(()=>{});
+    j("/kpi-trend").then(t=>{KTREND_FROM=t.data_from||null;renderKpiTrend(t.trend);}).catch(()=>{});
     if(window.loadTodo)loadTodo();
     j("/geo").then(g=>renderGeo(g)).catch(()=>{});
     j("/attack-graph").then(a=>renderSentinelPosture(a)).catch(()=>{});
@@ -699,12 +699,14 @@ function setScope(s){
   j("/top-detections"+q).then(d=>renderDet(d)).catch(()=>{});
 }
 /* Évolution : une clé explicite par tuile, « nouveau » quand la période précédente était vide. */
-var KTREND={};
+var KTREND={},KTREND_FROM=null;
 function renderKpiTrend(t){KTREND=t||{};
   const E=LANG==="en";
   document.querySelectorAll("#kpis [data-trend]").forEach(el=>{
     const d=KTREND[el.getAttribute("data-trend")];
     if(!d){el.textContent="";el.removeAttribute("title");return;}
+    /* 22/12/2026 (affichage épuré) : pas de tendance quand la période précédente n'est pas couverte par des données */
+    if(window.socUi&&!window.socUi.classic()&&window.socTrend&&!window.socTrend.covers(KTREND_FROM,window.socTrend.windowDays(d.window))){el.className="ov-trend";el.textContent="";el.removeAttribute("title");return;}
     if(d.dir==="flat"){el.className="ov-trend ov-trend--flat";el.textContent=E?"= stable":"= stable";el.title=(E?"Unchanged vs previous ":"Inchangé par rapport aux ")+(d.window||"")+" ("+(d.prev||0).toLocaleString("fr")+")";return;}
     if(d.dir==="new"){el.className="ov-trend ov-trend--bad";el.textContent=E?"new":"nouveau";el.title=E?"Nothing in the previous period":"Rien sur la période précédente";return;}
     const up=d.dir==="up";
@@ -713,6 +715,7 @@ function renderKpiTrend(t){KTREND=t||{};
     el.title=(E?"vs previous period of the same length (":"par rapport à la période précédente de même durée (")+(d.prev||0).toLocaleString("fr")+")";
   });
 }
+document.addEventListener("soc:ui",function(){try{if(Object.keys(KTREND).length)renderKpiTrend(KTREND);}catch(e){}});
 /* Courbe : instants ISO (UTC) convertis à l'heure locale, date affichée au changement de jour, dernière heure en pointillé. */
 function renderTs(d){const s=(d&&d.series)||[];
   const E=LANG==="en",loc=E?"en-GB":"fr-FR";

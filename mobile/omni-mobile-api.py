@@ -2435,6 +2435,24 @@ def _trend_pairs():
     except Exception:
         pass
     return out
+_DATA_FROM = {"at": 0.0, "value": None}
+def get_data_from():
+    """Début réel des données (première horodatation des index omni-*, ISO UTC), relue au plus une fois par heure.
+    22/12/2026 (intégration de la console épurée) : la console n'affiche une tendance que si la période précédente
+    est couverte par des données ; sans cette date elle ne peut pas le savoir et masque la tendance."""
+    import datetime as _dt
+    now = time.time()
+    if _DATA_FROM["value"] and now - _DATA_FROM["at"] < 3600:
+        return _DATA_FROM["value"]
+    try:
+        res = os_search("omni-*", {"size": 0, "aggs": {"first": {"min": {"field": "timestamp"}}}})
+        ms = ((res.get("aggregations") or {}).get("first") or {}).get("value")
+        value = _dt.datetime.fromtimestamp(float(ms) / 1000.0, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ms else None
+    except Exception:
+        return _DATA_FROM["value"]
+    if value:
+        _DATA_FROM.update(at=now, value=value)
+    return value
 def get_report():
     cov = get_attack_matrix()
     src = get_health()
@@ -6778,7 +6796,7 @@ class H(BaseHTTPRequestHandler):
                                    "message": "Trop de recherches en peu de temps : patientez une minute."}, 429)
             return self._json(get_search(qs.get("q", [""])[0], _qi("from", 0), _qi("size", 25), _qi("days", 2)))
         if p == "/m/api/kpi-trend":
-            return self._json({"trend": get_kpi_trend()})
+            return self._json({"trend": get_kpi_trend(), "data_from": get_data_from()})
         if p == "/m/api/leaks2":
             return self._json(get_leaks_v2())
         if p == "/m/api/soc-kpi":

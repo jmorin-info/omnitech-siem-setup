@@ -747,6 +747,14 @@
     var p = d.__prev, s = d.__slots;
     if (!p || !s) return;
     var label = T("vs " + d.days + " j précédents", "vs previous " + d.days + " d");
+    /* la période précédente doit être couverte par des données : la DLP est récente, un « +749 » sans base de comparaison trompe (22/12/2026) */
+    var first = null;
+    (p.per_day || []).forEach(function (x) { if (x && x.day && (first === null || x.day < first)) first = x.day; });
+    if (!window.socTrend || !window.socTrend.covers(first, d.days)) {
+      Object.keys(s).forEach(function (k) { s[k].textContent = ""; });
+      if (s.signals && window.socTrend) s.signals.appendChild(el("span", "dlp-trend dlp-trend--flat", window.socTrend.note()));
+      return;
+    }
     function put(key, cur, prior, upBad) {
       var slot = s[key];
       if (!slot) return;
