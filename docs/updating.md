@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | **Audience** | Platform admin |
-| **Components** | `tools/omni-update-status.py`, `tools/omni-update.py`, `tools/omni-deploy.py`, `tools/omni-stack-upgrade.py`, `tools/omni-console-update.py`, `tools/omni-pydeps.py`, `oms-maj-siem`, `omni-version-watch` |
+| **Components** | `update.sh`, `tools/omni-platform-update.py`, `tools/omni-update-status.py`, `tools/omni-update.py`, `tools/omni-deploy.py`, `tools/omni-stack-upgrade.py`, `tools/omni-console-update.py`, `tools/omni-pydeps.py`, `oms-maj-siem`, `omni-version-watch` |
 | **Configuration** | `manifeste-deploye.txt`, `/etc/default/omni-console-update`, `/etc/apt/preferences.d/oms-siem-series`, `omni_update/compat.json`, `python-locks/` |
 
 ## Contents
@@ -22,7 +22,8 @@
 ## Overview
 
 An install has several layers that change at different speeds. Each has its own tool, and every tool shows a plan
-before it writes anything.
+before it writes anything. `./update.sh` is the single entry point to prepare any of them: it profiles the host, checks
+the margins each layer needs and prints the ordered commands with their rollback. It is read-only.
 
 | Layer | Detect (read-only) | Apply | Roll back | Automatic |
 |---|---|---|---|---|
@@ -87,9 +88,12 @@ flowchart LR
   the rollback of a transaction left in status `applying`.
 
 **Managed code** is a fixed list: the console backend, triage and digest robots, the manager, `omni-integrations`,
-`omni-update`, the console deploy and install tools, `verify-installation.py`, the KPI tool, `71-soc-console.sh`, and
-everything under `manager/`, `mobile/soc/`, `mobile/www/`, `oms-xdr/oms_xdr/`, `oms-ml/oms_ml/`,
-`oms-graph/oms_graph/`, `omni_update/`, `omni_integrations/` and `integrations/`.
+`omni-update`, the console deploy and install tools, `verify-installation.py`, the KPI tool, `71-soc-console.sh`, the update tool
+chain itself (`update.sh`, `omni-platform-update.py`, `omni-update-status.py`, `omni-deploy.py`,
+`omni-stack-upgrade.py`, `omni-pydeps.py`, `omni-console-update.py`), and everything under `manager/`, `mobile/soc/`,
+`mobile/www/`, `oms-xdr/oms_xdr/`, `oms-ml/oms_ml/`, `oms-graph/oms_graph/`, `omni_update/`, `omni_deploy/`,
+`omni_integrations/` and `integrations/`. `deploye/` and `manifeste-deploye.txt` are not managed: a host updated by overlay
+does not receive new robots from `apply-code`.
 
 **Never touched**: files ending in `.env`, `.yaml`, `.yml`, `.csv`, `.key`, `.pem`, `.pfx`, `.p12`, `.cred`, any name
 containing `secret`, and `.git`, `.venv`, `__pycache__`. They are listed as preserved or manual.
@@ -222,7 +226,7 @@ Graylog then `mongod`; Logstash alone.
   (`mongodump`, `/etc`, `dpkg -l` in `/data/backups/maj-*`, last 4 kept); runs `dist-upgrade` of everything pending
   inside the pinned series (held packages are unheld for the run and held again); and reboots 60 seconds later if
   `/var/run/reboot-required` exists. If a check or the backup fails, nothing is installed and there is no reboot.
-  `--simuler` shows what would be installed (it runs `apt-get update`). After a reboot it triggered,
+  `--simuler` (or `--plan`) shows what would be installed and runs the resource checks (it runs `apt-get update`). After a reboot it triggered,
   `oms-maj-siem-postboot.service` runs the final check and mails the report. Log: `/var/log/oms-maj-siem.log`.
 - A missed Sunday run is not caught up. `omni-update-status.py --layer os` flags a last real run older than 8 days.
 
@@ -341,6 +345,29 @@ direct dependency files, lock files and candidate paths.
 
 ## Operating it
 
+### 0. Plan the whole update (single entry point)
+```bash
+cd /opt/omni-siem/repository
+./update.sh                            # profile + preflight per layer + ordered runbook (read-only)
+./update.sh preflight --layer os       # one layer, checks only; exit code 0 ready, 1 attention, 2 blocked
+./update.sh --json                     # stable JSON, schema_version 1
+```
+The tool never fetches, installs, restarts or writes. It reads the host and answers four questions:
+- **What is this host?** Physical or virtual, CPU and memory, the volumes that hold `/`, `/var`, the data mount and the
+  backups (and whether they are one filesystem), the site modules, the other applications that share the host, and
+  which update method the checkout allows.
+- **Which update method fits the checkout?** `fast-forward`: clean `main`, updated by Git (console updater or
+  `git merge --ff-only`). `overlay`: `omni-update apply-code` replaced files without moving `HEAD`. `diverged`: local
+  edits on tracked files and no updater state, so neither method is safe. See the one-path rule below.
+- **Is each layer ready?** Per layer (`code`, `deploy`, `os`, `stack`), each check is `ok`, `attention` or `blocking`:
+  available memory, root filesystem occupation, space for the backup `oms-maj-siem` is going to write (sized from the
+  MongoDB data directory) and the occupation it would leave, locks of other runs, checkout state, other applications
+  whose data the update backup does not cover, plus the prerequisites of `omni-update-status.py --layer health`.
+- **What exactly do I run, in which order, and how do I go back?** The runbook lists one command per step, with the
+  rollback of every step that changes something.
+The same sequence applies to every site; only the margins and the method differ, and the tool shows them. On a small
+virtual machine whose disk, data and backups share one filesystem, the preflight warns about it and refuses a
+backup that would leave the volume above 97 % occupied, instead of failing in the middle of the update.
 ### 1. Check what is out of date
 
 ```bash
@@ -541,6 +568,16 @@ As a last resort, follow the full restore in [Backup and restore](backup-and-res
 - **Site edits inside the checkout.** `oms-xdr/config.yaml` is read from the checkout; editing it makes the tree dirty
   and blocks updates.
 - **New units stay disabled** after a deploy.
+- **Orphan lock.** After a crash, `omni-deploy` and `omni-update` refuse to start and now say whether the process that
+  holds the lock is still running. When it is gone, read `omni-deploy.py history` (a transaction left `en_cours`
+  needs its rollback), then run `omni-deploy.py unlock` or `omni-update.py unlock`. Both refuse to remove the lock of a
+  live process.
+- **Argument typos on the shell robots.** `oms-maj-siem` and `oms-snap-siem` refuse any argument they do not know (exit
+  code 2, nothing executed) and print their usage with `--help`. `--plan` is an alias of `--simuler`.
+- **Installers that embed a robot.** Some numbered installers carry their own copy of a robot that is also published
+  in `deploye/sbin`. Re-running such an installer reinstalls its copy. `tests/robot-pairs-baseline.txt` lists the pairs
+  that still differ (the list can only shrink); `tools/reconcile-installer-robot.py <robot>` shows the difference and,
+  with `--apply`, rewrites the embedded copy from the published file.
 - **Numbered scripts are never run by an update.** Run changed ones by hand after reading them; see
   [Provisioning scripts reference](installation.md#provisioning-scripts-reference).
 - **Re-running `13-graylog-alerts.sh`** on a site without triage fails outside a fresh install.
@@ -565,6 +602,8 @@ As a last resort, follow the full restore in [Backup and restore](backup-and-res
 | Console update refused: configuration backup too old | `30-backup-config.sh` not installed or failing | Install or fix it; see [Backup and restore](backup-and-restore.md) |
 | Stack upgrade `blocked` on cluster health | OpenSearch yellow (single node with replicas) | Set replicas to 0 for the affected indices, or wait for green |
 | `verification_failed` after a stack upgrade | Inputs or ingestion did not come back | Check `journalctl -u graylog-server`; decide on rollback |
+| `unlock` refuses: lock belongs to a running process | A deploy or update is genuinely in progress | Wait for it; never delete the lock file by hand |
+| `oms-maj-siem` ends `ANNULE (prealables)` with a `[KO]` line | Not enough memory, `/var` space, or backup space for the pre-update backup | Free the space or add memory; thresholds `OMS_MAJ_MEM_MIN_MO`, `OMS_MAJ_VAR_MIN_MO`, `OMS_MAJ_SAUV_MIN_MO`, `OMS_MAJ_DISQUE_MAX_PCT` in `00-vars.env` |
 | `--layer os` reports the last real run older than 8 days | The host was off on Sunday morning | Start `oms-maj-siem.service` at a chosen time |
 
 ## Security notes

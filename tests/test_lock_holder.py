@@ -109,4 +109,8 @@ def test_deploy_unlock_command(tmp_path, capsys):
     assert tool.main([*common, "unlock"]) == 0
     assert json.loads(capsys.readouterr().out)["removed"] is True and not (state / "deploy.lock").exists()
     assert tool.main([*common, "unlock"]) == 0
-    assert json.loads(capsys.readouterr().out)["removed"] is False
+    assert json.loads(capsys.readouterr().out)["removed"] is Falsedef test_the_update_tool_chain_is_managed_code():
+    for path in ("update.sh", "tools/omni-platform-update.py", "tools/omni-deploy.py", "omni_deploy/engine.py", "omni_update/hostplan.py"):
+        assert updater.managed(path), path
+    for path in ("deploye/sbin/oms-maj-siem", "manifeste-deploye.txt", "00-vars.env", "tools/ponctuel/x.sh"):
+        assert not updater.managed(path), path
