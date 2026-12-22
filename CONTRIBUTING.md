@@ -46,8 +46,9 @@ A merge never deploys anything. Sites pull reviewed revisions through [Updating]
 expects), effect on a running platform, usage and rollback.
 
 **Idempotence.** A script can be replayed without side effects. Create Graylog entities through the `ensure_*` and
-`wrap_entity` helpers of `lib-graylog.sh`, and check for existence before creating (`all_event_defs` paginates event
-definitions). Entities are matched **by title**: changing a title creates a new entity; to rename, update the existing
+`wrap_entity` helpers of `lib-graylog.sh`, and check for existence before creating (`event_def_exists` and `event_def_id` paginate event
+definitions and stop the script when the list cannot be read; never pipe `all_event_defs` into a test, its return code
+would be lost). Entities are matched **by title**: changing a title creates a new entity; to rename, update the existing
 entity by its identifier.
 
 **Dry run by default.** A script that changes a running platform prints what it would do and writes only with an

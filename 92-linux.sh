@@ -134,7 +134,7 @@ add_mitre linux_sensitive_tamper T1098    "Account Manipulation (fichier sensibl
 install -m 644 "$CSV" /etc/graylog/lookup/mitre-attack.csv; chown root:graylog /etc/graylog/lookup/mitre-attack.csv 2>/dev/null || true
 NMAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"
 NF="$(jq -n --arg m "$NMAIL" '[{notification_id:$m,notification_parameters:null}]')"
-if [[ -n "$ST" ]] && ! all_event_defs | jq -e '.event_definitions[]|select(.title=="OMNI - Brute force SSH (Linux)")' >/dev/null; then
+if [[ -n "$ST" ]] && ! event_def_exists "OMNI - Brute force SSH (Linux)"; then
   jq -n --arg st "$ST" --argjson n "$NF" '{title:"OMNI - Brute force SSH (Linux)",description:"92-linux.sh",priority:2,alert:true,
     config:{type:"aggregation-v1",query:"alert_tag:linux_ssh_fail",query_parameters:[],streams:[$st],group_by:["src_ip"],series:[{id:"count()",type:"count"}],
       conditions:{expression:{expr:">",left:{expr:"number-ref",ref:"count()"},right:{expr:"number",value:8}}},

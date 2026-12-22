@@ -92,7 +92,7 @@ NTEAMS="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]
 SYS="$(get_stream_id 'OMNI - Sysmon')"
 mk_alert() {  # titre query priorite
   local T="$1" Q="$2" P="$3"
-  all_event_defs | jq -e --arg t "$T" '.event_definitions[]|select(.title==$t)' >/dev/null && { skip "alerte '$T' existe"; return; }
+  event_def_exists "$T" && { skip "alerte '$T' existe"; return; }
   local NF; NF="$(jq -n --arg m "$NMAIL" --arg tm "$NTEAMS" '[{notification_id:$m,notification_parameters:null}]+(if $tm=="" or $tm=="null" then [] else [{notification_id:$tm,notification_parameters:null}] end)')"
   jq -n --arg t "$T" --arg q "$Q" --arg st "$SYS" --argjson p "$P" --argjson n "$NF" '{title:$t,description:"Comblement couverture ATT&CK (67-detection-coverage.sh)",priority:$p,alert:true,
     config:{type:"aggregation-v1",query:$q,query_parameters:[],streams:[$st],group_by:[],series:[{id:"count()",type:"count"}],

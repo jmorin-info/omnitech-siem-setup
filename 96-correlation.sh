@@ -76,7 +76,7 @@ NF="$(jq -n --arg m "$NMAIL" --arg t "$NTEAMS" '[{notification_id:$m,notificatio
 
 mk_corr_alert() {  # TITRE  QUERY  GROUP_BY  PRIORITE  DESCRIPTION
   local T="$1" Q="$2" GB="$3" PR="${4:-3}" DESC="$5"
-  all_event_defs | jq -e --arg t "$T" '.event_definitions[]|select(.title==$t)' >/dev/null && { skip "alerte $T existe"; return; }
+  event_def_exists "$T" && { skip "alerte $T existe"; return; }
   jq -n --arg t "$T" --arg q "$Q" --arg gb "$GB" --argjson n "$NF" --argjson pr "$PR" --arg d "$DESC" \
     '{title:$t,description:$d,priority:$pr,alert:true,
       config:{type:"aggregation-v1",query:$q,query_parameters:[],streams:[],group_by:[$gb],series:[{id:"count()",type:"count"}],

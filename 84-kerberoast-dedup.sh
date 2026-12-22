@@ -41,7 +41,7 @@ else
 fi
 echo
 
-DEFS_JSON="$(all_event_defs)"
+DEFS_JSON="$(all_event_defs)" || die_defs
 
 def_id() {  # titre -> id (vide si absent)
   jq -r --arg t "$1" '.event_definitions[]?|select(.title==$t)|.id' <<<"$DEFS_JSON" | head -1

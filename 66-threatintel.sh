@@ -316,7 +316,7 @@ TI_STREAMS="$(for ST in "OMNI - FortiGate" "OMNI - Sysmon" "OMNI - Windows autre
   get_stream_id "$ST"; done | jq -R 'select(length>0)' | jq -sc .)"
 mk_ti_alert() {  # titre query
   local T="$1" Q="$2"
-  all_event_defs | jq -e --arg t "$T" '.event_definitions[]|select(.title==$t)' >/dev/null && { skip "alerte '$T' existe"; return; }
+  event_def_exists "$T" && { skip "alerte '$T' existe"; return; }
   local NF; NF="$(jq -n --arg m "$NMAIL" --arg tm "$NTEAMS" '[{notification_id:$m,notification_parameters:null}]+(if $tm=="" or $tm=="null" then [] else [{notification_id:$tm,notification_parameters:null}] end)')"
   jq -n --arg t "$T" --arg q "$Q" --argjson n "$NF" --argjson st "$TI_STREAMS" '{title:$t,description:"Threat intel abuse.ch (66-threatintel.sh)",priority:3,alert:true,
     config:{type:"aggregation-v1",query:$q,query_parameters:[],streams:$st,group_by:[],series:[{id:"count()",type:"count"}],

@@ -108,7 +108,7 @@ fi
 
 echo "==> [4/4] Alerte SSL-VPN depuis IP malveillante"
 TITLE="OMNI - Login SSL-VPN depuis IP malveillante ou Tor (T1133)"
-if [[ -n "$(event_def_id "${TITLE}")" ]]; then
+if event_def_exists "${TITLE}"; then
   skip "alerte existe"
 else
   TEAMS_ID="$(api_get '/events/notifications?per_page=100' | jq -r '.notifications[]?|select(.title=="OMNI - Teams SOC")|.id')"

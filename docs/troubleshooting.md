@@ -150,7 +150,9 @@ See [Backup and restore](backup-and-restore.md) and [Response and SOAR](response
 
 - Entities are matched by title in the provisioning scripts: renaming an entity in the UI makes the next run create a
   duplicate. Rename through the API by identifier.
-- Event definitions are paginated; use `all_event_defs` from `lib-graylog.sh` instead of a single request.
+- Event definitions are paginated; use `event_def_exists`, `event_def_id` or `all_event_defs` from `lib-graylog.sh` instead of a single request.
+  When a page cannot be read (HTTP error, answer without a list) they fail instead of returning a short list, and an installer stops
+  with "event definitions could not be listed" rather than creating duplicates: check the Graylog API, then run it again.
 - Graylog 7 wraps some API answers in an envelope and may answer `202` before the action completes; the helpers retry
   and unwrap.
 
