@@ -15,13 +15,35 @@
 #      oms-maj-siem-postboot.service (meme script, mode --apres-boot).
 #   6. Compte rendu par mail (smtp-internal:25) + journal /var/log/oms-maj-siem.log.
 #
-# Modes : --simuler (aucune modification), --apres-boot (controle final seul), --force (meme sans maj).
-# Retour arriere : sauvegardes dans /data/backups/maj-AAAAMMJJ-HHMM (mongodump, etc.tgz, dpkg-l.txt).
+# Modes : --simuler ou --plan (aucune modification), --apres-boot (controle final seul), --force (meme sans maj),
+#         --aide (usage). Tout autre argument est REFUSE sans rien executer (un « --help » a deja lance une vraie
+#         mise a jour). Sans argument : mise a jour reelle (c'est le mode du timer).
+# Retour arriere : sauvegardes dans <DATA_MOUNT>/backups/maj-AAAAMMJJ-HHMM (mongodump, etc.tgz, dpkg-l.txt).
 # =============================================================================
 set -u
+usage(){
+  cat <<'EOF'
+Usage: oms-maj-siem [--simuler | --plan | --force | --apres-boot | --aide]
+  (sans argument)  mise a jour reelle controlee (mode du timer hebdomadaire)
+  --simuler/--plan controles prealables, ressources et liste des paquets en attente ; rien n'est modifie
+  --force          mise a jour meme s'il n'y a aucun paquet en attente
+  --apres-boot     controle final apres le redemarrage declenche par la mise a jour
+  --aide           cet aide (rien n'est execute)
+EOF
+}
+# Les arguments sont valides AVANT tout effet de bord (dossier d'etat, verrou, apt).
+case "${1:-}" in
+  "")              MODE=normal ;;
+  --simuler|--plan) MODE=--simuler ;;
+  --force|--apres-boot) MODE="$1" ;;
+  -h|--help|--aide) usage; exit 0 ;;
+  *) echo "oms-maj-siem : argument inconnu '$1' ; rien n'a ete execute." >&2; usage >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "oms-maj-siem : un seul argument est accepte ; rien n'a ete execute." >&2; usage >&2; exit 2; }
 export LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-JOURNAL=/var/log/oms-maj-siem.log
-ETAT=/var/lib/oms-maj-siem; mkdir -p "$ETAT"
+# Emplacements surchargeables pour les tests hors ligne uniquement.
+JOURNAL="${OMS_MAJ_JOURNAL:-/var/log/oms-maj-siem.log}"
+ETAT="${OMS_MAJ_ETAT:-/var/lib/oms-maj-siem}"; mkdir -p "$ETAT"
 # Messagerie du site : 00-vars.env (SMTP_RELAY, SMTP_PORT, SMTP_FROM, SMTP_STARTTLS,
 # OMS_MAJ_MAIL_TO ou a defaut ALERT_EMAIL). Aucun relais ni destinataire implicite.
 site_var(){ # site_var CLE -> valeur dans le fichier de site (sans expansion)
@@ -58,7 +80,6 @@ case "$(site_var SMTP_STARTTLS)" in
   *) CURL_TLS=() ;;
 esac
 PILE_HOLD="mongodb-org mongodb-org-database mongodb-org-database-tools-extra mongodb-org-mongos mongodb-org-server mongodb-org-tools opensearch"
-MODE="${1:-normal}"
 HORO=$(date +%Y%m%d-%H%M)
 RAPPORT="$ETAT/rapport-en-cours.txt"
 
@@ -120,8 +141,41 @@ controle_final(){
   [ "$ok" = 1 ] && return 0 || return 1
 }
 
+# ---------------- ressources : memoire et disque, AVANT d'arreter ou d'ecrire quoi que ce soit ----------------
+# Seuils surchargeables dans 00-vars.env : OMS_MAJ_MEM_MIN_MO (memoire disponible, defaut 1024),
+# OMS_MAJ_VAR_MIN_MO (libre sur /var, defaut 3072), OMS_MAJ_SAUV_MIN_MO (libre minimal pour la sauvegarde, defaut 3072,\n# sinon taille de MongoDB + 1 Go), OMS_MAJ_DISQUE_MAX_PCT (occupation maximale du volume
+# de sauvegarde APRES la sauvegarde, defaut 97). Une VM de petite taille ou un disque presque plein n'a donc pas
+# le meme comportement qu'un serveur physique : la mise a jour est annulee proprement (rien d'arrete) au lieu de
+# remplir le disque ou de s'arreter faute de memoire en cours de route.
+mem_dispo_mo(){ awk '/^MemAvailable:/ {printf "%d", $2/1024; f=1} END {if (!f) print 0}' "${OMS_MAJ_MEMINFO:-/proc/meminfo}"; }
+dossier_existant(){ local d="$1"; while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do d="$(dirname "$d")"; done; echo "$d"; }
+df_champ(){ # df_champ <chemin> <colonne : 2 total, 3 utilise, 4 libre, 5 pourcentage> -> entier (Mo ou %)
+  df -Pm "$(dossier_existant "$1")" 2>/dev/null | awk -v c="$2" 'NR==2 {gsub("%","",$c); print $c+0}'; }
+taille_mo(){ if [ -d "$1" ]; then du -sm "$1" 2>/dev/null | awk '{print $1+0}'; else echo 0; fi; }
+dbpath_mongo(){ local p; p="$(sed -n -E 's/^[[:space:]]*dbPath:[[:space:]]*//p' /etc/mongod.conf 2>/dev/null | tail -1 | tr -d "\"' ")"; echo "${p:-/var/lib/mongodb}"; }
+controle_ressources(){ # $1 = dossier de la sauvegarde (non encore cree). Une ligne par controle ; code 1 si l'un est KO.
+  local ko=0 mem memmin varlibre varmin mongo besoin smin total utilise libre proj max
+  mem="$(mem_dispo_mo)"; memmin="${OMS_MAJ_MEM_MIN_MO:-$(site_var OMS_MAJ_MEM_MIN_MO)}"; memmin="${memmin:-1024}"
+  if [ "$mem" -ge "$memmin" ]; then echo "  [ok] memoire disponible ${mem} Mo (minimum ${memmin} Mo)"
+  else echo "  [KO] memoire disponible ${mem} Mo < ${memmin} Mo"; ko=1; fi
+  varlibre="$(df_champ /var 4)"; varmin="${OMS_MAJ_VAR_MIN_MO:-$(site_var OMS_MAJ_VAR_MIN_MO)}"; varmin="${varmin:-3072}"
+  if [ "${varlibre:-0}" -ge "$varmin" ]; then echo "  [ok] /var : ${varlibre} Mo libres (minimum ${varmin} Mo)"
+  else echo "  [KO] /var : ${varlibre:-0} Mo libres < ${varmin} Mo"; ko=1; fi
+  mongo="$(taille_mo "$(dbpath_mongo)")"; besoin=$(( mongo + 1024 )); smin="${OMS_MAJ_SAUV_MIN_MO:-$(site_var OMS_MAJ_SAUV_MIN_MO)}"; smin="${smin:-3072}"; [ "$besoin" -ge "$smin" ] || besoin="$smin"
+  total="$(df_champ "$1" 2)"; utilise="$(df_champ "$1" 3)"; libre="$(df_champ "$1" 4)"
+  max="${OMS_MAJ_DISQUE_MAX_PCT:-$(site_var OMS_MAJ_DISQUE_MAX_PCT)}"; max="${max:-97}"
+  if [ "${libre:-0}" -lt "$besoin" ]; then echo "  [KO] sauvegarde ($(dossier_existant "$1")) : ${libre:-0} Mo libres < ${besoin} Mo necessaires (mongodump ${mongo} Mo + marge)"; ko=1
+  else
+    proj=$(( (${utilise:-0} + besoin) * 100 / (${total:-1} > 0 ? ${total:-1} : 1) ))
+    if [ "$proj" -ge "$max" ]; then echo "  [KO] sauvegarde : volume a ${proj} % apres sauvegarde (maximum ${max} %)"; ko=1
+    else echo "  [ok] sauvegarde : ${libre} Mo libres, volume a ${proj} % apres sauvegarde (maximum ${max} %)"; fi
+  fi
+  return $ko
+}
+# Les paquets de la pile sont degeles le temps de l'operation : quoi qu'il arrive (erreur, signal), ils sont regeles.
+regeler(){ apt-mark hold $PILE_HOLD >/dev/null 2>&1; }
 : > "$RAPPORT"
-exec 9>/run/oms-maj-siem.lock; flock -n 9 || { echo "deja en cours"; exit 0; }
+exec 9>"${OMS_MAJ_LOCK:-/run/oms-maj-siem.lock}"; flock -n 9 || { echo "deja en cours"; exit 0; }
 
 # ---------------- mode apres redemarrage ----------------
 if [ "$MODE" = "--apres-boot" ]; then
@@ -140,11 +194,15 @@ PRE=1
 volume_attendu && { findmnt -n "$DATA" >/dev/null || { log "Prealable KO : $DATA non monte"; PRE=0; }; }
 [ "$(os_statut)" = green ] || { log "Prealable KO : OpenSearch $(os_statut)"; PRE=0; }
 [ "$(api_graylog)" = 200 ] || { log "Prealable KO : API Graylog $(api_graylog)"; PRE=0; }
-LIBRE=$(df --output=avail -BG /var | tail -1 | tr -dc 0-9); [ "${LIBRE:-0}" -ge 3 ] || { log "Prealable KO : /var ${LIBRE} Go libres"; PRE=0; }
 apt-get update -qq >> "$JOURNAL" 2>&1 || { log "Prealable KO : apt-get update"; PRE=0; }
+SAUV="$DATA/backups/maj-$HORO"
+RES="$(controle_ressources "$SAUV")" || { PRE=0; log "Prealable KO : ressources insuffisantes (memoire ou disque)"; }
+printf '%s\n' "$RES" | tee -a "$JOURNAL" >> "$RAPPORT"
 if [ "$PRE" = 0 ]; then log "RESULTAT : ANNULE (prealables)"; [ "$MODE" = --simuler ] || envoyer_mail "Mise a jour hebdomadaire ANNULEE"; exit 1; fi
 
 # ---------------- 2. inventaire ----------------
+trap 'regeler' EXIT
+trap 'exit 130' INT TERM HUP
 apt-mark unhold $PILE_HOLD >/dev/null 2>&1
 ATTENTE=$(apt-get -s -o Dpkg::Options::=--force-confold dist-upgrade 2>/dev/null | awk '/^Inst /{print $2" "$4}' | tr -d '(' )
 [ "$MODE" = --simuler ] && apt-mark hold $PILE_HOLD >/dev/null 2>&1
@@ -157,7 +215,7 @@ if [ "$NB" = 0 ] && [ "$REBOOT_AVANT" = 0 ] && [ "$MODE" != --force ]; then
 fi
 
 # ---------------- 3. sauvegarde ----------------
-SAUV="$DATA/backups/maj-$HORO"; mkdir -p "$SAUV"; chmod 700 "$SAUV"
+mkdir -p "$SAUV"; chmod 700 "$SAUV"
 systemctl start omni-backup-config && log "Sauvegarde chiffree omni-backup-config OK" || log "ATTENTION : omni-backup-config en echec"
 URI=$(grep -E "^mongodb_uri" /etc/graylog/server/server.conf | sed 's/^mongodb_uri *= *//')
 mongodump --quiet --uri="$URI" --out "$SAUV/mongodump" && log "mongodump OK ($SAUV)" || { log "ECHEC mongodump : arret"; apt-mark hold $PILE_HOLD >/dev/null; envoyer_mail "Mise a jour hebdomadaire ANNULEE (sauvegarde)"; exit 1; }
@@ -168,9 +226,12 @@ ls -1dt "$DATA"/backups/maj-* 2>/dev/null | tail -n +5 | xargs -r rm -rf   # gar
 # ---------------- 4. mise a jour ----------------
 if [ "$NB" -gt 0 ]; then
   systemctl stop graylog-server logstash
-  if apt-get -y -q -o Dpkg::Options::=--force-confold dist-upgrade >> "$JOURNAL" 2>&1; then log "Mise a jour apt OK"; else log "ECHEC apt (voir $JOURNAL)"; fi
+  APT_OK=1
+  if apt-get -y -q -o Dpkg::Options::=--force-confold dist-upgrade >> "$JOURNAL" 2>&1; then log "Mise a jour apt OK"; else log "ECHEC apt (voir $JOURNAL)"; APT_OK=0; fi
   dpkg --audit | head -5 | tee -a "$JOURNAL" >> "$RAPPORT"
-  apt-get -y -q autoremove --purge >> "$JOURNAL" 2>&1
+  # Apres un echec on ne purge rien : un autoremove sur une installation a moitie terminee peut retirer des paquets utiles.
+  if [ "$APT_OK" = 1 ]; then apt-get -y -q autoremove --purge >> "$JOURNAL" 2>&1
+  else log "autoremove ignore (apt en echec) ; reparer a la main : dpkg --configure -a puis apt-get -f install"; fi
   apt-get -q clean   # le cache des .deb (plusieurs Go) remplissait /var
 fi
 apt-mark hold $PILE_HOLD >/dev/null 2>&1
