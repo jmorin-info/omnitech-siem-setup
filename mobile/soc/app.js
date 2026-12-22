@@ -437,6 +437,25 @@ function mk(id,cfg){if(!$("#"+id))return;
   if(old&&old.canvas===cv&&old.config&&old.config.type===cfg.type){old.data=cfg.data;old.options=cfg.options;old.update("none");return;}
   if(old)old.destroy();charts[id]=new Chart(cv,cfg);}
 const noLeg={plugins:{legend:{display:false}}};
+/* Lot G (22/12/2026) : en affichage épuré, les courbes et colonnes sont dessinées par app-charts.js (SVG) à côté du canevas masqué ;
+   l'affichage classique garde Chart.js, inchangé. */
+let LAST_TS=null;const INVTL={};
+function scHost(cv){const box=cv.parentNode;let h=box.querySelector(":scope > .sc-host");if(!h){h=document.createElement("div");h.className="sc-host";box.insertBefore(h,cv.nextSibling);}return h;}
+function scHostOff(id){const cv=$("#"+id);if(!cv)return;const h=cv.parentNode.querySelector(":scope > .sc-host");if(h)h.remove();}
+function scOn(){return !!(window.socChart&&window.socChart.enabled());}
+function invTlChart(id,tl){INVTL[id]=tl;const cv=$("#"+id);if(!cv)return;
+  if(scOn()){if(charts[id]){try{charts[id].destroy();}catch(e){}delete charts[id];}
+    const lab=x=>{const m=/^\d{4}-(\d\d)-(\d\d)/.exec(x.t||"");return m?m[2]+"/"+m[1]:String(x.t||"").slice(5);};
+    window.socChart.columns(scHost(cv),{aria:t("inv_timeline"),
+      cols:tl.map(x=>({label:lab(x),title:String(x.t||""),parts:[{v:x.ok,tone:"ok",name:t("ch_ok")},{v:x.ko,tone:"bad",name:t("ch_ko")}]})),
+      legend:[{tone:"ok",name:t("ch_ok")},{tone:"bad",name:t("ch_ko")}]});return;}
+  scHostOff(id);
+  mk(id,{type:"bar",data:{labels:tl.map(x=>(x.t||"").slice(5)),datasets:[
+    {label:t("ch_ok"),data:tl.map(x=>x.ok),backgroundColor:socCss("--ok","#34d399"),stack:"s"},
+    {label:t("ch_ko"),data:tl.map(x=>x.ko),backgroundColor:socCss("--sev-critical","#f87171"),stack:"s"}]},
+    options:{maintainAspectRatio:false,plugins:{legend:{labels:{boxWidth:10,font:{size:10}}}},
+      scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,beginAtZero:true}}}});}
+document.addEventListener("soc:ui",function(){try{if(LAST_TS)renderTs(LAST_TS);Object.keys(INVTL).forEach(function(id){if($("#"+id))invTlChart(id,INVTL[id]);});}catch(e){}});
 
 async function loadAll(opts){
   // Actualisation automatique : silencieuse (aucune icône qui tourne toutes les minutes).
@@ -694,6 +713,17 @@ function renderTs(d){const s=(d&&d.series)||[];
   const sc=window.socScope;
   ovHead("cTs",sc==="ti"?(E?"Threat-intelligence matches per hour":"Correspondances de renseignement par heure"):sc==="all"?(E?"All detections per hour":"Toutes les détections par heure"):(E?"Behaviour detections per hour":"Détections de comportement par heure"),
     "24 h · "+ovNum(tot)+(E?" in total":" au total"));
+  LAST_TS=d;
+  if(scOn()){
+    if(charts.cTs){try{charts.cTs.destroy();}catch(e){}delete charts.cTs;}
+    const cvx=$("#cTs");
+    if(cvx){const card=cvx.closest(".card"),hd=card?card.querySelector("h3 > span:not(.tag):not(.livedot)"):null;
+      window.socChart.area(scHost(cvx),{points:s.map(x=>({t:Date.parse(x.t),v:x.n})),partialLast:true,
+        aria:hd?hd.textContent:(E?"Detections per hour":"Détections par heure"),unit:E?"detections":"détections",
+        partialNote:E?"(hour in progress)":"(heure en cours)",
+        emptyTitle:E?"No detection in the last 24 hours":"Aucune détection sur les dernières 24 h"});}
+    return;}
+  scHostOff("cTs");
   mk("cTs",{type:"line",data:{labels:lab,datasets:[{data:vals,borderColor:()=>socCss("--chart-1","#5b9bff"),borderWidth:2,
     fill:true,tension:.3,pointRadius:0,pointHoverRadius:4,
     segment:{borderDash:c=>c.p1DataIndex===vals.length-1?[4,4]:undefined},
@@ -1147,17 +1177,9 @@ function renderInvestigation(d){const w=$("#invWrap");if(!w||!d)return;
     src.map(s=>`<span class="pchip">${esc(s.k)} · ${(s.n||0).toLocaleString("fr")}</span>`).join(" ")+`</div>`;}
   w.innerHTML=`<div class="blk inv"><div class="lbl">${ic("globe")} ${t("inv_title")}</div>${h||'<div class="muted">'+t("inv_none")+'</div>'}</div>`;
   if(a.total&&(a.timeline||[]).length){const tl=a.timeline;
-    mk("invTl",{type:"bar",data:{labels:tl.map(x=>(x.t||"").slice(5)),datasets:[
-      {label:t("ch_ok"),data:tl.map(x=>x.ok),backgroundColor:socCss("--ok","#34d399"),stack:"s"},
-      {label:t("ch_ko"),data:tl.map(x=>x.ko),backgroundColor:socCss("--sev-critical","#f87171"),stack:"s"}]},
-      options:{maintainAspectRatio:false,plugins:{legend:{labels:{boxWidth:10,font:{size:10}}}},
-        scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,beginAtZero:true}}}});}
+    invTlChart("invTl",tl);}
   if(wn.total&&(wn.timeline||[]).length){const tl=wn.timeline;
-    mk("invTlW",{type:"bar",data:{labels:tl.map(x=>(x.t||"").slice(5)),datasets:[
-      {label:t("ch_ok"),data:tl.map(x=>x.ok),backgroundColor:socCss("--ok","#34d399"),stack:"s"},
-      {label:t("ch_ko"),data:tl.map(x=>x.ko),backgroundColor:socCss("--sev-critical","#f87171"),stack:"s"}]},
-      options:{maintainAspectRatio:false,plugins:{legend:{labels:{boxWidth:10,font:{size:10}}}},
-        scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,beginAtZero:true}}}});}}
+    invTlChart("invTlW",tl);}}
 function closeEnt(){$("#emodal").classList.remove("on");}
 
 // --- Flux temps réel (SSE) ---
