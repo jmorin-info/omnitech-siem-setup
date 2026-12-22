@@ -65,7 +65,7 @@ const document={querySelectorAll(){return [];}};
 const t=key=>key,esc=value=>value;
 ''' + renderer + '\nrenderRisk({threat_level:"SURVEILLE"});console.log(JSON.stringify(elements));'
     result = execute(script)
-    assert result["#tlabel"]["textContent"] == "SURVEILLE"
+    assert result["#tlabel"]["textContent"] == "SURVEILLÉ"   # displayed label is accented; the API value stays SURVEILLE
     assert result["#mlTop"]["innerHTML"] == '<div class="empty">empty_ml</div>'
 
 

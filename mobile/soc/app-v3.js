@@ -88,11 +88,23 @@ function updCluster(o){var d=document.querySelector("header .pill .dot");if(!d||
 /* ---------- routage par ancre : #p=page, #p=incidents&e=entité, #p=incidents&case=id ---------- */
 var ROUTING=false,LASTH=location.hash,PENDING_CASE=null,STARTED=false;
 function hashParams(){var o={};(location.hash||"").replace(/^#/,"").split("&").forEach(function(kv){var i=kv.indexOf("=");if(i>0){try{o[decodeURIComponent(kv.slice(0,i))]=decodeURIComponent(kv.slice(i+1));}catch(e){}}});return o;}
-function navTo(p){if(CMDPAGES.indexOf(p)<0)p="overview";if(p===curPage())return;ROUTING=true;try{goNav(p);}finally{ROUTING=false;}}
+/* 21/12/2026 : une page est valide si elle a un lien dans le menu (et non si elle figure dans une liste figée) :
+   « Réponse et interactions », « Environnement » et « DLP » ne retombent plus sur la vue d'ensemble. */
+function pageExists(p){return !!p&&!!document.querySelector('#nav a[data-p="'+String(p).replace(/[^a-z0-9-]/gi,"")+'"]');}
+function navTo(p){if(!pageExists(p))p="overview";if(p===curPage())return;ROUTING=true;try{goNav(p);}finally{ROUTING=false;}}
+/* Adresse partageable d'une vue : #p=page&clé=valeur… (filtre d'incidents f, fenêtre w, balise tag, etc.).
+   socGo ouvre la page ET applique les paramètres ; socHashReplace met à jour l'adresse sans recharger. */
+function hashOf(p,params){var h="#p="+p;Object.keys(params||{}).forEach(function(k){var v=params[k];if(v!==undefined&&v!==null&&v!==""&&v!==false)h+="&"+encodeURIComponent(k)+"="+encodeURIComponent(v);});return h;}
+window.socGo=function(p,params){openUrl(hashOf(p,params));};
+window.socHashReplace=function(p,params){var h=hashOf(p,params);if(location.hash===h)return;try{history.replaceState(null,"",h);LASTH=h;}catch(e){}};
+function applyParams(o){var p=curPage();
+  if(p==="incidents"&&o.f&&typeof window.socIncFilter==="function"){try{window.socIncFilter(o.f,true);}catch(e){}}
+  if(p==="detections"&&typeof window.socDetApply==="function"){try{window.socDetApply(o);}catch(e){}}}
 function openCaseId(id){var ok=false;try{ok=!!(window.socOpenCase&&window.socOpenCase(id));}catch(e){}
   PENDING_CASE=ok?null:id;}
 window.socCasesLoaded=function(){if(PENDING_CASE)openCaseId(PENDING_CASE);};
 function route(full){if(!appOn())return;var o=hashParams();navTo(o.p||(o.e||o["case"]?curPage():"overview"));
+  applyParams(o);
   if(full&&o.e){try{openEntity(o.e,String(o.e).split("\\").pop());}catch(e){}}
   if(o["case"])openCaseId(o["case"]);
   if(o.e||o["case"]){var h="#p="+curPage();try{history.replaceState(null,"",h);}catch(e){}LASTH=h;}}
@@ -101,7 +113,8 @@ window.addEventListener("hashchange",onHash);window.addEventListener("popstate",
 function openUrl(url){var i=String(url||"").indexOf("#"),h=i>=0?String(url).slice(i):"#p=incidents";if(location.hash===h){LASTH="";onHash();}else location.hash=h;}
 var PAGE_WRAP={twin:"#twinWrap",ems:"#emsWrap",network:"#netWrap",deploy:"#depWrap"};
 function afterNav(p){syncNav(p);socCloseSheet();var m=q1("main");if(m)m.scrollTop=0;
-  try{document.title=(window.socTitlePrefix?socTitlePrefix():"")+((titles[LANG]||titles.fr)[p]||"Console")+" · "+(window.SOC_APP_NAME||"OMNI SOC");}catch(e){}
+  try{var pt=(titles[LANG]||titles.fr)[p]||(window.socPages?window.socPages.label(p):"")||"Console";
+    document.title=(window.socTitlePrefix?socTitlePrefix():"")+pt+" · "+(window.SOC_APP_NAME||"OMNI SOC");}catch(e){}
   var sel=PAGE_WRAP[p];
   if(sel)setTimeout(function(){var w=q1(sel);if(w&&curPage()===p&&w.querySelector('p.muted[data-i18n$="_loading"]'))w.innerHTML='<div class="card">'+errBox(T("Page indisponible","Page unavailable"),"goNav('"+p+"')")+'</div>';},25000);
   if(p==="report")setTimeout(function(){var r=q1("#reportBody");if(r&&curPage()==="report"&&!r.innerHTML.trim())r.innerHTML=errBox(T("Rapport indisponible","Report unavailable"),"goNav('report')");},25000);}
@@ -115,6 +128,20 @@ function syncNav(p){var inBar=false;
   var mo=q1("#bMore");if(mo){if(inBar)mo.removeAttribute("aria-current");else mo.setAttribute("aria-current","page");}}
 function bnavI18n(){document.querySelectorAll("#bnav [data-fr]").forEach(function(s){s.textContent=EN()?s.getAttribute("data-en"):s.getAttribute("data-fr");});
 }
+/* Barre du bas (mobile) : Accueil, Incidents, Rechercher, DLP (ou Détections si la DLP n'est pas publiée), Plus.
+   Reconstruite à l'exécution car la page DLP est ajoutée par script ; le badge des incidents est conservé. */
+var BNAV_SIG="";
+function bnavBuild(){var b=q1("#bnav");if(!b)return;
+  var dlp=pageExists("dlp"),sig=dlp?"dlp":"det";if(sig===BNAV_SIG)return;BNAV_SIG=sig;
+  var old=q1("#bbInc"),keep=old?{h:old.hidden,t:old.textContent,a:old.getAttribute("aria-label")}:null;
+  var more=q1("#bMore");var moreHtml=more?more.outerHTML:"";
+  var svg=function(n){return '<svg class="svi" aria-hidden="true"><use href="#i-'+n+'"></use></svg>';};
+  var lk=function(p,ic,fr,en,extra){return '<a href="#p='+p+'" data-bp="'+p+'">'+svg(ic)+'<span data-fr="'+fr+'" data-en="'+en+'">'+fr+'</span>'+(extra||"")+'</a>';};
+  b.innerHTML=lk("overview","grid","Accueil","Home")+lk("incidents","alert","Incidents","Incidents",'<b class="bbadge" id="bbInc" hidden></b>')
+    +'<button type="button" id="bSearch" data-onclick="openPal()">'+svg("search")+'<span data-fr="Rechercher" data-en="Search">Rechercher</span></button>'
+    +(dlp?lk("dlp","shield","DLP","DLP"):lk("detections","target","Détections","Detections"))+moreHtml;
+  var nb=q1("#bbInc");if(nb&&keep){nb.hidden=keep.h;nb.textContent=keep.t;if(keep.a)nb.setAttribute("aria-label",keep.a);}
+  bnavI18n();syncNav(curPage());}
 if(typeof setLang==="function"){var _sl=setLang;window.setLang=function(){var r=_sl.apply(this,arguments);bnavI18n();var tb=q1("#themeBtn");if(tb){var lt=document.documentElement.getAttribute("data-theme")==="light";tb.textContent=lt?T("☾ Sombre","☾ Dark"):T("☀ Clair","☀ Light");tb.setAttribute("aria-label",T("Basculer thème clair / sombre","Toggle light / dark theme"));}netRender();if(q1("#sheet.on"))renderSheet();return r;};}
 function badges(hot){var b=q1("#bbInc");if(b){if(hot>0){b.textContent=hot>99?"99+":String(hot);b.hidden=false;b.setAttribute("aria-label",hot+T(" incidents critiques ou élevés ouverts"," open critical or high incidents"));}else b.hidden=true;}
   var a=document.querySelector('#nav a[data-p="incidents"]');if(a){var s=a.querySelector(".navbadge");if(hot>0){if(!s){s=document.createElement("span");s.className="navbadge";a.appendChild(s);}s.textContent=hot>99?"99+":String(hot);}else if(s)s.remove();}
@@ -250,10 +277,17 @@ async function renderSheet(){var body=q1("#shBody");if(!body)return;
   var p=curPage(),html="";
   var tt=q1("#shTitle");if(tt)tt.textContent=T("Menu","Menu");
   // pages (mobile)
-  html+='<div class="shpages"><div class="shsec">'+esc(T("Pages","Pages"))+'</div><div class="shgrid">';
-  document.querySelectorAll("#nav a[data-p]").forEach(function(a){var pg=a.getAttribute("data-p");var ic=a.querySelector(".ic");var lab=a.querySelector("span:not(.ic):not(.navbadge)");
+  /* pages regroupées comme le menu du bureau (mêmes groupes, même ordre) */
+  html+='<div class="shpages">';
+  var opened=false;
+  [].forEach.call((q1("#nav")||{children:[]}).children,function(n){
+    if(n.classList&&n.classList.contains("pro-nav-label")){if(n.hidden)return;if(opened)html+='</div>';html+='<div class="shsec">'+esc(n.textContent)+'</div><div class="shgrid">';opened=true;return;}
+    if(!n.matches||!n.matches("a[data-p]")||n.hidden)return;
+    if(!opened){html+='<div class="shsec">'+esc(T("Pages","Pages"))+'</div><div class="shgrid">';opened=true;}
+    var pg=n.getAttribute("data-p");var ic=n.querySelector(".ic");var lab=n.querySelector("span:not(.ic):not(.navbadge):not(.pro-nav-key)");
     html+='<button type="button" data-onclick="goNav(\''+pg+'\')"'+(pg===p?' aria-current="page"':'')+'>'+(ic?ic.innerHTML:"")+'<span>'+esc(lab?lab.textContent:pg)+'</span></button>';});
-  html+='</div></div>';
+  if(opened)html+='</div>';
+  html+='</div>';
   // notifications
   await pushRefresh().catch(function(){});
   var ps=PUSH.s,pl={on:T("Activées sur cet appareil","Enabled on this device"),off:T("Désactivées","Disabled"),denied:T("Bloquées dans le navigateur","Blocked by the browser"),
@@ -299,14 +333,16 @@ document.addEventListener("keydown",function(e){var s=q1("#sheet.on");if(!s)retu
 
 /* ---------- démarrage ---------- */
 function afterStart(){if(STARTED)return;STARTED=true;var o=hashParams();
-  if(o.p)navTo(o.p);
+  if(o.p){navTo(o.p);applyParams(o);}
   if(o["case"])PENDING_CASE=o["case"];
-  syncNav(curPage());bnavI18n();metaTheme();
+  bnavBuild();syncNav(curPage());bnavI18n();metaTheme();
   if(o.e||o["case"])setTimeout(function(){var h="#p="+curPage();try{history.replaceState(null,"",h);}catch(e){}LASTH=h;},8000);
   else LASTH=location.hash;
   setTimeout(pushResync,4000);}
 if(typeof start==="function"){var _sa=start;window.start=function(){var r=_sa.apply(this,arguments);try{afterStart();}catch(e){}return r;};}
 if(appOn())afterStart();
+window.addEventListener("load",bnavBuild);
+try{var navEl=q1("#nav");if(navEl)new MutationObserver(function(){bnavBuild();}).observe(navEl,{childList:true});}catch(e){}
 syncNav(curPage());bnavI18n();
 swInit();
 })();

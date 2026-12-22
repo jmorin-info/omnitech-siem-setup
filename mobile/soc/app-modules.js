@@ -181,7 +181,10 @@
         box.appendChild(button("Retirer ce widget",function(){p.widgets.splice(index,1);state.preview=null;renderEditor(p.id);}));form.appendChild(box);
       });
       form.appendChild(button("Ajouter un widget",function(){if(p.widgets.length<12){p.widgets.push(widget());state.preview=null;renderEditor(p.id);}}));
-      form.appendChild(button("Supprimer cette page",function(){if(window.confirm("Retirer la page « "+p.title+" » de la configuration ?")){state.draft.pages=state.draft.pages.filter(function(x){return x.id!==p.id;});state.preview=null;renderEditor();}}));
+      form.appendChild(button("Supprimer cette page",function(){var drop=function(){state.draft.pages=state.draft.pages.filter(function(x){return x.id!==p.id;});state.preview=null;renderEditor();};
+        /* 21/12/2026 : confirmation commune (socAsk) ; confirm() natif seulement si elle est absente */
+        if(typeof window.socAsk==="function"){window.socAsk({title:"Supprimer la page « "+p.title+" » ?",lead:"La page est retirée du brouillon de configuration ; rien n'est publié avant l'enregistrement.",effects:["La page disparaît du menu une fois la configuration enregistrée."],okLabel:"Supprimer la page",tone:"danger",run:function(){return Promise.resolve({ok:true});}}).then(function(yes){if(yes)drop();});return;}
+        if(window.confirm("Retirer la page « "+p.title+" » de la configuration ?"))drop();}));
     } else message(form,"Créer une page ou choisir un préréglage pour commencer.");
     var save = node("section","card modules-save"); var motif=input(save,"Motif du changement","",function(){state.preview=null;});
     var feedback=node("div"); var publishButton=button("Publier ces réglages",function(){submit(false);});publishButton.disabled=true;

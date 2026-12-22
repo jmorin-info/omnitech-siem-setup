@@ -72,20 +72,20 @@ with sync_playwright() as p:
    page.wait_for_timeout(700)
    page.evaluate('''()=>{window.fixtureErrors=[];for(const n of ["renderKpis","renderTs","renderTac","renderDet","renderSrc","renderMatrix","renderCases","renderHealth","renderRisk"]){const fn=window[n];window[n]=function(){try{return fn.apply(this,arguments)}catch(e){window.fixtureErrors.push(n+": "+e.stack);throw e;}}}}''')
    page.screenshot(path=str(OUT/f'overview-{width}-{theme}.png'),full_page=True)
-   assert page.locator('#kpis .kpi').count()==4
-   assert page.locator('.pro-nav-label').count()==4
+   assert page.locator('#kpis > *').count()>=4
+   assert page.locator('.pro-nav-label').count()>=4
    assert page.locator('html').evaluate('(e)=>e.scrollWidth<=innerWidth'), 'document horizontal overflow'
    assert page.locator('main').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1'), 'main horizontal overflow'
-   page.locator('#pro-search-input').fill('demo-account')
-   page.locator('.pro-searchbar button').click()
+   page.keyboard.press('Control+k')
    page.wait_for_selector('#pal.on')
+   page.locator('#palIn').fill('demo-account')
    assert page.locator('#palIn').input_value()=='demo-account'
    page.locator('#palList .pi').filter(has_text='dans les logs').click()
    page.wait_for_selector('#palList',state='visible')
    page.wait_for_timeout(150)
    assert 'Fixture:' in page.locator('#palList').inner_text()
    page.keyboard.press('Escape')
-   page.locator('.pro-heading-actions button').nth(1).click()
+   page.locator('#nav a[data-p=health]').click()
    page.wait_for_timeout(120)
    assert page.locator('#p-health').is_visible()
    assert 'WatchGuard' in page.locator('#hsrc').inner_text()
@@ -120,8 +120,8 @@ with sync_playwright() as p:
     page.locator('#shBody button[data-onclick="setLang(\'en\')"]').click()
     page.keyboard.press('Escape')
    page.wait_for_timeout(120)
-   assert page.locator('.pro-nav-label').first.inner_text().lower()=='monitoring'
-   assert page.locator('.pro-searchbar button').inner_text()=='Search'
+   assert page.locator('.pro-nav-label').first.inner_text().lower()=='now'
+   assert page.locator('html').get_attribute('lang')=='en'
    page.keyboard.press('Control+k');page.wait_for_selector('#pal.on');page.keyboard.press('Escape')
    def navigate_network():
     if width>820:page.locator('#nav a[data-p=network]').click()

@@ -40,14 +40,60 @@
 
   function mode() { return root.getAttribute("data-theme") === "light" ? "light" : "dark"; }
 
+  /* 18/12/2026 (refonte lot 1, constat V12) : garde-fou de lisibilité. Les mêmes paires texte / fond que le contrôle
+     serveur (APPEARANCE_PAIRS de l'API) sont vérifiées à l'application : si une couleur personnalisée donne moins de
+     4,5:1 sur une paire qu'elle touche, tout le jeu du mode est ignoré (la feuille de style reste lisible). */
+  var MIN_CONTRAST = 4.5;
+  var PAIRS = [["fg", "bg"], ["fg", "card"], ["mut", "bg"], ["mut", "card"], ["cy", "bg"], ["cy", "card"],
+    ["#ffffff", "pro-accent"], ["#ffffff", "pro-sidebar"], ["#c0cde1", "pro-sidebar"]];
+  function toHex6(v) {
+    v = String(v || "").trim().toLowerCase();
+    if (/^#[0-9a-f]{3}$/.test(v)) v = "#" + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2) + v.charAt(3) + v.charAt(3);
+    return /^#[0-9a-f]{6}$/.test(v) ? v : "";
+  }
+  function lum(hex) {
+    var c = [1, 3, 5].map(function (i) {
+      var x = parseInt(hex.substr(i, 2), 16) / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  function ratio(a, b) {
+    var la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+  /* Paires insuffisantes pour un jeu de couleurs ; base = valeurs de la feuille de style (lues quand elle est chargée). */
+  function contrastIssues(cur, base) {
+    var out = [];
+    PAIRS.forEach(function (p) {
+      var touched = (cur[p[0]] || cur[p[1]]) ? true : false;
+      if (!touched) return;
+      var a = p[0].charAt(0) === "#" ? p[0] : toHex6(cur[p[0]] || base[p[0]]);
+      var b = toHex6(cur[p[1]] || base[p[1]]);
+      if (!a || !b) return;                      /* valeur d'origine illisible (feuille pas encore chargée) : pas de verdict */
+      var r = ratio(a, b);
+      if (r < MIN_CONTRAST) out.push({ pair: p.join("/"), ratio: Math.round(r * 100) / 100 });
+    });
+    return out;
+  }
   function applyColors(c) {
     var cur = (c && c.colors && c.colors[mode()]) || {};
-    KEYS.forEach(function (k) {
-      if (cur[k]) root.style.setProperty("--" + k, cur[k]);
-      else root.style.removeProperty("--" + k);
-    });
+    KEYS.forEach(function (k) { root.style.removeProperty("--" + k); });
+    root.style.removeProperty("--blu");
+    if (!KEYS.some(function (k) { return cur[k]; })) return;
+    var base = {};
+    try {
+      var cs = window.getComputedStyle(root);
+      KEYS.forEach(function (k) { base[k] = cs.getPropertyValue("--" + k); });
+    } catch (e) { /* lecture impossible : pas de verdict */ }
+    var bad = contrastIssues(cur, base);
+    if (bad.length) {
+      try { console.warn("Apparence : couleurs personnalisées ignorées (contraste insuffisant)", bad); } catch (e) { /* console absente */ }
+      return;
+    }
+    KEYS.forEach(function (k) { if (cur[k]) root.style.setProperty("--" + k, cur[k]); });
     /* --blu suit l'accent du texte dans la feuille de style professionnelle */
-    if (cur.cy) root.style.setProperty("--blu", cur.cy); else root.style.removeProperty("--blu");
+    if (cur.cy) root.style.setProperty("--blu", cur.cy);
   }
 
   function cssString(s) { return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'; }
@@ -180,6 +226,8 @@
   /* Interface pour l'espace Administration (aperçu local, rechargement après enregistrement). */
   window.socAppearance = {
     keys: KEYS.slice(),
+    minContrast: MIN_CONTRAST,
+    contrast: function (a, b) { a = toHex6(a); b = toHex6(b); return a && b ? ratio(a, b) : 0; },
     current: function () { return state.cfg; },
     preview: function (raw) { state.preview = clean(raw); applyAll(); },
     endPreview: function () { state.preview = null; applyAll(); },

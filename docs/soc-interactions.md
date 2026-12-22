@@ -145,6 +145,12 @@ acknowledgments, deadline reminders — is written to the **outbox** (`boite-env
 channel, recipients, subject, body and link, and journaled as `notification_simulee`. Administrators read it in the
 console; in simulation it keeps the answer links so the SOC can test the user journey end to end.
 
+The console shows it in the administrators-only **Outbox** tab of the *Response and interactions* page (the 100 most
+recent messages, never sent in simulation), each with a **Copy** button. The **Crisis** tab has the same button on every
+draft. A page that already knows the context (an incident or an entity panel) opens the response form with
+`window.socRespond({compte, upn, hote, ip, incident, motif})`: the form arrives filled in, and nothing is sent until the
+analyst reviews it and creates the request.
+
 Alert mails themselves are produced by `omni-alert-triage` (see [Triage and alerting](triage-and-alerting.md)); push
 notifications to the console PWA are reserved for `SOC_ADMINS` and come from `omni-mobile-api`.
 

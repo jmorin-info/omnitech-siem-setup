@@ -50,6 +50,7 @@ class FakeOpenSearch:
     """Answers the shapes of search the DLP page issues; records every request."""
     def __init__(self, state="ready", rows=(), old=()):
         self.state, self.rows, self.old, self.calls = state, list(rows), list(old), []
+        self.signals, self.members, self.people, self.files = [], [], [], []
     def __call__(self, index, body):
         self.calls.append((index, body))
         aggs = body.get("aggs") or {}
@@ -59,6 +60,23 @@ class FakeOpenSearch:
             return _result(0, shards=0)
         if self.state == "empty":
             return _result(0)
+        text = json.dumps(body.get("query") or {})
+        if "act" in aggs and "people" in aggs:
+            return _result(18, aggs={"act": {"doc_count": 11}, "sessions": {"value": 34}, "people": {"doc_count": 12, "n": {"value": 4}},
+                                     "addr": {"doc_count": 6, "n": {"value": 2}}})
+        if "who" in aggs:
+            return _result(sum(b["doc_count"] for b in self.people), aggs={"n": {"value": len(self.people)}, "who": {"buckets": self.people}})
+        if "files" in aggs:
+            return _result(sum(b["doc_count"] for b in self.files), aggs={"n": {"value": len(self.files)}, "files": {"buckets": self.files}})
+        if not aggs and body.get("_source") and body.get("size", 0) >= 1000 and "dlp_rule_id" in text:
+            return _result(len(self.signals), self.signals)
+        if not aggs and body.get("_source") and '"terms": {"dlp_event_id"' in text and "must_not" not in text:
+            return _result(len(self.members), self.members)
+        if not aggs and body.get("_source") and '"term": {"dlp_event_id"' in text:
+            wanted = [s for s in self.signals if s.get("dlp_event_id") in text]
+            return _result(len(wanted), wanted)
+        if not aggs and body.get("_source") and "dlp_identity_key" in text and "must_not" in text:
+            return _result(len(self.members), self.members)
         if not aggs:
             return _result(10)
         if "s" in aggs and "dlp_supersedes" in json.dumps(aggs):
@@ -71,7 +89,7 @@ class FakeOpenSearch:
                                     "rule": _buckets(("DLP-001", 4), ("DLP-002", 3), ("", 2)), "ev": _buckets(("n1_connection", 7)),
                                     "obs": _buckets(("observed", 7)), "sev": _buckets(("INFO", 5), ("ELEVE", 2)), "chains": {"value": 3}})
         if "svc" in aggs:
-            return _result(4, aggs={"svc": {"buckets": [{"key": "ai-provider-a", "doc_count": 4, "accounts": {"value": 2},
+            return _result(4, aggs={"svc": {"buckets": [{"key": "ai-provider-a", "doc_count": 4, "accounts": {"doc_count": 3, "n": {"value": 2}}, "addresses": {"doc_count": 1, "n": {"value": 1}}, "sessions": {"value": 34},
                                                           "status": _buckets(("unknown", 4)), "sent": {"doc_count": 0, "bytes": {"value": 0}}}]},
                                     "status": _buckets(("unknown", 4)), "channel": _buckets(("api", 3), ("web_ui", 1)),
                                     "unknown": {"doc_count": 4, "dest": _buckets(("ai.example", 4))},
@@ -168,7 +186,8 @@ def test_ai_and_storage_views_expose_aggregates_without_account_names(dlp):
     with serve(dlp.H) as base:
         _, ai, _ = call(dlp, base, "/m/api/dlp/ai")
         _, storage, _ = call(dlp, base, "/m/api/dlp/storage")
-    assert ai["services"][0]["accounts"] == 2 and ai["services"][0]["measured"] is False and ai["unknown"][0]["k"] == "ai.example"
+    assert ai["services"][0]["accounts"] == 2 and ai["services"][0]["addresses"] == 1 and ai["services"][0]["sessions"] == 34
+    assert ai["services"][0]["measured"] is False and ai["unknown"][0]["k"] == "ai.example"
     assert ai["chains"][0]["id"] == "DLP-009"
     assert storage["platforms"][0]["daily_normal"] == 2.0 and storage["platforms"][0]["daily_recent"] == 1.0 and storage["external_total"] == 2
     for body in (ai, storage):
@@ -312,7 +331,7 @@ def test_account_tabs_filter_after_the_counters_so_every_tab_count_is_right(dlp)
     assert "post_filter" not in everything and deleted["post_filter"]["bool"]["filter"][1]["terms"]["dlp_category"] == ["delete"]
     assert read["query"] == everything["query"] == deleted["query"]
     reuse = {e["target"] + e["extra"]["tab"]: e["extra"].get("motif_reuse") for e in journal["entries"]}
-    assert reuse == {"account:alice@example.testread": None, "account:alice@example.testall": None, "account:alice@example.testdeleted": True}
+    assert reuse == {"account:alice@example.testread": None, "account:alice@example.testall": None, "account:alice@example.testdeleted": None}  # a reuse claimed by the client is ignored
 def test_storage_figures_are_all_bounded_to_the_chosen_period(dlp):
     with serve(dlp.H) as base:
         code, body, _ = call(dlp, base, "/m/api/dlp/storage?days=7")
@@ -429,7 +448,8 @@ def test_dlp_front_is_csp_compatible_passive_and_free_of_emoji():
 def test_front_does_not_keep_or_prefill_reasons_and_ignores_stale_answers():
     js = (SOC / "app-dlp.js").read_text(encoding="utf-8")
     assert "S.inv.motif" not in js and "motif.value = S." not in js                      # the reason is typed for every lookup
-    assert "X-DLP-Reuse" in js and "INV_TTL_MS" in js and "clearInv()" in js              # reuse only inside one result, expiry, clean on leaving
+    assert "X-DLP-Reuse" not in js and "INV_TTL_MS" in js and "clearInv()" in js            # no reuse, result expiry, clean on leaving
+    assert "askMotif(" in js and "last.motif" not in js and "motif: r.motif" not in js        # a reason is asked for every page, filter, tab and sheet
     assert js.count("seq !== S.seq") >= 3 and "rs !== S.inv.seq" in js                    # request sequence tokens
     assert "Plus de 90" not in js and "Over 90" not in js and "Trois plateformes" not in js and "Burn-in" not in js
     assert re.search(r"function statusOnce", js) and "STATUS_TTL_MS" in js
@@ -445,3 +465,173 @@ def test_dlp_backend_code_has_no_action_path_and_no_write_verb():
         for number, line in enumerate(text.splitlines(), 1):
             assert not action.search(line), f"{name}:{number}: {line.strip()}"
     assert "dlp" not in (ROOT / "mobile" / "soc" / "sw.js").read_text(encoding="utf-8").split("DATA_OK")[1].split("]);")[0].lower()
+
+# ---------------------------------------------------------------------------------------------- signals, sheet, people, files (21/12/2026)
+E1, E2, E3 = ("11111111-1111-4111-8111-11111111111%d" % i for i in (1, 2, 3))
+M1, M2, M3 = ("22222222-2222-4222-8222-22222222222%d" % i for i in (1, 2, 3))
+def _signal(event_id, rule, user, minute, **extra):
+    row = {"timestamp": "2026-12-01T10:%02d:09.100Z" % minute, "user": user, "dlp_identity_key": user, "dlp_event_id": event_id, "dlp_rule_id": rule,
+           "dlp_category": "ai_transfer", "dlp_severity": "INFO", "dlp_confidence": 19, "dlp_evidence_level": "n2_transfer",
+           "dlp_observation": "observed", "dlp_attribution": "deterministic", "dlp_correlation_id": "c-" + event_id,
+           "dlp_member_event_ids": ",".join([M1, M2]), "dlp_window_start": "2026-12-01T10:%02d:00.000Z" % max(0, minute - 5),
+           "dlp_score_breakdown": json.dumps({"attribution": 4, "ceiling": 40, "destination_contact": 8, "sensitive_access": 10})}
+    row.update(extra)
+    return row
+SIGNALS = [_signal(E1, "DLP-003", "carol.test", 5, dlp_ai_status="unauthorized", dlp_destination_type="personal_cloud",
+                   dlp_file_classification="CONFIDENTIEL", dlp_classification_basis="path", dlp_file_count=200, dlp_bytes_transferred=3 * 1048576),
+           _signal(E2, "DLP-028", "dave.test", 30, dlp_file_classification="INTERNE", dlp_classification_basis="default", dlp_session_count=40),
+           _signal(E3, "DLP-017", "ip:192.0.2.7", 50, dlp_attribution="unknown", dlp_target_type="anyone_link", dlp_file_classification="CONFIDENTIEL",
+                   dlp_classification_basis="path")]
+MEMBERS = [{"timestamp": "2026-12-01T10:00:01.000Z", "dlp_event_id": M1, "user": "carol.test", "file_name": "plan-a.xlsx", "file_path": "Docs/Team/plan-a.xlsx",
+            "host_name": "ws-test-01", "dlp_file_classification": "CONFIDENTIEL", "dlp_classification_basis": "path", "dlp_source_type": "onedrive",
+            "dlp_signal": "file_sync"},
+           {"timestamp": "2026-12-01T10:01:01.000Z", "dlp_event_id": M2, "user": "carol.test", "file_name": "notes.txt", "dlp_file_classification": "INTERNE",
+            "dlp_source_type": "onedrive", "dlp_signal": "file_sync"}]
+def named(path, user="alice", motif=MOTIF, reuse=False):
+    headers = {"X-DLP-Motif": urllib.parse.quote(motif)}
+    if reuse:
+        headers["X-DLP-Reuse"] = "1"
+    return headers
+def test_priority_is_computed_from_the_rule_event_and_attribution_caps_it(dlp):
+    high = dict(SIGNALS[0])
+    assert dlp.dlp_priority(high)[0] == "a_regarder" and "destination_unauthorized" in dlp.dlp_priority(high)[2]
+    assert dlp.dlp_priority(SIGNALS[1])[0] == "information"                               # an INTERNE default is not a judgement
+    prio, points, why = dlp.dlp_priority(SIGNALS[2])
+    assert prio == "normale" and points >= 4 and "attribution_unknown" in why             # unknown attribution never goes above normal
+    assert dlp.dlp_priority({"dlp_severity": "ELEVE", "dlp_attribution": "deterministic"})[0] == "a_regarder"
+    assert [dlp.dlp_confidence_band(v) for v in (10, 40, 70, None)] == ["low", "medium", "high", ""]
+def test_signals_are_listed_by_priority_with_the_file_found_in_their_member_events(dlp):
+    dlp.fake.signals, dlp.fake.members = list(SIGNALS), list(MEMBERS)
+    with serve(dlp.H) as base:
+        code, body, _ = call(dlp, base, "/m/api/dlp/signals?days=7", headers=named("signals"))
+        assert code == 200 and [r["dlp_event_id"] for r in body["rows"]] == [E1, E3, E2]
+        assert body["counts"] == {"a_regarder": 1, "normale": 1, "information": 1} and body["total"] == 3 and body["capped"] is False
+        first = body["rows"][0]
+        assert first["priority"] == "a_regarder" and first["members"] == 2 and "member_ids" not in first and "dlp_member_event_ids" not in first
+        assert first["file"] == {"name": "plan-a.xlsx", "path": "Docs/Team/plan-a.xlsx", "classification": "CONFIDENTIEL", "basis": "path", "more": 1}
+        assert first["host"] == "ws-test-01" and first["confidence_band"] == "low"
+        code, only, _ = call(dlp, base, "/m/api/dlp/signals?priority=a_regarder&min_class=CONFIDENTIEL", headers=named("signals"))
+        assert [r["dlp_event_id"] for r in only["rows"]] == [E1] and only["counts"]["information"] == 0
+        assert call(dlp, base, "/m/api/dlp/signals?attributed=known", headers=named("signals"))[1]["total"] == 2
+        assert call(dlp, base, "/m/api/dlp/signals?rule=DLP-028", headers=named("signals"))[1]["total"] == 1
+        page = call(dlp, base, "/m/api/dlp/signals?size=5&page=9", headers=named("signals"))[1]
+        assert page["page"] == 1 and page["pages"] == 1
+    scan = [c[1] for c in dlp.fake.calls if c[1].get("size") == dlp.DLP_SIGNAL_SCAN][0]
+    assert set(scan["_source"]) == set(dlp.DLP_FIELDS) and scan["sort"] == [{"timestamp": "desc"}]
+def test_named_views_use_the_same_guard_reason_and_journal_as_the_investigation(dlp, monkeypatch):
+    dlp.fake.signals, dlp.fake.members = list(SIGNALS), list(MEMBERS)
+    dlp.fake.people = [{"key": "carol.test", "doc_count": 5}]
+    with serve(dlp.H) as base:
+        for name in ("signals", "signal", "people", "files"):
+            suffix = "?id=" + E1 if name == "signal" else ""
+            path = "/m/api/dlp/" + name + suffix
+            assert call(dlp, base, path, user=None)[0] == 401
+            assert call(dlp, base, path)[0] == 400                                            # no reason
+            assert call(dlp, base, path, headers=named(name, motif="short"))[0] == 400
+            assert call(dlp, base, path, user="carol", headers=named(name))[0] == 403         # not in DLP_ANALYSTS
+            assert call(dlp, base, path, headers=named(name))[0] == 200
+        assert call(dlp, base, "/m/api/dlp/signals?priority=zzz", headers=named("signals"))[0] == 400
+        assert call(dlp, base, "/m/api/dlp/signals?min_class=zzz", headers=named("signals"))[0] == 400
+        assert call(dlp, base, "/m/api/dlp/signal?id=not-a-uuid", headers=named("signal"))[0] == 400
+        assert call(dlp, base, "/m/api/dlp/people?sort=zzz", headers=named("people"))[0] == 400
+        call(dlp, base, "/m/api/dlp/signals", headers=named("signals", reuse=True))
+        _, journal, _ = call(dlp, base, "/m/api/dlp/consultations", user="admin1")
+    assert journal["chain_ok"] is True
+    consulted = [e for e in journal["entries"] if e["action"].startswith("dlp_consult_")]
+    assert {e["action"] for e in consulted} == {"dlp_consult_signals", "dlp_consult_signal", "dlp_consult_people", "dlp_consult_files"}
+    assert all(e["motif"] == MOTIF and e["result"].endswith("lignes") for e in consulted)
+    assert all(e["extra"].get("motif_reuse") is None for e in consulted)                         # the server never records a reuse
+    denied = {(e["actor"], e["action"], e["extra"]["code"]) for e in journal["entries"] if e["action"].startswith("dlp_denied_")}
+    assert ("carol", "dlp_denied_signals", "role") in denied and ("alice", "dlp_denied_people", "bad_request") in denied
+    monkeypatch.setattr(dlp, "DLP_CONSULT_FILE", "/nonexistent-dir/x/dlp-consult.jsonl")
+    with serve(dlp.H) as base:
+        code, body, _ = call(dlp, base, "/m/api/dlp/signals", headers=named("signals"))
+    assert code == 503 and body["error"] == "journal_unavailable" and "rows" not in body
+def test_signal_sheet_returns_the_rule_explained_the_score_and_the_member_events(dlp):
+    dlp.fake.signals, dlp.fake.members = [SIGNALS[0]], list(MEMBERS)
+    with serve(dlp.H) as base:
+        code, body, _ = call(dlp, base, "/m/api/dlp/signal?id=" + E1, headers=named("signal"))
+    assert code == 200
+    sig, rule = body["signal"], body["rule"]
+    assert sig["dlp_event_id"] == E1 and sig["priority"] == "a_regarder" and sig["dlp_window_start"] and sig["file"]["more"] == 1
+    assert rule["id"] == "DLP-003" and rule["window_minutes"] == 15 and rule["description"]
+    by_name = {t["name"]: t for t in rule["thresholds"]}
+    assert by_name["sent_mib"]["unit"] == "MiB" and by_name["sent_mib"]["observed"] == 3.0 and by_name["sent_mib"]["default"] == 50
+    assert body["score_ceiling"] == 40 and {"key": "attribution", "points": 4} in body["score_parts"] and all(p["key"] != "ceiling" for p in body["score_parts"])
+    assert body["members"]["how"] == "engine" and body["members"]["returned"] == 2 and body["members"]["events"][0]["file_name"] == "plan-a.xlsx"
+    assert body["context"]["same_person_signals_7d"] >= 0
+    member_query = [c[1] for c in dlp.fake.calls if c[1].get("_source") and '"terms": {"dlp_event_id"' in json.dumps(c[1].get("query"))][0]
+    assert member_query["sort"] == [{"timestamp": "asc"}] and set(member_query["_source"]) <= set(dlp.DLP_MEMBER_FIELDS)
+def test_signal_without_a_member_list_is_matched_by_identity_and_window(dlp):
+    old = {k: v for k, v in SIGNALS[0].items() if k not in ("dlp_member_event_ids", "dlp_window_start")}
+    dlp.fake.signals, dlp.fake.members = [old], list(MEMBERS)
+    with serve(dlp.H) as base:
+        _, body, _ = call(dlp, base, "/m/api/dlp/signal?id=" + E1, headers=named("signal"))
+    assert body["members"]["how"] == "reconstructed" and body["members"]["returned"] == 2
+    query = [c[1] for c in dlp.fake.calls if c[1].get("_source") and "must_not" in json.dumps(c[1].get("query")) and "dlp_identity_key" in json.dumps(c[1].get("query"))][0]
+    assert {"term": {"dlp_identity_key": "carol.test"}} in query["query"]["bool"]["filter"]
+def test_member_window_is_sent_in_the_index_time_format(dlp):
+    # the index maps `timestamp` as "yyyy-MM-dd HH:mm:ss.SSS": any other form makes OpenSearch refuse the whole search (5xx sheet)
+    stamp = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}")
+    assert dlp._dlp_index_time("2026-12-01T10:05:00.000Z") == "2026-12-01 10:05:00.000"
+    assert dlp._dlp_index_time("2026-12-01 10:20:09.100", 15) == "2026-12-01 10:05:09.100"
+    assert dlp._dlp_index_time("not a date") is None and dlp._dlp_index_time(None) is None
+    for window_start in (None, "2026-12-01T10:00:00.000Z"):
+        old = {k: v for k, v in SIGNALS[0].items() if k != "dlp_member_event_ids"}
+        old["timestamp"] = "2026-12-01 10:05:09.100"
+        old["dlp_window_start"] = window_start
+        dlp.fake.signals, dlp.fake.members = [old], list(MEMBERS)
+        dlp.fake.calls.clear()
+        with serve(dlp.H) as base:
+            code, body, _ = call(dlp, base, "/m/api/dlp/signal?id=" + E1, headers=named("signal"))
+        assert code == 200 and body["members"]["how"] == "reconstructed"
+        query = [c[1] for c in dlp.fake.calls if "must_not" in json.dumps(c[1].get("query")) and "dlp_identity_key" in json.dumps(c[1].get("query"))][0]
+        bounds = [f["range"]["timestamp"] for f in query["query"]["bool"]["filter"] if "range" in f][0]
+        assert stamp.fullmatch(bounds["gte"]) and stamp.fullmatch(bounds["lte"])
+def test_unknown_signal_is_a_clear_404(dlp):
+    with serve(dlp.H) as base:
+        code, body, _ = call(dlp, base, "/m/api/dlp/signal?id=" + E2, headers=named("signal"))
+    assert code == 404 and body["error"] == "not_found" and body["available"] is False
+def test_people_are_ranked_and_addresses_are_kept_apart(dlp):
+    def bucket(key, docs, signals=0, conf=0, ai=0):
+        return {"key": key, "doc_count": docs, "signals": {"doc_count": signals}, "conf": {"doc_count": conf}, "strict": {"doc_count": 0},
+                "ai": {"doc_count": ai, "s": {"value": ai}}, "cloud": {"doc_count": 0}, "ext": {"doc_count": 0}, "bytes": {"value": 2048},
+                "files": {"value": 3}, "unk": {"doc_count": docs if key.startswith("ip:") else 0}, "last": {"value": 1.0, "value_as_string": "2026-12-01T10:00:00Z"},
+                "disp": {"hits": {"hits": [{"_source": {"user": key + "-display"}}]}}}
+    dlp.fake.people = [bucket("dave.test", 50), bucket("carol.test", 5, signals=2, conf=2, ai=9), bucket("ip:192.0.2.9", 80), bucket("app", 9)]
+    with serve(dlp.H) as base:
+        _, body, _ = call(dlp, base, "/m/api/dlp/people?days=7", headers=named("people"))
+        _, by_volume, _ = call(dlp, base, "/m/api/dlp/people?sort=events", headers=named("people"))
+    assert [r["identity_key"] for r in body["rows"]] == ["carol.test", "dave.test"] and body["rows"][0]["priority"] == "a_regarder"
+    assert body["rows"][0]["max_classification"] == "CONFIDENTIEL" and body["rows"][0]["ai_sessions"] == 9 and body["rows"][0]["user"] == "carol.test-display"
+    assert [r["identity_key"] for r in body["unattributed"]] == ["ip:192.0.2.9", "app"] and body["unattributed_total"] == 2
+    assert [r["identity_key"] for r in by_volume["rows"]] == ["dave.test", "carol.test"]
+def test_files_are_ranked_by_sensitivity_and_interface_files_are_left_out(dlp):
+    def bucket(name, docs, conf=0, ext=0):
+        return {"key": name, "doc_count": docs, "where": {"hits": {"hits": [{"_source": {"file_path": "Docs/" + name, "dlp_source_type": "sharepoint",
+                "dlp_file_classification": "INTERNE", "dlp_classification_basis": "default"}}]}}, "users": {"value": 2}, "who": _buckets(("carol.test", 2)),
+                "cat": _buckets(("share", docs)), "to": _buckets(("guest@example.test", ext)), "conf": {"doc_count": conf}, "strict": {"doc_count": 0},
+                "ext": {"doc_count": ext}, "last": {"value": 1.0, "value_as_string": "2026-12-01T10:00:00Z"}}
+    dlp.fake.files = [bucket("many-reads.xlsx", 90), bucket("plan.xlsx", 4, conf=4, ext=1)]
+    with serve(dlp.H) as base:
+        _, body, _ = call(dlp, base, "/m/api/dlp/files?min_class=CONFIDENTIEL", headers=named("files"))
+        call(dlp, base, "/m/api/dlp/files?noise=1", headers=named("files"))
+    assert [r["file_name"] for r in body["rows"]] == ["plan.xlsx", "many-reads.xlsx"]
+    assert body["rows"][0]["classification"] == "CONFIDENTIEL" and body["rows"][0]["file_path"] == "Docs/plan.xlsx" and body["noise_hidden"] is True
+    queries = [c[1]["query"] for c in dlp.fake.calls if "files" in (c[1].get("aggs") or {})]
+    assert {"terms": {"file_name": dlp.DLP_NOISE_NAMES}} in queries[0]["bool"]["must_not"] and not any(
+        {"terms": {"file_name": dlp.DLP_NOISE_NAMES}} in q["bool"].get("must_not", []) for q in queries[1:])
+    assert {"terms": {"dlp_file_classification": ["CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"]}} in queries[0]["bool"]["filter"]
+def test_overview_counters_are_separate_objects_and_the_priority_is_counted(dlp):
+    dlp.fake.signals = list(SIGNALS)
+    with serve(dlp.H) as base:
+        _, body, _ = call(dlp, base, "/m/api/dlp/overview?days=7")
+    assert body["total"] == 7 and body["activities"] == 11 and body["sessions"] == 34
+    assert body["people_identified"] == 4 and body["addresses_unattributed"] == 2 and body["by_priority"] == {"a_regarder": 1, "normale": 1, "information": 1}
+    assert "user" not in json.dumps(body)
+def test_rule_book_explains_every_rule_without_a_name(dlp):
+    with serve(dlp.H) as base:
+        code, body, _ = call(dlp, base, "/m/api/dlp/rules")
+    assert code == 200 and len(body["rules"]) == 37
+    rule = [r for r in body["rules"] if r["id"] == "DLP-013"][0]
+    assert rule["window_minutes"] == 10 and rule["description"] and rule["thresholds"][0]["unit"] == "files" and rule["state"] == "burn_in"

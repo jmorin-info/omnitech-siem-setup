@@ -180,3 +180,118 @@ def test_failed_periodic_unit_is_a_warning_not_critical(api, monkeypatch):
     monkeypatch.setattr(api, "_run", run)
     item = next(i for i in api.get_siem_ops.__wrapped__()["items"] if i["k"] == "failed")
     assert item["status"] == "warn" and "(périodique)" in item["detail"]
+# --- refonte de la console (21/12/2026) : signaux des incidents et détail d'un groupe -----------------------
+def _incident_signals(i, signals, tactic, **kw):
+    hit = _incident(i, **kw)
+    hit["_source"].update({"signals": signals, "tactic": tactic, "level": 3})
+    return hit
+def test_incidents_and_groups_carry_signals_and_tactics(api, monkeypatch):
+    hits = [_incident_signals(0, "S_A,S_B", "Persistence,Execution"), _incident_signals(1, "S_B,S_C", "Persistence")]
+    monkeypatch.setattr(api, "os_search", _fake_incidents(hits))
+    api._CACHE.clear()
+    assert api.get_incidents(10, 7)[0]["signals"] == ["S_A", "S_B"]
+    group = api.get_case_groups(14)["groups"][0]
+    assert group["count"] == 2 and group["signals"] == ["S_A", "S_B", "S_C"] and group["tactics"] == ["Persistence", "Execution"]
+    assert api._split_list("None, ,x;y,x") == ["x", "y"]
+def _detail_search(incidents, events, seen):
+    def search(index, body):
+        if body["query"]["bool"]["must"] == [{"term": {"event_source": "xdr_incident"}}]:
+            return {"hits": {"total": {"value": len(incidents)}, "hits": incidents[:body["size"]]}}
+        seen.append(body)
+        return {"hits": {"total": {"value": 57}, "hits": events}}
+    return search
+def test_case_detail_returns_bounded_raw_events_and_the_decision_history(api, monkeypatch):
+    hits = [_incident(i, entities="ACME\\bob,pc-01,192.0.2.7") for i in range(3)]
+    newer = {"_id": "e2", "_source": {"timestamp": "2026-12-03 09:59:00.000", "alert_tag": "tag_b", "user": "ACME\\bob",
+                                      "message": "x" * 900, "command_line": "c" * 500}}
+    older = {"_id": "e1", "_source": {"timestamp": "2026-12-01 10:01:00.000", "alert_tag": "tag_a", "host": "pc-01"}}
+    seen = []
+    monkeypatch.setattr(api, "os_search", _detail_search(hits, [newer, older], seen))
+    api._CACHE.clear()
+    api.update_case({"ids": ["inc-0", "inc-1"], "action": "take"}, "alice")
+    detail = api.get_case_detail("inc-1")
+    assert detail["found"] and detail["incidents"] == 3
+    assert detail["window"] == {"from": "2026-12-01T09:45:00.000Z", "to": "2026-12-03T10:15:02.000Z", "pad_s": 900, "clamped": False}
+    assert [e["tag"] for e in detail["events"]] == ["tag_a", "tag_b"]        # chronologie : du plus ancien au plus récent
+    assert detail["events_total"] == 57 and detail["events_max"] == 40
+    assert len(detail["events"][1]["msg"]) == 600 and len(detail["events"][1]["command"]) == 400
+    assert [h["action"] for h in detail["history"]] == ["assign", "status"] and detail["history"][0]["n"] == 2   # deux incidents, une décision
+    body = seen[0]
+    assert body["size"] == 40 and body["query"]["bool"]["must"][0] == {"exists": {"field": "alert_tag"}}
+    rng = body["query"]["bool"]["filter"][0]["range"]["timestamp"]
+    assert rng["gte"] == "2026-12-01 09:45:00.000" and rng["format"] == "yyyy-MM-dd HH:mm:ss.SSS"
+    should = body["query"]["bool"]["must"][1]["bool"]["should"]
+    users = next(c["terms"]["user"] for c in should if "terms" in c and "user" in c["terms"])
+    assert "bob" in users and "ACME\\bob" in users and "pc-01" in users
+    assert {"terms": {"src_ip": ["192.0.2.7"]}} in should                  # une adresse n'est jamais cherchée comme un nom
+    assert not api.get_case_detail("unknown")["found"] and not api.get_case_detail("bad id!")["found"]
+def test_case_detail_window_is_clamped_to_seven_days_and_entityless_groups_skip_the_query(api, monkeypatch):
+    hits = [_incident(1, entities="alice", ts="2026-12-01 10:00:00.000"), _incident(2, entities="alice", ts="2026-12-20 10:00:00.000")]
+    seen = []
+    monkeypatch.setattr(api, "os_search", _detail_search(hits, [], seen))
+    api._CACHE.clear()
+    detail = api.get_case_detail("inc-1")
+    assert detail["window"]["clamped"] is True and detail["window"]["to"] == "2026-12-20T10:15:00.000Z"
+    assert detail["window"]["from"] == "2026-12-13T10:15:00.000Z"
+    quiet = [_incident(9, entities="None")]
+    seen.clear()
+    monkeypatch.setattr(api, "os_search", _detail_search(quiet, [], seen))
+    api._CACHE.clear()
+    assert api.get_case_detail("inc-9")["events"] == [] and seen == []
+def test_case_detail_route_requires_a_session_and_is_never_cached(api, monkeypatch):
+    monkeypatch.setattr(api, "os_search", _detail_search([_incident(1)], [], []))
+    api._CACHE.clear()
+    with serve(api.H) as base:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(base + "/m/api/case-detail?id=inc-1")
+        assert error.value.code == 401
+        request = urllib.request.Request(base + "/m/api/case-detail?id=inc-1&days=3",
+                                         headers={"Cookie": "oms_session=" + api.sign_session("alice")})
+        with urllib.request.urlopen(request) as response:
+            body = json.load(response)
+            assert response.headers["Cache-Control"] == "no-store"
+        assert body["found"] is True and body["incidents"] == 1
+
+# --- refonte de la console (21/12/2026) : contrats du front des incidents (analyse statique, sans navigateur) ------
+import re
+from pathlib import Path
+_SOC = Path(__file__).resolve().parent.parent / "mobile" / "soc"
+def _body(js, name):
+    start = js.index("function " + name + "(")
+    nxt = js.find("\nfunction ", start + 1)
+    return js[start:nxt if nxt > 0 else len(js)]
+def test_every_drawer_button_has_a_handler_branch():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    acts = set(re.findall(r'data-cs-act="([a-z-]+)"', js))
+    assert {"close", "back", "step", "entity", "open-group", "copy-link", "copy-ent", "copy-ev", "refresh-detail",
+            "retry-detail", "take", "fp", "tp", "note", "assign", "reopen"} <= acts
+    handled = set(re.findall(r'\b(?:a|what) === "([a-z-]+)"', js))
+    assert acts <= handled, acts - handled
+def test_drawer_is_refreshed_in_place_and_built_once_per_open():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    assert js.count("emc.innerHTML = caseShell(g)") == 1 and "caseShell(" in _body(js, "buildCase")
+    for name in ("refreshOpen", "refreshCase"):
+        assert "buildCase(" not in _body(js, name) and "caseShell(" not in _body(js, name)
+    renderer = js[js.index("window.renderCases = function"):js.index("function byKey(")]
+    assert "refreshOpen()" in renderer and "showCase(" not in renderer and "buildCase(" not in renderer
+    assert "DRAFTS[" in js and "saveDraft()" in _body(js, "goBack")       # une saisie survit au changement de couche
+def test_incidents_module_uses_the_common_confirmation_and_never_the_native_one():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    assert not re.search(r"(?<![A-Za-z.])confirm\(", js) and "window.confirm" not in js
+    assert js.count("confirmDialog(") >= 2 and "data-armed" not in js
+    for name in ("socCaseQuick", "socCaseBulk"):
+        assert "closeAsk(" in js[js.index("window." + name + " = function"):js.index("/* ---------- tiroir commun")]
+def test_escape_closes_one_layer_at_a_time():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    handler = js[js.index('if (e.key !== "Escape") return;'):js.index("document.addEventListener(\"keydown\", function (e) {\n  if (e.defaultPrevented")]
+    order = [handler.index(x) for x in ("if (CONF)", "#pal.on", "#help.on", "#emodal.on", "goBack()")]
+    assert order == sorted(order) and "stopPropagation()" in handler
+    assert '}, true);' in handler                                   # écouteur en phase de capture : passe avant celui de l'application
+def test_only_the_case_action_writes_and_detail_is_a_plain_read():
+    js = (_SOC / "app-cases.js").read_text(encoding="utf-8")
+    assert js.count('method: "POST"') == 1 and '"/case"' in js and 'j("/case-detail?id="' in js
+def test_incidents_stylesheet_uses_design_tokens_only_and_is_loaded():
+    css = (_SOC / "app-cases.css").read_text(encoding="utf-8")
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css) and "rgb(" not in css and "rgba(" not in css
+    assert "infinite" not in css
+    assert "app-cases.css" in (_SOC / "app-cases.js").read_text(encoding="utf-8")   # repli si la page ne la déclare pas

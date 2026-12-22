@@ -24,6 +24,8 @@ jobs:
       # ShellCheck (warning level, justified exclusions in .shellcheckrc and
       # tools/shellcheck-baseline.txt) and Ruff (blocking errors, ruff.toml: Python 3.10 syntax).
       - run: bash tools/ci-lint.sh
+      # Syntax of the SOC console scripts (Node is preinstalled on the runner image).
+      - run: bash tools/check-js-syntax.sh
 
   offline:
     name: offline (${{ matrix.os }}, Python ${{ matrix.python }})

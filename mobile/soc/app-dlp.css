@@ -1,22 +1,86 @@
-/* Page DLP de la console SOC : variables du thème uniquement (clair, sombre, contrastes personnalisés). */
-#p-dlp .dlp-banner { border-left: 4px solid var(--cy); }
-#p-dlp .dlp-note { margin: 6px 0; line-height: 1.45; }
-#p-dlp .dlp-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-#p-dlp .dlp-period { display: inline-block; margin: 0 0 10px; }
-#p-dlp .dlp-period select { margin-left: 6px; }
-#p-dlp .dlp-card { margin-top: 12px; }
-#p-dlp .dlp-tblwrap { overflow-x: auto; }
-#p-dlp .dlp-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
-#p-dlp .dlp-tbl th, #p-dlp .dlp-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--bd); vertical-align: top; }
-#p-dlp .dlp-tbl th { color: var(--fg); font-weight: 600; }
-#p-dlp .dlp-bars { display: grid; gap: 4px; }
-#p-dlp .dlp-barrow { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 70px; gap: 8px; align-items: center; }
-#p-dlp .dlp-track { background: var(--bd); border-radius: 4px; height: 10px; display: block; overflow: hidden; }
-#p-dlp .dlp-fill { background: var(--cy); height: 10px; display: block; border-radius: 4px; }
-#p-dlp .dlp-barnum { text-align: right; }
-#p-dlp .dlp-pill { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--bd); font-size: 12px; }
-#p-dlp .dlp-pill.st-receiving { border-color: var(--grn); }
-#p-dlp .dlp-pill.st-silent { border-color: var(--amb); }
-#p-dlp .dlp-form { display: grid; gap: 8px; max-width: 640px; margin: 10px 0; }
-#p-dlp .dlp-form input, #p-dlp .dlp-form textarea, #p-dlp .dlp-form select { width: 100%; box-sizing: border-box; }
-@media (max-width: 640px) { #p-dlp .dlp-barrow { grid-template-columns: 1fr 1fr 56px; } }
+/* Page DLP de la console SOC : jetons et composants communs (app-tokens.css) uniquement, aucune couleur en dur (clair, sombre, contrastes personnalisés). */
+#p-dlp .dlp-banner { margin: 0 0 var(--sp-3); }
+#p-dlp .dlp-note { margin: var(--sp-2) 0; line-height: var(--lh-body); }
+#p-dlp .dlp-small { margin: var(--sp-1) 0; font-size: var(--fs-xs); line-height: var(--lh-body); overflow-wrap: anywhere; }
+#p-dlp .dlp-tabs { display: flex; flex-wrap: wrap; max-width: 100%; margin: 0 0 var(--sp-3); }
+#p-dlp .dlp-tabs > button { flex: 0 1 auto; }
+#p-dlp .dlp-period { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); }
+#p-dlp .dlp-period label { white-space: nowrap; }
+#p-dlp .dlp-period .ui-select { width: auto; min-width: 140px; flex: 0 0 auto; }
+#p-dlp .dlp-card { margin-top: var(--sp-4); }
+#p-dlp .dlp-state { margin-top: var(--sp-3); }
+#p-dlp .dlp-err { margin-top: var(--sp-2); }
+#p-dlp .dlp-tblwrap { margin-top: var(--sp-2); }
+#p-dlp .dlp-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3) var(--sp-4); margin: 0 0 var(--sp-3); }
+.dlp-filter { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.dlp-filter-label { font-size: var(--fs-xs); font-weight: var(--fw-semi); }
+.dlp-filter .ui-select { min-width: 150px; max-width: 100%; }
+.dlp-filter .ui-seg { flex-wrap: wrap; }
+#p-dlp .dlp-form { display: grid; gap: var(--sp-2); max-width: 640px; margin: var(--sp-3) 0; }
+#p-dlp .dlp-form .ui-input, #p-dlp .dlp-form .ui-textarea, #p-dlp .dlp-form .ui-select { width: 100%; box-sizing: border-box; }
+#p-dlp .dlp-pager { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-3) 0 0; }
+/* barres horizontales et histogramme : couleurs de la palette de graphiques */
+.dlp-bars { display: grid; gap: var(--sp-2); }
+.dlp-barrow { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 70px; gap: var(--sp-2); align-items: center; }
+.dlp-track { display: block; height: 10px; overflow: hidden; border-radius: var(--r-sm); background: var(--chart-grid); }
+.dlp-fill { display: block; height: 10px; border-radius: var(--r-sm); background: var(--chart-1); }
+.dlp-fill--a_regarder { background: var(--sev-critical); }
+.dlp-fill--normale { background: var(--sev-medium); }
+.dlp-fill--information { background: var(--sev-info); }
+.dlp-barnum { text-align: right; }
+.dlp-hist { display: grid; gap: var(--sp-1); }
+.dlp-cols { display: flex; align-items: flex-end; gap: 2px; height: 120px; padding: var(--sp-1) 0; border-bottom: 1px solid var(--border-strong); }
+.dlp-col { display: flex; flex: 1 1 0; min-width: 3px; height: 100%; align-items: flex-end; }
+.dlp-colfill { display: block; width: 100%; border-radius: var(--r-sm) var(--r-sm) 0 0; background: var(--chart-1); }
+.dlp-col:hover .dlp-colfill { background: var(--accent); }
+.dlp-axis { display: flex; justify-content: space-between; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+/* cellules de liste */
+.dlp-file { min-width: 0; }
+.dlp-file-name { font-weight: var(--fw-semi); overflow-wrap: anywhere; }
+.dlp-person { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); min-width: 0; }
+.dlp-person-name { font-weight: var(--fw-semi); overflow-wrap: anywhere; }
+/* tiroirs (ajoutés au corps de la page : sélecteurs sans #p-dlp) */
+.dlp-drawer .dlp-drawer-title { flex: 1; min-width: 0; }
+.dlp-drawer .dlp-summary { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
+.dlp-drawer .dlp-pathbox { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.dlp-drawer .dlp-small { margin: var(--sp-1) 0; color: var(--text-2); font-size: var(--fs-xs); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.dlp-drawer .dlp-raw { margin-top: var(--sp-3); }
+.dlp-drawer .dlp-raw summary { cursor: pointer; color: var(--accent); font-size: var(--fs-sm); }
+.dlp-drawer .dlp-pre { margin: var(--sp-2) 0; padding: var(--sp-2); overflow: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-sunken);
+  color: var(--text); font: var(--fs-xs)/var(--lh-body) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dlp-drawer .ui-table-caption, .dlp-drawer p { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .dlp-drawer .ui-kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .dlp-drawer .ui-kv dd { margin-bottom: var(--sp-2); }
+  .dlp-barrow { grid-template-columns: 1fr 1fr 56px; }
+  #p-dlp .dlp-toolbar { align-items: stretch; }
+  .dlp-filter { flex: 1 1 100%; }
+}
+
+/* liste des signaux (passe 3, 21/12/2026) : tient dans la largeur à 1440 px, règle lisible, colonnes secondaires étroites */
+#p-dlp .dlp-signals .ui-table { table-layout: auto; width: 100%; }
+#p-dlp .dlp-signals th, #p-dlp .dlp-signals td { padding-left: var(--sp-2); padding-right: var(--sp-2); }
+#p-dlp .dlp-signals .dlp-when { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+#p-dlp .dlp-signals .dlp-rule-name { font-weight: var(--fw-semi); }
+#p-dlp .dlp-signals .ui-pill { white-space: normal; max-width: 100%; text-align: left; }
+#p-dlp .dlp-signals .dlp-c-rule { min-width: 22ch; }
+#p-dlp .dlp-signals .dlp-c-who { min-width: 16ch; max-width: 24ch; }
+#p-dlp .dlp-signals td:nth-child(5) { max-width: 26ch; }
+#p-dlp .dlp-signals .dlp-c-file { min-width: 10ch; max-width: 26ch; }
+#p-dlp .dlp-signals .dlp-c-dest { min-width: 14ch; overflow-wrap: anywhere; }
+#p-dlp .dlp-signals .dlp-c-conf { white-space: normal; text-align: left; min-width: 9ch; }
+/* relecture du 21/12/2026 : onglets et période sur une ligne, repères par jour, pied de page d'heure */
+#p-dlp .dlp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-3); }
+#p-dlp .dlp-bar .dlp-tabs { margin: 0; flex: 0 1 auto; }
+#p-dlp .dlp-bar .dlp-period { margin: 0; }
+.dlp-vals { display: flex; gap: 2px; }
+.dlp-val { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; align-items: center; font-size: var(--fs-xs); }
+.dlp-val b { font-weight: var(--fw-semi); color: var(--text); }
+.dlp-val small { color: var(--text-3); }
+.dlp-val--zero b { color: var(--text-3); font-weight: var(--fw-regular); }
+#p-dlp .dlp-foot { margin-top: var(--sp-4); }
+@media (max-width: 640px) {
+  #p-dlp .dlp-bar .dlp-tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #p-dlp .dlp-tabs > button { flex: 0 0 auto; white-space: nowrap; }
+  .dlp-val small { display: none; }
+}
