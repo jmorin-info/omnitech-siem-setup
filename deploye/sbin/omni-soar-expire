@@ -1,15 +1,72 @@
 #!/usr/bin/env python3
 # omni-soar-expire - retire les IP expirees de la blocklist SOAR (timer horaire)
-import json, os, time, urllib.request
+# 22/12/2026 (revue point 9) : lecture stricte (un etat illisible ne vide plus la liste publiee), ecriture atomique,
+# verrou partage avec omni-soar et omni-soar-debloquer.
+import json, os, sys, time, urllib.request
 STATE="/var/lib/omni-soar/blocklist.json"; FEED="/var/www/siem-kit/soar/blocklist.txt"
-try: d=json.load(open(STATE))
-except Exception: d={}
-now=time.time()
-keep={ip:exp for ip,exp in d.items() if exp>now}
-removed=len(d)-len(keep)
-json.dump(keep, open(STATE,"w"))
-lines=["# OMNITECH SIEM SOAR blocklist - auto-genere - ne pas editer"]+[ip for ip,exp in sorted(keep.items()) if exp>now]
-open(FEED+".tmp","w").write("\n".join(lines)+"\n"); os.replace(FEED+".tmp", FEED)
+# --- BEGIN blocklist-lock (22/12/2026, revue point 9 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer ; test_soar_blocklist_lock.py) ---
+# Un seul verrou (flock) et une seule ecriture atomique pour tous les ecrivains de la liste de blocage et du fichier publie.
+import fcntl, tempfile
+LOCK = "/var/lib/omni-soar/blocklist.lock"
+class EtatIllisible(Exception): pass
+class VerrouIndisponible(Exception): pass
+class verrou:
+    def __init__(self, delai=30): self.delai = delai; self.fd = None
+    def __enter__(self):
+        os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+        self.fd = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+        fin = time.monotonic() + self.delai
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB); return self
+            except OSError:
+                if time.monotonic() >= fin:
+                    os.close(self.fd); self.fd = None; raise VerrouIndisponible(LOCK)
+                time.sleep(0.05)
+    def __exit__(self, *a):
+        try: fcntl.flock(self.fd, fcntl.LOCK_UN)
+        finally: os.close(self.fd)
+def lire_etat(p):
+    """Absent = liste vide (cas normal). Illisible, vide ou pas un objet JSON = EtatIllisible : jamais {} a la place."""
+    try:
+        with open(p) as f: brut = f.read()
+    except FileNotFoundError: return {}
+    except OSError as e: raise EtatIllisible(f"{p} : {e}")
+    try: d = json.loads(brut)
+    except ValueError as e: raise EtatIllisible(f"{p} : {e}")
+    if not isinstance(d, dict): raise EtatIllisible(f"{p} : objet JSON attendu")
+    return d
+def lire_meta(p):
+    """Metadonnees (informatives) : un fichier illisible est mis de cote en .corrupt-<heure>, jamais ecrase."""
+    try: return lire_etat(p)
+    except EtatIllisible:
+        try: os.replace(p, p + ".corrupt-" + time.strftime("%Y%m%d-%H%M%S"))
+        except OSError: pass
+        return {}
+def ecrire_atomique(p, texte, mode=0o644):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix="." + os.path.basename(p) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(texte); f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp, mode); os.replace(tmp, p)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+# --- END blocklist-lock ---
+try:
+    with verrou(120):
+        d=lire_etat(STATE)
+        now=time.time()
+        keep={ip:exp for ip,exp in d.items() if exp>now}
+        removed=len(d)-len(keep)
+        ecrire_atomique(STATE, json.dumps(keep))
+        lines=["# OMNITECH SIEM SOAR blocklist - auto-genere - ne pas editer"]+[ip for ip,exp in sorted(keep.items()) if exp>now]
+        ecrire_atomique(FEED, "\n".join(lines)+"\n")
+except EtatIllisible as ex:
+    sys.exit(f"SOAR expire: etat illisible, rien modifie ({ex})")
+except VerrouIndisponible:
+    sys.exit("SOAR expire: verrou de la liste indisponible, rien modifie")
 if removed:
     try:
         data=json.dumps({"version":"1.1","host":"bx-it-graylog-vm",
