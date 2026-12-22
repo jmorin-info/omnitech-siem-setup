@@ -1,0 +1,19 @@
+# <numbered script> <robot> : pairs that differed when the guard was added (see test_robot_pairs_guard.py)
+08-backup.sh siem-backup.sh
+17-m365-fetcher.sh omni-m365-fetch
+29-drift-check.sh omni-drift-check
+34-weekly-report.sh omni-weekly-report
+36-soar.sh omni-soar
+40-ueba-ndr.sh omni-ndr-beacon
+42-carte-cyber.sh omni-geo-flux
+45-monthly-report.sh omni-monthly-report
+48-ndr-scan.sh omni-ndr-scan
+49-ldap-recon.sh omni-ldap-recon
+50-enrich-lot3.sh omni-ndr-exfil
+50-enrich-lot3.sh omni-ueba-geo-newcountry
+61-supervision-robots.sh omni-collect-health
+61-supervision-robots.sh omni-self-health
+72-leak-darkweb.sh omni-leak-ransomwarelive
+74-source-watchdog.sh omni-source-watchdog
+86-services-versioning.sh omni-cert-renew
+86-services-versioning.sh omni-postboot-check
