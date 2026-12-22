@@ -7,6 +7,7 @@ started with the pre-release `0.1.0-rc.1`. Detailed history before December 2026
 revisions of this file.
 
 ## [Unreleased]
+Code review fixes, triage and SEAL SLA poller (22 December 2026): the alert triage purge of velocity counters kept only 2-value entries while the writer stores 3, so every counter was erased and the kill-chain (4 distinct alert types on one key) never fired; it now fires and sends "Incident corrélé" mails. The SEAL SLA poller no longer treats a failed, timed-out or partial OpenSearch read as "no breach" (tracked breaches are kept, exit code 1) and records a breach in its state only when the GELF marker was sent; both copies are identical.
 Review fixes to the console redesign (21 December 2026): the network page reports exact totals instead of the 10,000 query
 ceiling, the top bar and menu fit a 1440 px screen (collapsible Reports and Administration groups), the DLP overview shows
 every day of the period and one summary line per state, the health page reads the DLP index for the expected `dlp` source,
