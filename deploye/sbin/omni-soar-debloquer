@@ -9,16 +9,61 @@ import ipaddress, json, os, sys, time, urllib.request
 STATE = "/var/lib/omni-soar/blocklist.json"; META = "/var/lib/omni-soar/blocklist-meta.json"
 FEED = "/var/www/siem-kit/soar/blocklist.txt"; FIX = "/etc/omni-soar/exclusions-statiques.txt"
 DECISIONS = "/var/log/omni-soar/decisions.log"
-
-def load(p):
-    try: return json.load(open(p))
-    except Exception: return {}
+# --- BEGIN blocklist-lock (22/12/2026, revue point 9 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer ; test_soar_blocklist_lock.py) ---
+# Un seul verrou (flock) et une seule ecriture atomique pour tous les ecrivains de la liste de blocage et du fichier publie.
+import fcntl, tempfile
+LOCK = "/var/lib/omni-soar/blocklist.lock"
+class EtatIllisible(Exception): pass
+class VerrouIndisponible(Exception): pass
+class verrou:
+    def __init__(self, delai=30): self.delai = delai; self.fd = None
+    def __enter__(self):
+        os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+        self.fd = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+        fin = time.monotonic() + self.delai
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB); return self
+            except OSError:
+                if time.monotonic() >= fin:
+                    os.close(self.fd); self.fd = None; raise VerrouIndisponible(LOCK)
+                time.sleep(0.05)
+    def __exit__(self, *a):
+        try: fcntl.flock(self.fd, fcntl.LOCK_UN)
+        finally: os.close(self.fd)
+def lire_etat(p):
+    """Absent = liste vide (cas normal). Illisible, vide ou pas un objet JSON = EtatIllisible : jamais {} a la place."""
+    try:
+        with open(p) as f: brut = f.read()
+    except FileNotFoundError: return {}
+    except OSError as e: raise EtatIllisible(f"{p} : {e}")
+    try: d = json.loads(brut)
+    except ValueError as e: raise EtatIllisible(f"{p} : {e}")
+    if not isinstance(d, dict): raise EtatIllisible(f"{p} : objet JSON attendu")
+    return d
+def lire_meta(p):
+    """Metadonnees (informatives) : un fichier illisible est mis de cote en .corrupt-<heure>, jamais ecrase."""
+    try: return lire_etat(p)
+    except EtatIllisible:
+        try: os.replace(p, p + ".corrupt-" + time.strftime("%Y%m%d-%H%M%S"))
+        except OSError: pass
+        return {}
+def ecrire_atomique(p, texte, mode=0o644):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix="." + os.path.basename(p) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(texte); f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp, mode); os.replace(tmp, p)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+# --- END blocklist-lock ---
 def save(d, p):
-    t = p + ".tmp"; json.dump(d, open(t, "w")); os.replace(t, p)
+    ecrire_atomique(p, json.dumps(d))
 def render(d):
-    now = time.time(); t = FEED + ".tmp"
-    open(t, "w").write("\n".join(["# OMNITECH SIEM SOAR blocklist - auto-genere - ne pas editer"] + [i for i, x in sorted(d.items()) if x > now]) + "\n")
-    os.replace(t, FEED)
+    now = time.time()
+    ecrire_atomique(FEED, "\n".join(["# OMNITECH SIEM SOAR blocklist - auto-genere - ne pas editer"] + [i for i, x in sorted(d.items()) if x > now]) + "\n")
 def gelf(action, ip, msg):
     try:
         b = json.dumps({"version": "1.1", "host": "bx-it-graylog-vm", "short_message": f"SOAR {action}: {ip} ({msg})",
@@ -29,7 +74,9 @@ def gelf(action, ip, msg):
 a = sys.argv[1:]
 if not a or a[0] in ("-h", "--help"):
     print(__doc__ if __doc__ else open(sys.argv[0]).read().split("# ===")[1]); sys.exit(0)
-d = load(STATE); meta = load(META); now = time.time()
+try: d = lire_etat(STATE)
+except EtatIllisible as ex: sys.exit(f"Etat de la liste illisible, rien modifie : {ex}")
+meta = lire_meta(META); now = time.time()
 if a[0] == "--liste":
     act = {i: x for i, x in d.items() if x > now}
     print(f"{len(act)} IP bloquee(s)")
@@ -40,8 +87,13 @@ if a[0] == "--liste":
 ip = a[0]
 try: ipaddress.ip_address(ip)
 except ValueError: sys.exit(f"IP invalide : {ip}")
-etait = ip in d
-d.pop(ip, None); meta.pop(ip, None); save(d, STATE); save(meta, META); render(d)
+try:
+    with verrou(30):   # relecture sous verrou : une modification concurrente n'est jamais ecrasee
+        d = lire_etat(STATE); meta = lire_meta(META)
+        etait = ip in d
+        d.pop(ip, None); meta.pop(ip, None); save(d, STATE); save(meta, META); render(d)
+except EtatIllisible as ex: sys.exit(f"Etat de la liste illisible, rien modifie : {ex}")
+except VerrouIndisponible: sys.exit("Verrou de la liste indisponible (autre ecriture en cours), rien modifie : reessayer")
 gelf("ip_debloquee", ip, "deblocage manuel")
 os.makedirs(os.path.dirname(DECISIONS), exist_ok=True)
 with open(DECISIONS, "a") as f: f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "action": "ip_debloquee", "ip": ip, "par": os.environ.get("SUDO_USER", "root")}) + "\n")

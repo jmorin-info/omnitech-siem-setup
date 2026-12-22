@@ -601,7 +601,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `38-vuln-scan.sh` | [KEV](glossary.md#kev) catalogue and patch age | extension | yes |
 | `39-alert-digest.sh` | Weekday alert [digest](glossary.md#digest) at 08:00; needs 38-alert-triage | extension | yes |
 | `39-collect-health.sh` | Collection coverage and silent hosts | extension | yes |
-| `40-purge-logs.sh` | Purges log index content, keeps configuration | **destructive** | no; manual only, after a backup |
+| `40-purge-logs.sh` | Purges log index content, keeps configuration | **destructive** | no; manual only, after a backup, needs `CONFIRM=OUI` |
 | `40-ueba-ndr.sh` | [UEBA](glossary.md#ueba) and [NDR](glossary.md#ndr) robots | extension | yes |
 | `41-retention-iso.sh` | Noise reduction pipeline; its retention part is superseded by 83 | extension | yes |
 | `42-carte-cyber.sh` | Live flow map served under `/kit/` | extension | yes |
@@ -617,7 +617,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `50-enrich-lot3.sh` | GPP, Kerberos RC4, local admin additions | extension | yes |
 | `51-enrich-lot4.sh` | WMI lateral movement, shadow credentials, [AD CS](glossary.md#ad-cs) abuse | extension | yes |
 | `52-new-sources.sh` | ESET PROTECT, BunkerWeb and NPS sources | extension | yes |
-| `53-purge-clean.sh` | Purges data and alert history, keeps configuration | **destructive** | no; manual only, after a backup |
+| `53-purge-clean.sh` | Purges data and alert history, keeps configuration | **destructive** | no; manual only, after a backup, needs `CONFIRM=OUI` |
 | `54-post-purge-repopulate.sh` | Repopulates dashboards after a purge | one-off | yes |
 | `55-vaultwarden.sh` | Vaultwarden source: stream, pipeline, detections | extension | yes |
 | `56-fortidhcp.sh` | IP, MAC and host name from the FortiGate DHCP API | extension | yes |

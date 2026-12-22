@@ -106,14 +106,26 @@ def load_config() -> dict[str, Any]:
     }
 
 
+class OpenSearchError(RuntimeError):
+    """Lecture OpenSearch impossible ou incomplete (revue de code 22/12/2026, constat 4).
+    Une lecture en echec ne veut PAS dire "plus aucune breche" : on ne purge pas l'etat."""
 def os_search(cfg: dict, body: dict) -> dict:
     try:
         r = requests.post(f"{cfg['os_url']}/{cfg['index']}/_search", json=body, timeout=60)
         r.raise_for_status()
-        return r.json()
-    except requests.RequestException as exc:
-        log.error("Recherche OpenSearch echouee: %s", exc)
-        return {}
+        data = r.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise OpenSearchError(f"recherche OpenSearch echouee : {exc}") from exc
+    if not isinstance(data, dict):
+        raise OpenSearchError("reponse OpenSearch inattendue (pas un objet)")
+    if data.get("error"):
+        raise OpenSearchError(f"OpenSearch renvoie une erreur : {str(data.get('error'))[:200]}")
+    if data.get("timed_out"):
+        raise OpenSearchError("recherche OpenSearch interrompue par delai (resultats partiels)")
+    failed = (data.get("_shards") or {}).get("failed", 0)
+    if failed:
+        raise OpenSearchError(f"{failed} shard(s) OpenSearch en echec (resultats incomplets)")
+    return data
 
 
 def scan_groups(cfg: dict) -> list[dict[str, Any]]:
@@ -140,7 +152,16 @@ def scan_groups(cfg: dict) -> list[dict[str, Any]]:
                                                  "_source": ["EVEN_LIFESTATUS", "REEV_CODE", "seal_site",
                                                              "event_action", "target_object_label"]}}}}},
     }
-    buckets = os_search(cfg, body).get("aggregations", {}).get("g", {}).get("buckets", [])
+    data = os_search(cfg, body)
+    aggs = data.get("aggregations")
+    if not isinstance(aggs, dict):
+        # sans agregation, la reponse n'est valable que si rien ne correspond a la requete
+        total = (data.get("hits") or {}).get("total", 0)
+        total = total.get("value", 0) if isinstance(total, dict) else total
+        if total:
+            raise OpenSearchError("reponse OpenSearch sans agregation alors que des evenements correspondent")
+        aggs = {}
+    buckets = aggs.get("g", {}).get("buckets", [])
     groups = []
     for b in buckets:
         hits = b.get("last", {}).get("hits", {}).get("hits", [])
@@ -258,6 +279,7 @@ def run(cfg: dict, apply: bool) -> list[dict]:
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
     active_keys = set()
     emitted = 0
+    failed = 0
 
     for b in sorted(breaches, key=lambda x: -x["age_min"]):
         key = f"{b['site']}:{b['group_id']}"
@@ -274,6 +296,11 @@ def run(cfg: dict, apply: bool) -> list[dict]:
                 payload["_TEST_SIEM"] = 1     # mode test : marqueur exclu des detections
             if send_gelf(cfg, payload):
                 emitted += 1
+            else:
+                # revue 22/12/2026 (constat 5) : envoi en echec = rien n'est enregistre, la breche
+                # (ou son escalade) sera de nouveau emise au prochain passage.
+                failed += 1
+                continue
         if prev is None:
             state[key] = {"first_seen": now_iso, "code": b["code"], "site": b["site"],
                           "escalation": tier, "last_emit": now_iso}
@@ -291,6 +318,8 @@ def run(cfg: dict, apply: bool) -> list[dict]:
 
     log.info("SLA SEAL : %d groupe(s) severe(s) scanne(s), %d en breche, %d marqueur(s) emis, %d resolu(s)/purge(s).",
              len(groups), len(breaches), emitted, len(cleared))
+    if failed:
+        log.error("SLA SEAL : %d marqueur(s) non envoye(s), reessai au prochain passage.", failed)
     return breaches
 
 
@@ -303,7 +332,12 @@ def main() -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     cfg = load_config()
-    breaches = run(cfg, apply=not args.once)
+    try:
+        breaches = run(cfg, apply=not args.once)
+    except OpenSearchError as exc:
+        # etat conserve tel quel : la prochaine lecture reussie reprend sans doublon ni oubli
+        log.error("SLA SEAL : lecture impossible, etat conserve, aucune breche evaluee - %s", exc)
+        return 1
     if args.once:
         if not breaches:
             print("  aucune alarme severe en breche de SLA.")

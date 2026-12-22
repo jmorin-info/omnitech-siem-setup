@@ -133,7 +133,7 @@ if grep -q 'location /m/' "$NGX"; then
   skip "route /m/ deja presente"
 else
   cp "$NGX" "${NGX}.bak.$(date +%s 2>/dev/null || echo bak)"
-  SNIP='    # PWA mobile SIEM (VPN-only)\n    location = /m/api/push { return 404; }\n    location /m/api/ {\n        proxy_pass http://127.0.0.1:8090;\n        proxy_set_header Host $host;\n        proxy_read_timeout 60s;\n    }\n    location /m/ {\n        alias /var/www/siem-mobile/;\n        try_files $uri $uri/ /m/index.html;\n        add_header Service-Worker-Allowed "/m/";\n    }\n'
+  SNIP='    # PWA mobile SIEM (VPN-only)\n    location = /m/api/push { return 404; }\n    location = /m/api/search {\n        limit_req zone=omni_api burst=50 nodelay;\n        proxy_pass http://127.0.0.1:8090;\n        proxy_set_header Host $host;\n        proxy_read_timeout 60s;\n    }\n    location /m/api/ {\n        proxy_pass http://127.0.0.1:8090;\n        proxy_set_header Host $host;\n        proxy_read_timeout 60s;\n    }\n    location /m/ {\n        alias /var/www/siem-mobile/;\n        try_files $uri $uri/ /m/index.html;\n        add_header Service-Worker-Allowed "/m/";\n    }\n'
   # insere avant le premier "location / {"
   awk -v snip="$SNIP" '!done && /location \/ \{/{printf snip; done=1} {print}' "$NGX" > "${NGX}.new" && mv "${NGX}.new" "$NGX"
   if nginx -t >/dev/null 2>&1; then

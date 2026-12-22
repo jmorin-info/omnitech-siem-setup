@@ -1839,6 +1839,25 @@ def get_entity_search(q, size=8):
     return out[: size * 2]
 
 
+SEARCH_MAX_DAYS = 90          # plafond de la fenetre de recherche libre (comme /investigate)
+SEARCH_RATE_MAX = 60          # recherches libres par utilisateur et par minute
+_SEARCH_RATE: dict = {}
+_SEARCH_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+_SEARCH_LEADING_WILDCARD = re.compile(r'(?:^|[\s(:+!-])[*?]')
+
+
+def _search_rate_ok(user):
+    now = time.time()
+    with _ADMIN_LOCK:
+        hist = [t for t in _SEARCH_RATE.get(user or "", []) if now - t < 60]
+        if len(hist) >= SEARCH_RATE_MAX:
+            _SEARCH_RATE[user or ""] = hist
+            return False
+        hist.append(now)
+        _SEARCH_RATE[user or ""] = hist
+    return True
+
+
 def get_search(q, frm=0, size=25, days=2):
     """Recherche plein-texte serveur sur les logs BRUTS du site (SOC_LOG_INDICES) :
     query_string OpenSearch (analyze_wildcard), fenetre par defaut 2j, retourne les
@@ -1848,11 +1867,16 @@ def get_search(q, frm=0, size=25, days=2):
         return {"q": q, "total": 0, "results": []}
     frm = max(0, min(int(frm), 2000))
     size = max(1, min(int(size), 50))
+    days = max(1, min(int(days), SEARCH_MAX_DAYS))
+    # Un joker en tete (*abc) parcourt tout le dictionnaire de termes : refuse, hors phrases entre guillemets.
+    if _SEARCH_LEADING_WILDCARD.search(_SEARCH_QUOTED.sub('""', q)):
+        return {"q": q, "total": 0, "results": [], "error": "requete invalide"}
     try:
         res = os_search(LOG_INDICES, {
-            "size": size, "from": frm, "track_total_hits": True,
+            "size": size, "from": frm, "track_total_hits": True, "timeout": "10s",
             "sort": [{"timestamp": {"order": "desc"}}],
             "query": {"bool": {"must": [{"query_string": {"query": q, "analyze_wildcard": True,
+                                                          "allow_leading_wildcard": False,
                                                           "default_operator": "AND"}}],
                                "filter": [{"range": {"timestamp": {"gte": f"now-{int(days)}d"}}}]}},
             "_source": ["timestamp", "source", "event_source", "message", "short_message",
@@ -6749,6 +6773,9 @@ class H(BaseHTTPRequestHandler):
                     return int(qs.get(k, [str(d)])[0])
                 except (ValueError, TypeError):
                     return d
+            if not _search_rate_ok(self._user()):
+                return self._json({"error": "rate_limited", "available": False,
+                                   "message": "Trop de recherches en peu de temps : patientez une minute."}, 429)
             return self._json(get_search(qs.get("q", [""])[0], _qi("from", 0), _qi("size", 25), _qi("days", 2)))
         if p == "/m/api/kpi-trend":
             return self._json({"trend": get_kpi_trend()})
