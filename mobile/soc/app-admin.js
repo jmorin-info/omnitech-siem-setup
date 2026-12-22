@@ -209,16 +209,20 @@
     var topEl = tops[tops.length - 1];
     if (topEl) { var f = topEl.querySelector(".ui-drawer__head .ui-btn:last-child") || topEl; try { f.focus(); } catch (e) { /* focus impossible */ } }
   }
-  /* o = { title, sub (HTML sûr), body (HTML sûr), foot (HTML sûr) } */
+  /* o = { title, sub (HTML sûr), body (HTML sûr), foot (HTML sûr), onClose (appelée quand la couche est fermée) } */
   function drawerOpen(o) {
     o.opener = document.activeElement;
     o.openerKey = o.opener && o.opener.getAttribute ? o.opener.getAttribute("data-onclick") : null;   // la couche du dessous est redessinée : on retrouve le bouton d'origine par son gestionnaire
     DR.push(o);
     drawerRender();
   }
+  function runOnClose(L) {
+    if (L && typeof L.onClose === "function") { try { L.onClose(); } catch (e) { /* un rappel défaillant ne bloque pas la fermeture */ } }
+  }
   function drawerBack() {
     var L = DR.pop();
     drawerRender();
+    runOnClose(L);   // 22/12/2026 : l'option onClose du tiroir est enfin appelée à la fermeture de la couche
     if (!DR.length && typeof window.socCrumb === "function") window.socCrumb("");   // le dernier niveau du fil d'Ariane suit le dernier tiroir
     if (L && L.opener && !DR.length) { try { L.opener.focus(); } catch (e) { /* élément disparu */ } }
     else if (L && L.openerKey && DR.length && !(L.opener && L.opener.isConnected)) {
@@ -228,9 +232,10 @@
     }
   }
   function drawerCloseAll() {
-    var first = DR[0];
+    var first = DR[0], all = DR.slice();
     DR = [];
     drawerRender();
+    for (var i = all.length - 1; i >= 0; i--) runOnClose(all[i]);   // du dessus vers le dessous
     if (typeof window.socCrumb === "function") window.socCrumb("");
     if (first && first.opener) { try { first.opener.focus(); } catch (e) { /* élément disparu */ } }
   }
