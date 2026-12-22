@@ -360,6 +360,8 @@
     if(pageSection) {pageSection.setAttribute("aria-labelledby",title.id);var busy=q("#refBtn");pageSection.setAttribute("aria-busy",busy&&busy.getAttribute("aria-busy")==="true"?"true":"false");}
     skip.textContent=text("Aller au contenu", "Skip to content");
     aboutLabel.textContent=text("À propos de cette page", "About this page");
+    about.setAttribute("aria-label", aboutLabel.textContent);   /* 22/12/2026 : icône seule sur mobile en affichage épuré, le nom reste accessible */
+    if (epure()) about.title = aboutLabel.textContent; else about.removeAttribute("title");
     applyDesc();
     if(headerSearchLabel)headerSearchLabel.textContent=text("Recherche globale", "Global search");
     if(headerSearch)headerSearch.setAttribute("aria-label",text("Ouvrir la recherche globale", "Open global search"));

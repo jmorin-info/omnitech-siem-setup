@@ -63,4 +63,33 @@ def test_the_data_start_is_read_once_an_hour_and_never_fails_the_trend_route(api
     monkeypatch.setitem(api._DATA_FROM, "at", 0.0)
     assert api.get_data_from() == "2025-11-15T00:00:00Z"                           # a failed read keeps the last known value
     monkeypatch.setitem(api._DATA_FROM, "value", None)
-    assert api.get_data_from() is None                                              # unknown : the console then hides the trend
+    assert api.get_data_from() is None                                              # unknown : the console then hides the trend# --------------------------------------------------------------------------- 2. graphiques branchés sur le module commun
+def gated(css):
+    from test_console_epure import GATE, rule_preludes, split_selectors
+    return [s for pre in rule_preludes(css) for s in split_selectors(pre) if GATE not in s]
+def test_ranked_bars_are_svg_geometry_without_inline_style_and_gated_by_the_classic_display():
+    js = read("app-charts.js")
+    body = js[js.index("function bars(host, o)"):js.index("/* ---------- infobulle")]
+    assert "setAttribute(\"style\"" not in body
+    assert ".style" not in body and "innerHTML" not in body and 'preserveAspectRatio: "none"' in body and "width: r1(" in body
+    assert "bars: bars," in js
+    assert gated(read("app-charts.css")) == []
+def test_every_fallback_and_repartition_uses_the_common_module_in_the_minimalist_display():
+    dlp = read("app-dlp.js")
+    assert "window.socChart.bars(el(\"div\", \"dlp-bars\")" in dlp and "window.socChart.enabled()" in dlp            # overview, AI, shares, destinations
+    platform = read("app-platform.js")
+    assert platform.count("barList(") >= 3 and "barsSection(w, T(\"Types d'événements\"" in platform           # EMS types, Aruba subsystems and client IPs
+    modules = read("app-modules.js")
+    assert 'window.socChart.area(ch,' in modules and 'window.socChart.bars(bx,' in modules                      # timeseries and terms widgets
+    assert "widget.type === \"timeseries\"" in modules and "meter" in modules                                   # the classic gauges remain
+# --------------------------------------------------------------------------- 3. mobile
+def test_mobile_detections_fold_secondary_filters_and_incident_rows_have_fixed_rows():
+    app, css = read("app.js"), read("app-epure.css")
+    assert app.count("dfmobmore") >= 3 and 'classList.toggle("det--more",mo)' in app
+    assert ".card:not(.det--more) :is(#detGroup, .dfmobmore)" in css and "#incFeed .inc.grp::after" in css
+def test_the_about_button_keeps_an_accessible_name_when_only_its_icon_shows():
+    js = read("app-professional.js")
+    assert 'about.setAttribute("aria-label", aboutLabel.textContent)' in js
+# --------------------------------------------------------------------------- 4. tiroir de détection
+def test_detection_drawer_separates_the_occurrence_grid_from_the_examples():
+    assert '.ui-drawer .ui-kv + .ui-timeline{ margin-top:' in read("app-epure.css")

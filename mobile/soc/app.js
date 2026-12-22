@@ -1673,12 +1673,12 @@ function detShell(){const c=document.querySelector("#p-detections .card");const 
     <div class="det-kinds"><span class="ui-seg" id="detKinds" role="group" aria-label="${E?"Type of detection":"Type de détection"}">${kinds.map(k=>`<button type="button" data-kind="${k[0]}" aria-pressed="false" title="${k[2]}" data-onclick="detSetKind('${k[0]}')">${k[1]}</button>`).join("")}</span>${epureOn()?`<span class="ui-seg" id="detGroup" role="group" aria-label="${E?"Display":"Affichage"}"><button type="button" data-g="1" aria-pressed="true" data-onclick="socDetGroup('1')" title="${E?"One row per identical detection, with a counter":"Une ligne par détection identique, avec un compteur"}">${E?"Grouped":"Regroupées"}</button><button type="button" data-g="0" aria-pressed="false" data-onclick="socDetGroup('0')" title="${E?"Every occurrence on its own row":"Chaque occurrence sur sa ligne"}">${E?"Flat list":"Liste à plat"}</button></span>`:""}</div>
     <div class="dfilter">
       <input id="detSearch" class="search" type="search" data-oninput="applyDetSearch()" placeholder="${E?"Search: tag, entity, technique, message…":"Rechercher : balise, entité, technique, message…"}" aria-label="${E?"Search detections":"Rechercher dans les détections"}" autocomplete="off" style="flex:1;min-width:200px;margin:0">
-      <select id="fWin" data-onchange="onFilter()" aria-label="${E?"Period":"Période"}"><option value="1">24 h</option><option value="3">${E?"3 days":"3 jours"}</option><option value="7">${E?"7 days":"7 jours"}</option></select>
+      <select id="fWin"${epureOn()?' class="dfmobmore"':""} data-onchange="onFilter()" aria-label="${E?"Period":"Période"}"><option value="1">24 h</option><option value="3">${E?"3 days":"3 jours"}</option><option value="7">${E?"7 days":"7 jours"}</option></select>
       <select id="fTactic"${epureOn()?' class="dfmore"':""} data-onchange="onFilter()" aria-label="${E?"Tactic":"Tactique"}"><option value="">${E?"All tactics":"Toutes tactiques"}</option></select>
       <select id="fSource"${epureOn()?' class="dfmore"':""} data-onchange="onFilter()" aria-label="Source"><option value="">${E?"All sources":"Toutes sources"}</option></select>
       <select id="fSort"${epureOn()?' class="dfmore"':""} data-onchange="onFilter()" aria-label="${E?"Sort":"Tri"}"><option value="recent">${E?"Most recent":"Plus récentes"}</option><option value="score">${E?"Highest score":"Score le plus élevé"}</option></select>
-      ${epureOn()?`<button type="button" class="ui-btn ui-btn--sm" id="detMoreBtn" aria-expanded="false" data-onclick="socDetMore()"></button>`:""}<button type="button" class="ui-btn ui-btn--sm" data-onclick="clearFilter()">${E?"Reset":"Réinitialiser"}</button>
-      <button type="button" class="ui-btn ui-btn--sm" data-onclick="exportDetections()" title="${E?"Export the rows loaded below to CSV":"Exporter en CSV les lignes chargées ci-dessous"}">CSV</button>
+      ${epureOn()?`<button type="button" class="ui-btn ui-btn--sm" id="detMoreBtn" aria-expanded="false" data-onclick="socDetMore()"></button>`:""}<button type="button" class="ui-btn ui-btn--sm${epureOn()?" dfmobmore":""}" data-onclick="clearFilter()">${E?"Reset":"Réinitialiser"}</button>
+      <button type="button" class="ui-btn ui-btn--sm${epureOn()?" dfmobmore":""}" data-onclick="exportDetections()" title="${E?"Export the rows loaded below to CSV":"Exporter en CSV les lignes chargées ci-dessous"}">CSV</button>
     </div>
     <div class="det-sum" id="detSum" aria-live="polite"></div>
     <div class="feed" id="detFeed"></div><div class="det-more" id="detMore"></div>`;
@@ -1691,6 +1691,7 @@ function detControls(){
   document.querySelectorAll("#detGroup button").forEach(b=>b.setAttribute("aria-pressed",String((b.getAttribute("data-g")==="1")===detGroupOn())));
   const df=document.querySelector("#p-detections .dfilter"),mb=$("#detMoreBtn"),mo=epureOn()&&(detMoreOpen||!!detF.tactic||!!detF.source||detSort==="score");
   if(df)df.classList.toggle("dfilter--more",mo);
+  const dcard=document.querySelector("#p-detections .card");if(dcard)dcard.classList.toggle("det--more",mo);
   if(mb){mb.setAttribute("aria-expanded",String(mo));mb.textContent=mo?(LANG==="en"?"Fewer filters":"Moins de filtres"):(LANG==="en"?"More filters":"Plus de filtres");}}
 window.socDetGroup=function(g){detFlat=g==="0";try{localStorage.setItem("soc.det.flat",detFlat?"1":"0");}catch(e){}detControls();loadDetections();};
 window.socDetMore=function(){const df=document.querySelector("#p-detections .dfilter");const forced=!!detF.tactic||!!detF.source||detSort==="score";
