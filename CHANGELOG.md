@@ -7,6 +7,7 @@ started with the pre-release `0.1.0-rc.1`. Detailed history before December 2026
 revisions of this file.
 
 ## [Unreleased]
+Code review fixes (22 December 2026): `53-purge-clean.sh` now requires `CONFIRM=OUI`, verifies the Graylog certificate instead of using `-k` and deletes nothing for an index set whose active index is unknown; the console free-text search caps the window at 90 days, sets a 10 s OpenSearch timeout, refuses leading wildcards and is limited to 60 searches per user per minute (new installs also add an nginx `limit_req` on `/m/api/search`); the updater environment reader keeps values in single quotes that contain `$` or a backtick, so the post-upgrade Graylog checks no longer fail for such a password.
 Review fixes to the console redesign (21 December 2026): the network page reports exact totals instead of the 10,000 query
 ceiling, the top bar and menu fit a 1440 px screen (collapsible Reports and Administration groups), the DLP overview shows
 every day of the period and one summary line per state, the health page reads the DLP index for the expected `dlp` source,
