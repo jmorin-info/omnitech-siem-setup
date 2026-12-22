@@ -143,7 +143,8 @@ controle_final(){
 
 # ---------------- ressources : memoire et disque, AVANT d'arreter ou d'ecrire quoi que ce soit ----------------
 # Seuils surchargeables dans 00-vars.env : OMS_MAJ_MEM_MIN_MO (memoire disponible, defaut 1024),
-# OMS_MAJ_VAR_MIN_MO (libre sur /var, defaut 3072), OMS_MAJ_SAUV_MIN_MO (libre minimal pour la sauvegarde, defaut 3072,\n# sinon taille de MongoDB + 1 Go), OMS_MAJ_DISQUE_MAX_PCT (occupation maximale du volume
+# OMS_MAJ_VAR_MIN_MO (libre sur /var, defaut 3072), OMS_MAJ_SAUV_MIN_MO (libre minimal pour la sauvegarde, defaut 3072,
+# sinon taille de MongoDB + 1 Go), OMS_MAJ_DISQUE_MAX_PCT (occupation maximale du volume
 # de sauvegarde APRES la sauvegarde, defaut 97). Une VM de petite taille ou un disque presque plein n'a donc pas
 # le meme comportement qu'un serveur physique : la mise a jour est annulee proprement (rien d'arrete) au lieu de
 # remplir le disque ou de s'arreter faute de memoire en cours de route.
