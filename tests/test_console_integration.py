@@ -92,4 +92,9 @@ def test_the_about_button_keeps_an_accessible_name_when_only_its_icon_shows():
     assert 'about.setAttribute("aria-label", aboutLabel.textContent)' in js
 # --------------------------------------------------------------------------- 4. tiroir de détection
 def test_detection_drawer_separates_the_occurrence_grid_from_the_examples():
-    assert '.ui-drawer .ui-kv + .ui-timeline{ margin-top:' in read("app-epure.css")
+    assert '.ui-drawer .ui-kv + .ui-timeline{ margin-top:' in read("app-epure.css")# --------------------------------------------------------------------------- 6. affichage classique identique à la production
+def test_classic_display_keeps_the_production_todo_list_and_detection_header():
+    soar = read("app-soar.js")
+    assert "const TOPN=EP?4:L.length" in soar and '${EP?"socTodoGo":"goNav"}' in soar and 'document.addEventListener("soc:ui"' in soar
+    app = read("app.js")
+    assert 'class="det-kinds__help"' in app and 'aria-pressed="false"${epureOn()?` title="${k[2]}"`:""}' in app

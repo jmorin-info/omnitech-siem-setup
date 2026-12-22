@@ -50,6 +50,7 @@ document.addEventListener("soc:lang",function(){try{if(SOARD&&SOARD.active)rende
 window.socTodoGo=function(k){const go=(p,o)=>{if(o&&typeof window.socGo==="function")return window.socGo(p,o);return goNav(p);};
   if(k==="hot")return go("incidents",{f:"hot"});if(k==="new")return go("incidents",{f:"new"});return goNav(k);};
 window.socTodoKey=function(ev,k){if(ev&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();window.socTodoGo(k);}};
+document.addEventListener("soc:ui",function(){try{if($("#todo")&&$("#todo").firstChild)window.loadTodo();}catch(e){}});
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
   const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
   Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),j("/health").catch(()=>null),cg]).then(([o,s,h,c])=>{
@@ -74,8 +75,10 @@ window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(
   if(s&&s.count)L.push(["info",pl(s.count,"IP bloquée par le SOAR","IP bloquées par le SOAR","IP blocked by SOAR","IPs blocked by SOAR"),"soar",""]);
   const el=$("#todo");if(!el)return;
   /* 23/12/2026 (prototype épuré) : quatre lignes au plus, le reste est replié */
-  const tdi=([v,t,p,ag])=>`<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="socTodoGo('${p}')" data-onkeydown="socTodoKey(event,'${p}')">${esc(t)}${ag?`<span class="tdi-age">${esc(ag)}</span>`:""}</span>`;
-  const TOPN=4,rest=L.slice(TOPN);
+  /* 22/12/2026 (intégration) : l'affichage classique garde la liste complète et la navigation d'origine (goNav) ; il est redessiné au changement d'affichage */
+  const tdi=([v,t,p,ag])=>{const pg=EP?p:(p==="hot"||p==="new"?"incidents":p);
+    return `<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="${EP?"socTodoGo":"goNav"}('${pg}')" data-onkeydown="${EP?"socTodoKey":"socNavKey"}(event,'${pg}')">${esc(t)}${ag?`<span class="tdi-age">${esc(ag)}</span>`:""}</span>`;};
+  const TOPN=EP?4:L.length,rest=L.slice(TOPN);
   el.innerHTML=`<div class="todo"><b>${T("À traiter","To handle")}</b>`+(L.length?L.slice(0,TOPN).map(tdi).join("")+(rest.length?`<details class="todo-more"><summary>${T("Voir les "+rest.length+" autres","Show "+rest.length+" more")}</summary>${rest.map(tdi).join("")}</details>`:""):`<span class="tdi tdi-ok">${T("Rien d'urgent","Nothing urgent")}</span>`)+`</div>`;});};window.socTheme=function(v){if(v){try{localStorage.setItem("soc_theme",v)}catch(e){}}
   let th=v;if(!th){try{th=localStorage.getItem("soc_theme")}catch(e){}}th=th||window.SOC_THEME_DEFAULT||((window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark");
   document.documentElement.setAttribute("data-theme",th);const b=document.getElementById("themeBtn");if(b){const en=(typeof LANG!=="undefined"&&LANG==="en");b.textContent=th==="light"?(en?"☾ Dark":"☾ Sombre"):(en?"☀ Light":"☀ Clair");b.setAttribute("aria-label",en?"Toggle light / dark theme":"Basculer thème clair / sombre");}};
