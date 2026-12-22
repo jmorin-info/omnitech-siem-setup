@@ -70,13 +70,22 @@ with sync_playwright() as p:
     if file.is_file():return r.fulfill(status=200,content_type=mimetypes.guess_type(file.name)[0] or 'application/octet-stream',body=file.read_bytes())
     return r.fulfill(status=404,body='not found')
    page.route('**/*',route)
+   def open_group(group,first):
+    # merged menu entry: the left menu on desktop, the Plus sheet on mobile
+    if width>820:page.locator(f'#nav a[data-ep-group={group}]').click()
+    else:
+     page.locator('#bMore').click()
+     page.locator(f'#shBody button[data-onclick="goNav(\'{first}\')"]').click()
+   def open_tab(name):
+    page.locator(f'[data-ep-tab={name}]').click()
    page.goto('http://127.0.0.1/soc/')
    page.wait_for_selector('#app',state='visible')
    page.wait_for_timeout(700)
    page.evaluate('''()=>{window.fixtureErrors=[];for(const n of ["renderKpis","renderTs","renderTac","renderDet","renderSrc","renderMatrix","renderCases","renderHealth","renderRisk"]){const fn=window[n];window[n]=function(){try{return fn.apply(this,arguments)}catch(e){window.fixtureErrors.push(n+": "+e.stack);throw e;}}}}''')
    page.screenshot(path=str(OUT/f'overview-{width}-{theme}.png'),full_page=True)
    assert page.locator('#kpis > *').count()>=4
-   assert page.locator('.pro-nav-label').count()>=4
+   assert page.locator('.pro-nav-label').count()>=3
+   if width>820:assert page.locator('.pro-nav-label:visible').count()==3
    assert page.locator('html').evaluate('(e)=>e.scrollWidth<=innerWidth'), 'document horizontal overflow'
    assert page.locator('main').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1'), 'main horizontal overflow'
    page.keyboard.press('Control+k')
@@ -88,15 +97,68 @@ with sync_playwright() as p:
    page.wait_for_timeout(150)
    assert 'Fixture:' in page.locator('#palList').inner_text()
    page.keyboard.press('Escape')
-   if width>820:page.locator('#nav a[data-p=health]').click()
-   else:
-    page.locator('#bMore').click()
-    page.locator('#shBody button[data-onclick="goNav(\'health\')"]').click()
+   open_group('platform','health')
    page.wait_for_timeout(120)
    assert page.locator('#p-health').is_visible()
    assert 'WatchGuard' in page.locator('#hsrc').inner_text()
    assert 'UniFi' in page.locator('#hsrc').inner_text()
    assert 'Palo Alto' in page.locator('#hsrc').inner_text()
+   # merged menu (lot E1): one entry with tabs; the old routes still open the right tab; the sub-page links stay in the DOM
+   assert page.locator('.pro-page-title').inner_text()=='Plateforme'
+   assert page.locator('[data-ep-tab=health]').get_attribute('aria-selected')=='true'
+   assert page.locator('[data-ep-tab]').count()>=4
+   assert page.locator('#nav a[data-p=graph]').count()==1 and not page.locator('#nav a[data-p=graph]').is_visible()
+   if width>820:
+    assert 9<=page.locator('#nav a:visible').count()<=12, page.locator('#nav a:visible').count()
+   page.evaluate('location.hash="#p=graph"')
+   page.wait_for_selector('#p-graph.on')
+   assert page.locator('[data-ep-tab=graph]').get_attribute('aria-selected')=='true'
+   assert page.locator('.pro-page-title').inner_text()=='ATT&CK'
+   assert page.locator('.pro-crumbs').evaluate('(e)=>getComputedStyle(e).position')=='static', 'breadcrumb hidden on a sub-tab'
+   page.evaluate('location.hash="#p=health"')
+   page.wait_for_selector('#p-health.on')
+   if width>820:
+    # digit shortcuts follow the visible entries: the number shown on the ATT&CK entry opens that entry
+    key=page.locator('#nav a[data-ep-group=attack] .pro-nav-key').inner_text()
+    page.evaluate('document.activeElement&&document.activeElement.blur&&document.activeElement.blur()')
+    page.keyboard.press(key)
+    # the entry reopens the tab last used in it (the graph, opened a moment ago)
+    page.wait_for_selector('#nav a[data-ep-group=attack].ep-on')
+    assert page.locator('[data-ep-tab=graph]').get_attribute('aria-selected')=='true'
+    # palette still finds a merged page by its own name
+    page.keyboard.press('Control+k');page.wait_for_selector('#pal.on')
+    page.locator('#palIn').fill('Chemins')
+    page.locator('#palList .pi').filter(has_text='Chemins').first.click()
+    page.wait_for_selector('#p-twin.on')
+    page.wait_for_selector('[data-ep-tab=twin][aria-selected=true]')
+    page.evaluate('location.hash="#p=health"')
+    page.wait_for_selector('#p-health.on')
+    # account menu: one button, Escape closes it and gives the focus back, classic display swaps the menu and back
+    page.locator('#acctBtn').click()
+    page.wait_for_selector('#acctMenu:visible')
+    page.keyboard.press('Escape')
+    assert not page.locator('#acctMenu').is_visible()
+    assert page.evaluate('document.activeElement.id')=='acctBtn'
+    page.locator('#acctBtn').click()
+    page.locator('#acctMenu [data-k="ui:1"]').click()
+    assert page.locator('html').get_attribute('data-ui')=='classic'
+    page.wait_for_timeout(200)
+    assert page.locator('#nav a[data-p=graph]').is_visible() and not page.locator('#nav a[data-ep-group=platform]').is_visible()
+    assert page.locator('.ep-tabs').is_hidden()
+    page.locator('#acctMenu [data-k="ui:0"]').click()
+    assert page.locator('html').get_attribute('data-ui') is None
+    page.wait_for_timeout(200)
+    assert page.locator('#nav a[data-ep-group=platform]').is_visible() and not page.locator('#nav a[data-p=graph]').is_visible()
+    page.keyboard.press('Escape')
+   # common drawer and confirmation box
+   page.evaluate('socDrawer({title:"Drawer test",body:"<p>x</p>"})')
+   assert page.locator('.ui-drawer').is_visible()
+   page.keyboard.press('Escape')
+   assert page.locator('.ui-drawer').count()==0
+   page.evaluate('()=>{socAsk({title:"Confirm test",lead:"x"});}')
+   assert page.locator('#admAskBox').is_visible()
+   page.locator('#admAskCancel').click()
+   assert page.locator('#admAskBox').count()==0
    if width>820:
     page.locator('#nav a[data-p=incidents]').click()
    else:
@@ -110,17 +172,16 @@ with sync_playwright() as p:
    assert page.evaluate('window.rowClicks')==1, 'keyboard activated incident more than once'
    page.keyboard.press('Escape')
    page.screenshot(path=str(OUT/f'incidents-{width}-{theme}.png'),full_page=True)
-   if width>820:page.locator('#nav a[data-p=modules]').click()
-   else:
-    page.locator('#bMore').click()
-    page.locator('#shBody button[data-onclick="goNav(\'modules\')"]').click()
+   open_group('platform','health');open_tab('modules')
    page.locator('#modulesRoot .modules-value').wait_for()
    assert page.locator('#p-modules').is_visible()
    assert page.locator('#modulesRoot .modules-value').inner_text()=='1 642' or page.locator('#modulesRoot .modules-value').inner_text()=='1\u202f642'
    assert page.locator('main').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
    page.screenshot(path=str(OUT/f'modules-{width}-{theme}.png'),full_page=True)
    if width>820:
-    page.locator('#langBtn').click()
+    page.locator('#acctBtn').click()
+    page.locator('#acctMenu [data-k="lang:en"]').click()
+    page.keyboard.press('Escape')
    else:
     page.locator('#bMore').click()
     page.locator('#shBody button[data-onclick="setLang(\'en\')"]').click()
@@ -130,10 +191,7 @@ with sync_playwright() as p:
    assert page.locator('html').get_attribute('lang')=='en'
    page.keyboard.press('Control+k');page.wait_for_selector('#pal.on');page.keyboard.press('Escape')
    def navigate_network():
-    if width>820:page.locator('#nav a[data-p=network]').click()
-    else:
-     page.locator('#bMore').click()
-     page.locator('#shBody button[data-onclick="goNav(\'network\')"]').click()
+    open_group('platform','health');open_tab('network')
     page.wait_for_timeout(180)
    navigate_network()
    assert 'Aruba' in page.locator('#netWrap').inner_text()

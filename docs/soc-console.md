@@ -315,8 +315,9 @@ The December 2026 redesign keeps the page identifiers (`#p=...`) and the menu en
 |---|---|
 | `app-tokens.css` | Single source of colours, severity scale (critical, high, medium, low, info), colour-blind-safe chart palette, spacing, radius and type scales, and the shared components (`ui-btn`, `ui-pill`, `ui-state`, `ui-table`). |
 | `app-base.css` | The former inline `<style>` of `index.html`, unchanged in order of the cascade. |
-| `app-professional.css` / `app-professional.js` | Theme blocks (dark and light) that must equal the defaults of the appearance API; menu grouping. |
+| `app-professional.css` / `app-professional.js` | Theme blocks (dark and light) that must equal the defaults of the appearance API; menu grouping and, in the minimalist display, the merged menu: five entries (ATT&CK, External threats, Response, Indicators, Platform) open their pages as tabs, the page links stay in the menu (class `ep-sub`) so routes, the palette and the help are unchanged. |
 | `app-shell.css` | Compact page header, search field, the *To handle* strip and the shared detail drawer (Close button, Back, Escape closes one layer at a time). |
+| `app-epure.css` / `app-epure.js` | Minimalist direction (shell, overview, detections, drawer, confirmation dialog, empty states). Every rule is prefixed with `:not([data-ui="classic"])` (section 7 of `app-tokens.css` too), so the local *Classic display* setting (`window.socUi`, set in `app-theme.js` before the first paint) switches the whole sheet off; only the account menu rules are always on. The script builds the account menu and `window.socEmpty(host, {title, text, action})`. |
 | `app-dlp.css` / `app-dlp.js` | DLP page, built with `createElement` and `textContent`, no hard-coded colour. |
 | `app-cases.css` / `app-cases.js` | Incident queue, incident panel and entity file. |
 | `app-admin.css` / `app-admin.js` | Administration space and the shared confirmation dialog (`window.socAsk`) and date helper (`window.socTime`). |
