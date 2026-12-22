@@ -1670,7 +1670,7 @@ function loadDetections(append){const more=append===true;
   return j("/detections?"+qs).then(d=>{if(tok!==detTok)return;renderDetections(d,more);}).catch(e=>{
     if(tok!==detTok||e==="auth")return;detErr=true;renderDetRows();});}
 function renderDetections(d,more){d=d||{};const items=d.items||[];detLoaded=true;
-  DETI=more?DETI.concat(items):items;detTotal=d.total||0;detOff=(d.offset||0)+items.length;
+  DETI=more?DETI.concat(items):items;detTotal=d.total||0;window.socDetEvents=d.total_events||0;detOff=(d.offset||0)+items.length;
   (d.tactics||[]).forEach(t=>{if(detTacs.indexOf(t)<0)detTacs.push(t);});(d.sources||[]).forEach(s=>{if(detSrcs.indexOf(s)<0)detSrcs.push(s);});
   detControls();renderDetRows();}
 function detChips(){const E=LANG==="en",chips=[];
@@ -1682,7 +1682,7 @@ function renderDetRows(){
   const kindLbl={behavior:E?"behaviour detections":"détections de comportement",ti:E?"threat-intelligence matches":"correspondances de renseignement",all:E?"detections (all types)":"détections (tous types)"}[detKind];
   const cnt=$("#detCount");if(cnt)cnt.textContent=detLoaded&&!detErr?detTotal.toLocaleString("fr")+" · "+detWinLabel():"";
   const sum=$("#detSum");
-  if(sum)sum.innerHTML=detErr||!detLoaded?"":`<span class="det-sum__n">${E?"Showing":"Affichées"} <b>${DETV.length.toLocaleString("fr")}</b> ${E?"of":"sur"} <b>${detTotal.toLocaleString("fr")}</b> ${kindLbl} · ${detWinLabel()}</span>${detChips()}`;
+  if(sum)sum.innerHTML=detErr||!detLoaded?"":`<span class="det-sum__n">${E?"Showing":"Affichées"} <b>${DETV.length.toLocaleString("fr")}</b> ${E?"of":"sur"} <b>${detTotal.toLocaleString("fr")}</b> ${kindLbl}${window.socDetEvents>detTotal?(E?" (grouped, ":" (regroupées, ")+window.socDetEvents.toLocaleString("fr")+(E?" occurrences)":" occurrences)"):""} · ${detWinLabel()}</span>${detChips()}`;
   const more=$("#detMore");
   if(more){more.innerHTML="";
     if(!detErr&&DETV.length<detTotal){more.innerHTML=detOff>DET_OFFSET_MAX?`<div class="muted">${E?"Display limited to the first ":"Affichage limité aux "}${DETV.length.toLocaleString("fr")}${E?" rows: narrow the search, the period or the type.":" premières lignes : affinez la recherche, la période ou le type."}</div>`
@@ -1696,7 +1696,7 @@ function renderDetRows(){
     return `<div class="inc sev-${c}" role="button" tabindex="0" data-onclick="openDet(${i})" data-onkeydown="detKey(event,${i})" style="cursor:pointer"><div class="top">
       <span class="ui-sev ui-sev--${c}" title="${esc(detSevWhy(x,c))}">${SEV[c]||esc((c||"").toUpperCase())}</span>
       <span class="chip">${esc((x.source||"").toUpperCase())}</span>
-      <span class="ttl">${nice(x.tag)}</span>${x.score?`<span class="mono det-score" title="${E?"Risk score (0 to 100) computed by the SIEM":"Score de risque (0 à 100) calculé par le SIEM"}">${E?"score":"score"} ${x.score}</span>`:""}<span class="ts" title="${esc(dt?dt.toISOString().replace("T"," ").slice(0,19)+" UTC":"")}">${esc(socTime(x.ts))} · ${ago(x.ts)}</span></div>
+      <span class="ttl">${nice(x.tag)}</span>${x.count>1?`<span class="chip det-count" title="${esc((E?"Occurrences in the period: ":"Occurrences sur la période : ")+x.count+(x.first_ts?(E?" · first ":" · première ")+socTime(x.first_ts):""))}">×${x.count.toLocaleString("fr")}</span>`:""}${x.score?`<span class="mono det-score" title="${E?"Risk score (0 to 100) computed by the SIEM":"Score de risque (0 à 100) calculé par le SIEM"}">${E?"score":"score"} ${x.score}</span>`:""}<span class="ts" title="${esc(dt?dt.toISOString().replace("T"," ").slice(0,19)+" UTC":"")}">${esc(socTime(x.ts))} · ${ago(x.ts)}</span></div>
       <div class="meta">${[x.tech,x.tactic,who].filter(Boolean).map(esc).join(" · ")}${x.entity?`<button type="button" class="ui-btn ui-btn--sm dgbtn" data-onclick="event.stopPropagation();markFP(${i})" title="${E?"Mute the non-critical mail of this detection for this entity (critical alerts stay)":"Mettre en sourdine le mail non critique de cette détection pour cette entité (les alertes critiques restent)"}">${E?"Mark as false positive":"Marquer comme faux positif"}</button>`:""}</div>
       ${msg?`<div class="det-msg">${esc(msg.length>220?msg.slice(0,220)+"…":msg)}</div>`:""}</div>`;}).join(""):'<div class="empty">'+t("empty_det")+'</div>';}
 /* 22/12/2026 : résumé lisible d'une détection, tiré des champs du message (processus, commande, compte, poste) ; le message brut reste dans le tiroir */
@@ -1749,9 +1749,9 @@ function markFPGo(x,det,who){var EN=LANG==="en";
   }).catch(function(e){if(e==="auth")return;toastErr(EN?"Not recorded: the server could not be reached. Try again.":"Non enregistré : le serveur est injoignable. Réessayez.",{title:FPT});}).finally(function(){markFP.busy=0;});}
 function exportDetections(){const E=LANG==="en",rows=DETV;
   if(!rows.length){toastInfo(E?"No detection to export for this filter.":"Aucune détection à exporter pour ce filtre.");return;}
-  const cols=["ts","sev","score","tag","tech","tactic","source","entity","msg"];
+  const cols=["ts","sev","score","tag","tech","tactic","source","entity","msg","count","first_ts"];
   const cell=v=>{let s=(v==null?"":v)+"";if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};   // neutralise les formules de tableur
-  const csv=[["ts_utc","severity","score","tag","technique","tactic","source","entity","message"].join(",")].concat(rows.map(r=>cols.map(k=>cell(r[k])).join(","))).join("\n");
+  const csv=[["ts_utc","severity","score","tag","technique","tactic","source","entity","message","occurrences","first_seen_utc"].join(",")].concat(rows.map(r=>cols.map(k=>cell(r[k])).join(","))).join("\n");
   const n=new Date(),p=v=>String(v).padStart(2,"0");
   const name="detections_"+detKind+"_"+detW+"j_"+n.getFullYear()+p(n.getMonth()+1)+p(n.getDate())+"-"+p(n.getHours())+p(n.getMinutes())+".csv";
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));a.download=name;a.click();

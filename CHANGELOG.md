@@ -7,6 +7,7 @@ started with the pre-release `0.1.0-rc.1`. Detailed history before December 2026
 revisions of this file.
 
 ## [Unreleased]
+Console data for the streamlined console (22 December 2026): the detections list groups identical detections (rule, account, entity, host) with count, first and last occurrence and samples (`group=0` keeps the flat list; the CSV gains `occurrences` and `first_seen_utc`), the overview has trends for critical situations, total detections and silent hosts and the age of the oldest item to handle (`oldest_todo`), and « Services en échec » no longer shows 01/02/2001 (a bare `2` was read as a date).
 Review fixes to the console redesign (21 December 2026): the network page reports exact totals instead of the 10,000 query
 ceiling, the top bar and menu fit a 1440 px screen (collapsible Reports and Administration groups), the DLP overview shows
 every day of the period and one summary line per state, the health page reads the DLP index for the expected `dlp` source,

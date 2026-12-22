@@ -908,6 +908,62 @@ def _critical_situations(days=7):
             "documents": sum(g["docs"] for g in crit), "window_days": days, "truncated": len(incs) >= CASE_MAX}
 
 
+def _iso_from_case_ts(value):
+    """Horodatage d'incident (UTC naïf) en ISO 8601 avec Z, ou None."""
+    d = _parse_case_ts(value)
+    return d.strftime("%Y-%m-%dT%H:%M:%SZ") if d else None
+def _age_hours(iso_utc):
+    import datetime as _dt
+    try:
+        d = _dt.datetime.strptime(iso_utc, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+    return round(max(0.0, (_dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None) - d).total_seconds() / 3600.0), 1)
+def _oldest_todo() -> dict:
+    """22/12/2026 (console épurée, lot D) : ancienneté du plus vieux élément « à traiter ».
+    incidents : groupes d'incidents encore ouverts (le plus ancien membre ouvert ; fenêtre = CASE_WINDOW_DAYS, donc
+    l'ancienneté est bornée par cette fenêtre : `window_days`) ; silent_hosts : hôte silencieux depuis le plus longtemps
+    (durée de silence signalée par la détection host_go_dark). Chaque bloc vaut None si sa lecture échoue ou s'il n'y a rien."""
+    out = {"incidents": None, "silent_hosts": None}
+    try:
+        cg = get_case_groups()
+        opened = [g for g in cg["groups"] if g["open"]]
+        olds = []
+        for g in opened:
+            for m in g["members"]:
+                if m["status"] not in ("closed", "resolved"):
+                    iso = _iso_from_case_ts(m["ts"])
+                    if iso:
+                        olds.append((iso, g))
+        if opened:
+            iso, g = min(olds, key=lambda x: x[0]) if olds else (None, opened[0])
+            out["incidents"] = {"open_groups": len(opened), "never_triaged": sum(1 for g2 in opened if g2["status"] == "new"),
+                                "oldest_since": iso, "age_hours": _age_hours(iso), "severity": g["severity"], "rule": g["rule"],
+                                "window_days": cg["window_days"], "truncated": cg["truncated"]}
+    except SearchBackendError:
+        pass
+    except Exception:
+        pass
+    try:
+        res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [
+            {"term": {"alert_tag": "host_go_dark"}}, {"range": {"timestamp": {"gte": "now-26h"}}}]}},
+            "aggs": {"n": {"cardinality": {"field": "dark_host"}},
+                     "top": {"terms": {"field": "dark_host", "size": 1, "order": {"hrs": "desc"}},
+                             "aggs": {"hrs": {"max": {"field": "hours_silent"}}, "seen": {"max": {"field": "timestamp"}}}}}})
+        ag = res.get("aggregations", {})
+        n = int((ag.get("n", {}) or {}).get("value", 0) or 0)
+        tops = (ag.get("top", {}) or {}).get("buckets", [])
+        if n and tops:
+            b = tops[0]
+            hrs = (b.get("hrs", {}) or {}).get("value")
+            seen = (b.get("seen", {}) or {}).get("value")
+            since = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seen / 1000.0 - float(hrs) * 3600.0))
+                     if seen and hrs is not None else None)
+            out["silent_hosts"] = {"count": n, "oldest_since": since,
+                                   "age_hours": round(float(hrs), 1) if hrs is not None else None, "host": _rd(b.get("key"))}
+    except Exception:
+        pass
+    return out
 def get_overview_stats() -> dict:
     caps = (site_profile()["caps"] or {}).get("kpis", {})
 
@@ -929,6 +985,7 @@ def get_overview_stats() -> dict:
             raise
         except Exception:
             out["situations"] = None
+    out["oldest_todo"] = _oldest_todo()
     return out
 
 
@@ -2068,10 +2125,124 @@ def _bounded_int(value, default, low, high):
         return default
 
 
-def get_detections(tactic="", source="", tag="", technique="", days=1, offset=0, size=60, q="", kind="all", sort="recent"):
+# Champs lus sur chaque détection (liste unique : vue à plat, échantillons des groupes).
+DETECTION_SOURCE = ["timestamp", "alert_tag", "mitre_technique", "mitre_tactic", "event_source",
+                    "user", "key", "short_message", "message", "priority", "risk_severity", "risk_score",
+                    "v5_tag", "v5_severite", "v5_mitre", "v5_entite", "v5_detail", "host", "source", "src_ip", "dest_ip"] + list(DETECTION_FIELDS)
+# 22/12/2026 (demande jmorin, console épurée, lot D) : regroupement des détections identiques.
+# Clé de regroupement (documentée) : règle (alert_tag, v5_tag) + compte (user) + entité du socle (v5_entite) + poste (host),
+# telles que la détection les porte ; un champ absent fait partie de la clé (« absent » est une valeur).
+DETECTION_GROUP_KEY_FIELDS = ("alert_tag", "v5_tag", "user", "v5_entite", "host")
+DETECTION_GROUP_BUCKETS = 1000   # groupes lus par page de l'agrégation composite
+DETECTION_GROUP_PAGES = 3        # au plus 3 000 groupes lus par requête (`truncated` le dit)
+DETECTION_SAMPLES = 3            # résumés distincts rendus par groupe (lus parmi les DETECTION_SAMPLES + 1 plus récents)
+def _normalize_summary(text):
+    """Résumé normalisé : minuscules, GUID, nombres et adresses (chiffres) remplacés par « # », espaces réduits."""
+    t = str(text or "").lower()
+    t = re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "#", t)
+    t = re.sub(r"\b0x[0-9a-f]+\b|\b[0-9a-f]{16,}\b", "#", t)
+    t = re.sub(r"\d+", "#", t)
+    return re.sub(r"\s+", " ", t).strip()[:200]
+def _detection_item(h, tactic_of):
+    """Une détection au format de la liste (même forme à plat et comme échantillon d'un groupe)."""
+    s = h.get("_source", {})
+    tech = s.get("mitre_technique") or s.get("v5_mitre")
+    # champs de contexte présents sur ce document (aucune valeur vide), noms pseudonymisés comme les entités
+    fields = {k: _rd(str(s[k])[:200]) for k in DETECTION_FIELDS if s.get(k) not in (None, "", [])}
+    msg = s.get("v5_detail") or s.get("short_message") or s.get("message")
+    return {"id": h.get("_id"), "index": h.get("_index"),
+            "ref": evidence_ref(h), "entities": evidence_entities(s),
+            "entity_kind": "user" if s.get("user") or s.get("key") else "host" if s.get("host") or s.get("source") else "ip",
+            "ts": s.get("timestamp"), "tag": s.get("alert_tag") or s.get("v5_tag"), "tech": tech,
+            "tactic": s.get("mitre_tactic") or tactic_of.get(tech) or tactic_of.get((tech or "").split(".")[0]),
+            "source": s.get("event_source"),
+            "entity": _rd(s.get("user") or s.get("v5_entite") or s.get("key")), "priority": s.get("priority"),
+            "sev": s.get("risk_severity") or s.get("v5_severite"), "score": s.get("risk_score"),
+            "msg": (str(msg)[:2000] if msg else msg), "fields": fields}
+def _detections_grouped(query, offset, size, sort, tactic_of):
+    """Détections regroupées : une ligne par (règle, compte, entité, poste), avec le compte, la première et la dernière
+    occurrence, le score maximal et un échantillon (la plus récente + jusqu'à 3 résumés distincts parmi les 4 dernières).
+    Une seule agrégation composite : le compte porte sur TOUTES les occurrences de la période, l'échantillon sur les
+    4 plus récentes de chaque groupe (`top_hits`). Mesure du 22/12/2026, 7 jours, 150 000 détections : 520 groupes en
+    0,15 s à chaud (0,05 s pour la liste à plat) ; deux étapes (composite puis échantillons des 60 groupes de la page) :
+    0,8 s, donc écartées."""
+    sources = [{f: {"terms": {"field": f, "missing_bucket": True}}} for f in DETECTION_GROUP_KEY_FIELDS]
+    subs = {"first": {"min": {"field": "timestamp"}}, "last": {"max": {"field": "timestamp"}},
+            "score": {"max": {"field": "risk_score"}},
+            "top": {"top_hits": {"size": DETECTION_SAMPLES + 1, "sort": [{"timestamp": {"order": "desc"}}],
+                                 "_source": DETECTION_SOURCE}}}
+    buckets, after, truncated, extra, events = [], None, False, {}, 0
+    for page in range(DETECTION_GROUP_PAGES):
+        comp = {"size": DETECTION_GROUP_BUCKETS, "sources": sources}
+        if after:
+            comp["after"] = after
+        aggs = {"g": {"composite": comp, "aggs": subs}}
+        if page == 0:
+            aggs.update({"tac": {"terms": {"field": "mitre_tactic", "size": 14}},
+                         "src": {"terms": {"field": "event_source", "size": 15}},
+                         "ti": {"filter": {"term": {"alert_tag": TI_TAG}}}})
+        res = os_search("omni-*", {"size": 0, "track_total_hits": True, "query": query, "aggs": aggs})
+        ag = res.get("aggregations", {})
+        if page == 0:
+            extra = ag
+            events = res.get("hits", {}).get("total", {}).get("value", 0)
+        got = (ag.get("g", {}) or {}).get("buckets", [])
+        buckets.extend(got)
+        after = (ag.get("g", {}) or {}).get("after_key")
+        if not after or len(got) < DETECTION_GROUP_BUCKETS:
+            break
+        if page == DETECTION_GROUP_PAGES - 1:
+            truncated = True
+
+    def last_ms(b):
+        return (b.get("last", {}) or {}).get("value") or 0
+    def score_of(b):
+        v = (b.get("score", {}) or {}).get("value")
+        return -1 if v is None else v
+    if sort == "score":
+        buckets.sort(key=lambda b: (-score_of(b), -last_ms(b)))
+    else:
+        buckets.sort(key=lambda b: (-last_ms(b), -score_of(b)))
+    items = []
+    for b in buckets[offset:offset + size]:
+        hits = ((b.get("top", {}) or {}).get("hits", {}) or {}).get("hits", [])
+        key = b["key"]
+        if hits:
+            item = _detection_item(hits[0], tactic_of)
+        else:   # échantillon introuvable (course avec la rétention) : ligne minimale, jamais d'erreur
+            item = {"id": None, "index": None, "ref": None, "entities": [], "entity_kind": "host", "ts": None,
+                    "tag": key.get("alert_tag") or key.get("v5_tag"), "tech": None, "tactic": None, "source": None,
+                    "entity": _rd(key.get("user") or key.get("v5_entite")), "priority": None, "sev": None,
+                    "score": None, "msg": None, "fields": {}}
+        samples, seen = [], set()
+        for h in hits:
+            src = h.get("_source", {})
+            msg = src.get("v5_detail") or src.get("short_message") or src.get("message")
+            norm = _normalize_summary(msg)
+            if norm not in seen and len(samples) < DETECTION_SAMPLES:
+                samples.append({"id": h.get("_id"), "ts": src.get("timestamp"), "msg": (str(msg)[:300] if msg else msg)})
+            seen.add(norm)
+        top_score = (b.get("score", {}) or {}).get("value")
+        last = (b.get("last", {}) or {}).get("value_as_string")
+        item.update({"group_key": hashlib.sha1("\x1f".join("" if key.get(f) is None else str(key[f])
+                                                          for f in DETECTION_GROUP_KEY_FIELDS).encode()).hexdigest()[:12],
+                     "count": b.get("doc_count", 0),
+                     "first_ts": (b.get("first", {}) or {}).get("value_as_string"),
+                     "last_ts": last or item.get("ts"),
+                     "samples": samples})
+        if last:
+            item["ts"] = last
+        if top_score is not None:
+            item["score"] = int(top_score)
+        items.append(item)
+    return items, len(buckets), events, truncated, extra
+def get_detections(tactic="", source="", tag="", technique="", days=1, offset=0, size=60, q="", kind="all", sort="recent", group=False):
     """Liste des détections. 21/12/2026 : fenêtre (1 à 7 jours), pagination, recherche et tri côté serveur, TOTAL réel
     (`total`), séparation comportement / renseignement (`kind`), identifiants de document pour le lien Graylog précis.
-    Les quatre premiers arguments gardent leur ordre (tools/omni-console-check.py les passe en position)."""
+    Les quatre premiers arguments gardent leur ordre (tools/omni-console-check.py les passe en position).
+    22/12/2026 : `group=True` renvoie une ligne par groupe de détections identiques (voir DETECTION_GROUP_KEY_FIELDS) :
+    `total` = nombre de groupes, `total_events` = nombre de détections ; chaque ligne garde les champs d'une détection
+    (celle de la dernière occurrence) et ajoute count, first_ts, last_ts, group_key, samples. `group=False` : liste à plat."""
     def either(a, b, value):
         return {"bool": {"minimum_should_match": 1, "should": [{"term": {a: value}}, {"term": {b: value}}]}}
     days = _bounded_int(days, 1, 1, 7)
@@ -2097,43 +2268,33 @@ def get_detections(tactic="", source="", tag="", technique="", days=1, offset=0,
     order = [{"timestamp": {"order": "desc"}}]
     if sort == "score":
         order = [{"risk_score": {"order": "desc", "missing": "_last", "unmapped_type": "float"}}, {"timestamp": {"order": "desc"}}]
-    res = os_search("omni-*", {"size": size, "from": offset, "sort": order, "track_total_hits": True,
-        "query": {"bool": {"must": must, "must_not": must_not, "filter": [{"range": {"timestamp": {"gte": f"now-{days}d"}}}]}},
-        "_source": ["timestamp", "alert_tag", "mitre_technique", "mitre_tactic", "event_source",
-                    "user", "key", "short_message", "message", "priority", "risk_severity", "risk_score",
-                    "v5_tag", "v5_severite", "v5_mitre", "v5_entite", "v5_detail", "host", "source", "src_ip", "dest_ip"] + list(DETECTION_FIELDS),
-        "aggs": {"tac": {"terms": {"field": "mitre_tactic", "size": 14}},
-                 "src": {"terms": {"field": "event_source", "size": 15}},
-                 "ti": {"filter": {"term": {"alert_tag": TI_TAG}}}}})
+    query = {"bool": {"must": must, "must_not": must_not, "filter": [{"range": {"timestamp": {"gte": f"now-{days}d"}}}]}}
     try:
         tactic_of = _tech_tactic_map()
     except Exception:
         tactic_of = {}
-    items = []
-    for h in res.get("hits", {}).get("hits", []):
-        s = h.get("_source", {})
-        tech = s.get("mitre_technique") or s.get("v5_mitre")
-        # champs de contexte présents sur ce document (aucune valeur vide), noms pseudonymisés comme les entités
-        fields = {k: _rd(str(s[k])[:200]) for k in DETECTION_FIELDS if s.get(k) not in (None, "", [])}
-        msg = s.get("v5_detail") or s.get("short_message") or s.get("message")
-        items.append({"id": h.get("_id"), "index": h.get("_index"),
-                      "ref": evidence_ref(h), "entities": evidence_entities(s),
-                      "entity_kind": "user" if s.get("user") or s.get("key") else "host" if s.get("host") or s.get("source") else "ip",
-                      "ts": s.get("timestamp"), "tag": s.get("alert_tag") or s.get("v5_tag"), "tech": tech,
-                      "tactic": s.get("mitre_tactic") or tactic_of.get(tech) or tactic_of.get((tech or "").split(".")[0]),
-                      "source": s.get("event_source"),
-                      "entity": _rd(s.get("user") or s.get("v5_entite") or s.get("key")), "priority": s.get("priority"),
-                      "sev": s.get("risk_severity") or s.get("v5_severite"), "score": s.get("risk_score"),
-                      "msg": (str(msg)[:2000] if msg else msg), "fields": fields})
+    if group:
+        items, total, events, truncated, ag = _detections_grouped(query, offset, size, sort, tactic_of)
+        return {"items": items, "total": total, "total_events": events, "grouped": True, "truncated": truncated,
+                "offset": offset, "size": size, "window_days": days, "kind": kind,
+                "sort": "score" if sort == "score" else "recent", "query": q,
+                "threat_intel_total": (ag.get("ti", {}) or {}).get("doc_count", 0),
+                "tactics": [x["key"] for x in ag.get("tac", {}).get("buckets", [])],
+                "sources": [x["key"] for x in ag.get("src", {}).get("buckets", [])]}
+    res = os_search("omni-*", {"size": size, "from": offset, "sort": order, "track_total_hits": True,
+        "query": query, "_source": DETECTION_SOURCE,
+        "aggs": {"tac": {"terms": {"field": "mitre_tactic", "size": 14}},
+                 "src": {"terms": {"field": "event_source", "size": 15}},
+                 "ti": {"filter": {"term": {"alert_tag": TI_TAG}}}}})
+    items = [_detection_item(h, tactic_of) for h in res.get("hits", {}).get("hits", [])]
     ag = res.get("aggregations", {})
     total = res.get("hits", {}).get("total", {}).get("value", len(items))
-    return {"items": items, "total": total, "offset": offset, "size": size, "window_days": days, "kind": kind,
+    return {"items": items, "total": total, "total_events": total, "grouped": False, "offset": offset, "size": size,
+            "window_days": days, "kind": kind,
             "sort": "score" if sort == "score" else "recent", "query": q,
             "threat_intel_total": (ag.get("ti", {}) or {}).get("doc_count", 0),
-            "tactics": [b["key"] for b in ag.get("tac", {}).get("buckets", [])],
-            "sources": [b["key"] for b in ag.get("src", {}).get("buckets", [])]}
-
-
+            "tactics": [x["key"] for x in ag.get("tac", {}).get("buckets", [])],
+            "sources": [x["key"] for x in ag.get("src", {}).get("buckets", [])]}
 def _leak_cat(source, tag, repo, account, breaches):
     """Classe une fuite : github / creds / extortion (defaut)."""
     src = (source or "").lower()
@@ -2189,6 +2350,26 @@ def _trend(cur: int, prev: int, window: str = "") -> dict:
     return {"cur": cur, "prev": prev, "pct": abs(pct), "dir": d, "bad": cur > prev, "window": window}
 
 
+def _critical_situation_counts():
+    """(7 derniers jours, 7 jours d'avant) : situations critiques DISTINCTES (même clé que la file d'incidents)."""
+    import datetime as _dt
+    cut = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None) - _dt.timedelta(days=7)
+    cur, prev = set(), set()
+    for inc in _case_incidents(CASE_MAX, 14):
+        if sev_rank(inc.get("severity")) < 4:
+            continue
+        ts = _parse_case_ts(inc.get("ts"))
+        if ts:
+            (cur if ts >= cut else prev).add(_case_key(inc))
+    return len(cur), len(prev)
+def _silent_hosts_counts():
+    """(hôtes silencieux signalés sur 26 h, sur les 26 h d'avant), par nombre de postes distincts."""
+    def body(rng):
+        return {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": [
+            {"term": {"alert_tag": "host_go_dark"}}, {"range": {"timestamp": rng}}]}},
+            "aggs": {"h": {"cardinality": {"field": "dark_host"}}}}
+    now, old = _search_many([body({"gte": "now-26h"}), body({"gte": "now-52h", "lt": "now-26h"})])
+    return tuple(int((r.get("aggregations", {}).get("h", {}) or {}).get("value", 0) or 0) for r in (now, old))
 def get_kpi_trend() -> dict:
     """Tendances : chaque indicateur est comparé à la période précédente de MÊME durée avec la MÊME définition
     (avant, la période précédente ignorait les détections du socle v5_tag que la période courante comptait)."""
@@ -2210,9 +2391,24 @@ def get_kpi_trend() -> dict:
         "correspondances_ti_24h": _trend(now24["ti"], old24["ti"], w24),
         "entites_risque_24h": _trend(now24["ueba_entities"], old24["ueba_entities"], w24),
         "postes_kev_24h": _trend(now24["kev_hosts"], old24["kev_hosts"], w24),
+        # 22/12/2026 (console épurée, lot D) : les chiffres qui n'avaient pas de tendance
+        "detections_24h": _trend(now24["detections"], old24["detections"], w24),
+        **_trend_pairs(),
     }
 
 
+def _trend_pairs():
+    """Tendances qui demandent des lectures propres : une panne de lecture n'enlève que sa tendance (clé absente)."""
+    out = {}
+    try:
+        out["situations"] = _trend(*_critical_situation_counts(), "7 j")
+    except Exception:
+        pass
+    try:
+        out["hotes_silencieux"] = _trend(*_silent_hosts_counts(), "26 h")
+    except Exception:
+        pass
+    return out
 def get_report():
     cov = get_attack_matrix()
     src = get_health()
@@ -3052,8 +3248,13 @@ def get_siem_ops():
     # « à surveiller ». Un service permanent en échec reste critique.
     periodic = [u for u in failed if _run(["systemctl", "show", u, "-p", "TriggeredBy", "--value"]).strip()]
     lasting = [u for u in failed if u not in periodic]
-    add("failed", "Services en échec", "crit" if lasting else ("warn" if periodic else "ok"), str(len(failed)),
+    # 22/12/2026 : la valeur était un nombre nu (« 2 ») ; la console passe tout texte d'exploitation dans son lecteur
+    # de dates, et le navigateur lit « 2 » comme le 1er février 2001 (« 01/02/2001 00:00:00 »). Jamais de chiffre seul :
+    # un mot l'accompagne ; le nombre exact est dans `count`.
+    add("failed", "Services en échec", "crit" if lasting else ("warn" if periodic else "ok"),
+        "aucun" if not failed else f"{len(failed)} unité" + ("s" if len(failed) > 1 else ""),
         ", ".join(lasting[:8] + [u + " (périodique)" for u in periodic[:8]]))
+    items[-1]["count"] = len(failed)
     # certificat de la console
     end = _run(["openssl", "x509", "-enddate", "-noout", "-in", "/etc/nginx/ssl/graylog.crt"]).replace("notAfter=", "")
     try:
@@ -6501,7 +6702,8 @@ class H(BaseHTTPRequestHandler):
             qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
             return self._json(get_detections(qs.get("tactic", [""])[0], qs.get("source", [""])[0], qs.get("tag", [""])[0], qs.get("technique", [""])[0],
                                              days=qs.get("days", ["1"])[0], offset=qs.get("offset", ["0"])[0], size=qs.get("size", ["60"])[0],
-                                             q=qs.get("q", [""])[0], kind=qs.get("kind", ["all"])[0], sort=qs.get("sort", ["recent"])[0]))
+                                             q=qs.get("q", [""])[0], kind=qs.get("kind", ["all"])[0], sort=qs.get("sort", ["recent"])[0],
+                                             group=qs.get("group", ["1"])[0].lower() not in ("0", "false", "no", "flat")))
         if p == "/m/api/graph":
             return self._json(get_graph())
         if p == "/m/api/entity":
