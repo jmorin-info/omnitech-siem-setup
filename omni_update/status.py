@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 
 from . import pydeps, versions
-from .stack import COMPONENTS, CONFIG_BACKUP_GLOB, GRAYLOG_API, OPENSEARCH, PREFERENCES
+from .stack import COMPONENTS, CONFIG_BACKUP_GLOB, GRAYLOG_API, OPENSEARCH, PREFERENCES, local_graylog_api
 from .system import json_or_none, read_simple_env
 
 SCHEMA_VERSION = 1
@@ -397,7 +397,7 @@ def collect_health(system, source, repository=None):
     health = (json_or_none(body) or {}).get("status") if status == 200 else None
     items.append(item("cluster OpenSearch", {"green": "ok", "yellow": "attention"}.get(health, "action"),
                       "état " + (health or "injoignable")))
-    status, _ = system.http_get(GRAYLOG_API + "/system/lbstatus", timeout=10)
+    status, _ = system.http_get(local_graylog_api(system) + "/system/lbstatus", timeout=10)
     items.append(item("API Graylog", "ok" if status == 200 else "action", "lbstatus HTTP " + str(status)))
     archives = [(system.mtime(p), p) for p in system.glob(CONFIG_BACKUP_GLOB)]
     archives = [a for a in archives if a[0]]
