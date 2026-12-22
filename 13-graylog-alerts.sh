@@ -778,6 +778,6 @@ all_event_defs \
     done
 
 echo
-api_get "/events/definitions?per_page=100" | jq -r '(.event_definitions // .elements // [])[] | select(.title|startswith("OMNI")) | "      - \(.title)"'
+all_event_defs | jq -r '(.event_definitions // .elements // [])[] | select(.title|startswith("OMNI")) | "      - \(.title)"'
 echo
 echo "=== 13-graylog-alerts.sh termine. Lancer 14-graylog-dashboards.sh ==="

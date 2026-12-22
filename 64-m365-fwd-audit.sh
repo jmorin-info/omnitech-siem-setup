@@ -161,7 +161,7 @@ ST_M365="$(get_stream_id 'OMNI - M365')"
 NOTIF_MAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"
 NOTIF_TEAMS="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Teams SOC")|.id')"
 TITLE="OMNI - M365 : transfert mail externe EXISTANT (audit)"
-if api_get "/events/definitions?per_page=300" | jq -e --arg t "$TITLE" '.event_definitions[]|select(.title==$t)' >/dev/null; then
+if all_event_defs | jq -e --arg t "$TITLE" '.event_definitions[]|select(.title==$t)' >/dev/null; then
   skip "alerte audit transferts existe"
 else
   NOTIFS="$(jq -n --arg m "$NOTIF_MAIL" --arg tm "$NOTIF_TEAMS" \

@@ -43,7 +43,7 @@ while IFS= read -r ID; do
   jq --arg q "${NQ}" --argjson w "$(( WIN_MIN * 60000 ))" \
      '.config.query=$q | .config.search_within_ms=$w | del(.updated_at,.matched_at,._scope)' <<<"${CUR}" \
     | api_put "/events/definitions/${ID}?schedule=true" >/dev/null && ok "updated" || warn "update failed: ${TITLE}"
-done < <(api_get "/events/definitions?per_page=1000" | jq -r --arg s "${SID}" --argjson w "$(( WIN_MIN * 60000 ))" '
+done < <(all_event_defs | jq -r --arg s "${SID}" --argjson w "$(( WIN_MIN * 60000 ))" '
   .event_definitions[]
   | select(.config.type == "aggregation-v1")
   | select((.config.streams // []) == [$s])

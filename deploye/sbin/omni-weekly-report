@@ -88,8 +88,14 @@ period = f"{(now-timedelta(days=7)):%d/%m/%Y} -> {now:%d/%m/%Y}"
 # definitions id -> (titre, priorite)
 defmap = {}
 try:
-    for d in gl("/events/definitions?per_page=300")["event_definitions"]:
-        defmap[d["id"]] = (d["title"], d.get("priority", 0))
+    page = 1
+    while page <= 100:  # paged: a fixed page of 300 silently truncates the catalogue
+        batch = gl("/events/definitions?per_page=100&page=%d" % page)
+        for d in batch.get("event_definitions", []):
+            defmap[d["id"]] = (d["title"], d.get("priority", 0))
+        if not batch.get("event_definitions") or page * 100 >= int(batch.get("total") or 0):
+            break
+        page += 1
 except Exception:
     pass
 

@@ -325,7 +325,7 @@ else skip "notification SOAR existe (${NID})"; fi
 echo "==> [3/4] Attachement aux alertes VPN / spraying"
 attach() {  # attach <titre_definition>
   local T="$1" DEF ID CUR
-  ID="$(api_get "/events/definitions?per_page=300" | jq -r --arg t "$T" '.event_definitions[] | select(.title==$t) | .id')"
+  ID="$(all_event_defs | jq -r --arg t "$T" '.event_definitions[] | select(.title==$t) | .id')"
   if [[ -z "${ID}" || "${ID}" == "null" ]]; then warn "definition '$T' introuvable"; return; fi
   DEF="$(api_get "/events/definitions/${ID}")"
   if echo "${DEF}" | jq -e --arg n "${NID}" '.notifications[]? | select(.notification_id==$n)' >/dev/null; then
@@ -353,7 +353,7 @@ TITLE="OMNI - SOAR : IP bloquee automatiquement"
 # bloquee" pour la meme IP = doublon sans valeur (constat Julien 2026-06-30).
 # On conserve l'evenement (alert:true) pour la TRACABILITE : il reste visible
 # dans la console SOC, le dashboard Direction et l'audit, mais ne maile pas.
-if api_get "/events/definitions?per_page=300" | jq -e --arg t "${TITLE}" '.event_definitions[] | select(.title==$t)' >/dev/null; then
+if all_event_defs | jq -e --arg t "${TITLE}" '.event_definitions[] | select(.title==$t)' >/dev/null; then
   skip "alerte SOAR existe"
 else
   jq -n --arg t "${TITLE}" --arg st "${SID}" '{
