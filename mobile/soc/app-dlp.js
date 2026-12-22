@@ -15,7 +15,7 @@
     ["files", "Fichiers", "Files", 1], ["ai", "Intelligence artificielle", "Artificial intelligence"],
     ["storage", "Stockage et partages", "Storage and sharing"], ["investigate", "Enquête", "Investigation", 1], ["admin", "Réglages", "Settings"]];
   var STATUS_TTL_MS = 30000;   /* /status n'est rappelé qu'au bout de 30 s */
-  var INV_TTL_MS = 300000;     /* un résultat nominatif et son motif ne restent pas plus de 5 minutes en mémoire */
+  var INV_TTL_MS = 300000;     /* un résultat nominatif ne reste pas plus de 5 minutes à l'écran ; 22/12/2026 (demande jmorin) : le motif n'est jamais conservé */
   /* seq : jeton de la dernière vue demandée (une réponse tardive d'une vue abandonnée est ignorée).
      inv.last : consultation affichée (type, sujet, motif) ; le motif n'est jamais prérempli, il ne sert qu'aux pages et filtres du même résultat. */
   var S = { view: "overview", days: 7, status: null, statusAt: 0, seq: 0, redraw: null, layers: [],
@@ -628,19 +628,34 @@
     Object.keys(params).forEach(function (k) { if (params[k] !== "" && params[k] !== null && params[k] !== undefined) parts.push(k + "=" + encodeURIComponent(params[k])); });
     return "/" + view + (parts.length ? "?" + parts.join("&") : "");
   }
-  /* requête nominative : motif saisi (première fois) ou repris dans le même résultat (reuse, dit comme tel au serveur) */
-  function namedFetch(path, motifIn, reuse) {
-    var last = S.inv.last, motif = motifIn || "";
-    if (reuse) {
-      /* 21/12/2026 : la reprise ne vaut que dans l'onglet du résultat ouvert (fiche, filtre, page) : jamais pour une autre vue */
-      if (last && last.kind === "named" && last.view === S.view && Date.now() - last.at < INV_TTL_MS) motif = last.motif; else motif = "";
+  /* 22/12/2026 (demande jmorin) : motif exigé à chaque consultation nominative, y compris page, filtre, onglet et fiche ouverte
+     depuis un résultat. Il est saisi dans la boîte commune (window.socAsk) et n'est jamais gardé en mémoire ni repris. */
+  var CANCELLED = function () { return T("Consultation annulée : aucun motif saisi.", "Lookup cancelled: no reason entered."); };
+  function askMotif(what) {
+    if (typeof window.socAsk !== "function") return Promise.resolve(null);
+    var got = "";
+    return window.socAsk({
+      title: T("Motif de la consultation : ", "Reason for the lookup: ") + what,
+      lead: T("Chaque consultation nominative est enregistrée avec son motif : qui, quand, quelle vue, combien de lignes, pourquoi. Le motif n'est pas repris pour la consultation suivante.",
+        "Every named lookup is recorded with its reason: who, when, which view, how many rows, why. The reason is not reused for the next lookup."),
+      motif: { id: "dlpAskMotif", label: T("Motif (10 caractères minimum, journalisé)", "Reason (10 characters minimum, logged)"), required: true, min: 10 },
+      okLabel: T("Consulter", "Look up"),
+      run: function (v) { got = String((v && v.motif) || "").trim(); return Promise.resolve({ ok: true, message: T("Motif saisi : consultation lancée.", "Reason entered: lookup started.") }); }
+    }).then(function (yes) { return yes && got.length >= 10 ? got : null; });
+  }
+  /* requête nominative : motifIn = motif tapé dans le formulaire de la vue ; null = le demander maintenant (what = ce qui est consulté) */
+  function namedFetch(path, motifIn, what) {
+    if (motifIn !== null) {
+      if (motifIn.length < 10) return Promise.resolve({ status: 400, data: { message: T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum).") }, local: true });
+      return api(path, { "X-DLP-Motif": encodeURIComponent(motifIn) });
     }
-    if (motif.length < 10) {
-      return Promise.resolve({ status: 400, data: { message: reuse ? T("Le motif de cette consultation a expiré : saisissez-le à nouveau.", "The reason for this lookup has expired: enter it again.") : T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum).") }, local: true, motif: "" });
-    }
-    var headers = { "X-DLP-Motif": encodeURIComponent(motif) };
-    if (reuse) headers["X-DLP-Reuse"] = "1";
-    return api(path, headers).then(function (r) { r.motif = motif; return r; });
+    return askMotif(what).then(function (motif) {
+      if (!motif) return { status: 400, data: { message: CANCELLED() }, local: true, cancelled: true };
+      return api(path, { "X-DLP-Motif": encodeURIComponent(motif) });
+    });
+  }
+  function cancelledBox(what, retry) {
+    return stateBox("", T("Consultation annulée", "Lookup cancelled"), T("Aucun motif saisi : ", "No reason entered: ") + what + T(" n'a pas été chargé.", " was not loaded."), retry);
   }
   function viewLabel(v) { var x = VIEWS.filter(function (y) { return y[0] === v; })[0]; return x ? T(x[1], x[2]) : v; }
   function renderNamed(view) {
@@ -660,11 +675,11 @@
     go.addEventListener("click", function () {
       go.setAttribute("aria-busy", "true"); go.disabled = true; err.textContent = "";
       var rs = ++S.inv.seq;
-      namedFetch(namedPath(view, S.nv[view]), rc.motif.value.trim(), false).then(function (r) {
+      namedFetch(namedPath(view, S.nv[view]), rc.motif.value.trim()).then(function (r) {
         if (rs !== S.inv.seq) return;
         go.removeAttribute("aria-busy"); go.disabled = false;
         if (r.status >= 400 || r.data.available === false) { err.textContent = ""; err.appendChild(note((r.data.message || T("Consultation impossible.", "Lookup impossible.")) + (r.status >= 500 ? " " + T("Aucune donnée n'est affichée.", "No data is shown.") : ""), "danger")); return; }
-        S.inv.last = { kind: "named", subject: view, view: view, motif: r.motif, at: Date.now() };
+        S.inv.last = { kind: "named", subject: view, view: view, at: Date.now() };
         S.nres[view] = r.data;
         rc.motif.value = "";
         armExpiry();
@@ -675,17 +690,17 @@
     c.appendChild(mutedNote(T("Cette vue montre des faits enregistrés par les sources. Elle ne mesure pas la productivité et ne sert pas, à elle seule, à une décision disciplinaire.", "This view shows facts recorded by the sources. It does not measure productivity and is not, by itself, a basis for disciplinary decisions.")));
     b.appendChild(c);
   }
-  /* changement de filtre ou de page dans le résultat ouvert : motif repris (reuse), seul le résultat est remplacé */
+  /* changement de filtre ou de page dans le résultat ouvert : nouvelle consultation, donc nouveau motif ; seul le résultat est remplacé */
   function refreshNamed(view) {
     var out = document.getElementById("dlpNamedOut");
     if (!out) return;
     var rs = ++S.inv.seq;
     out.textContent = ""; out.appendChild(loadingBox(T("Chargement de la consultation…", "Loading the lookup…")));
-    namedFetch(namedPath(view, S.nv[view]), "", true).then(function (r) {
+    namedFetch(namedPath(view, S.nv[view]), null, viewLabel(view).toLowerCase()).then(function (r) {
       if (rs !== S.inv.seq) return;
       if (r.status >= 400 || r.data.available === false) {
         out.textContent = "";
-        if (r.local) { clearInv(); renderNamed(view); return; }
+        if (r.cancelled) { out.appendChild(cancelledBox(T("la page ou le filtre demandé", "the requested page or filter"), function () { refreshNamed(view); })); return; }
         out.appendChild(stateBox("error", T("Consultation impossible", "Lookup impossible"), r.data.message || "", r.status >= 500 ? function () { refreshNamed(view); } : null)); return;
       }
       S.nres[view] = r.data;
@@ -856,11 +871,11 @@
     var bodyEl = layer.body;
     bodyEl.textContent = "";
     bodyEl.appendChild(loadingBox(T("Chargement du signal…", "Loading the signal…")));
-    namedFetch("/signal?id=" + encodeURIComponent(id), "", true).then(function (r) {
+    namedFetch("/signal?id=" + encodeURIComponent(id), null, T("fiche du signal", "signal sheet")).then(function (r) {
       if (!layer.drawer.parentNode) return;
       bodyEl.textContent = "";
       if (r.status >= 400 || r.data.available === false) {
-        if (r.local) { clearInv(); if (S.redraw) S.redraw(); return; }
+        if (r.cancelled) { bodyEl.appendChild(cancelledBox(T("la fiche du signal", "the signal sheet"), function () { loadSignalInto(layer, id); })); return; }
         bodyEl.appendChild(stateBox("error", T("Signal indisponible", "Signal unavailable"), r.data.message || "", r.status >= 500 ? function () { loadSignalInto(layer, id); } : null));
         return;
       }
@@ -980,10 +995,14 @@
     sg.appendChild(loadingBox(T("Chargement des signaux…", "Loading signals…")));
     bodyEl.appendChild(sg);
     var days = (S.nv.people && S.nv.people.days) || 7;
-    namedFetch(namedPath("signals", { who: r.identity_key, days: S.nv.signals.days > days ? S.nv.signals.days : days, size: 25 }), "", true).then(function (x) {
+    loadPersonSignals(layer, sg, r, days);
+  }
+  function loadPersonSignals(layer, sg, r, days) {
+    sg.textContent = ""; sg.appendChild(loadingBox(T("Chargement des signaux…", "Loading signals…")));
+    namedFetch(namedPath("signals", { who: r.identity_key, days: S.nv.signals.days > days ? S.nv.signals.days : days, size: 25 }), null, T("signaux de cette personne", "this person's signals")).then(function (x) {
       if (!layer.drawer.parentNode) return;
       sg.textContent = ""; sg.appendChild(el("h3", "", T("Signaux de cette personne", "This person's signals")));
-      if (x.status >= 400 || x.data.available === false) { if (x.local) { closeAllLayers(); clearInv(); if (S.redraw) S.redraw(); return; } sg.appendChild(stateBox("error", T("Indisponible", "Unavailable"), x.data.message || "")); return; }
+      if (x.status >= 400 || x.data.available === false) { if (x.cancelled) { sg.appendChild(cancelledBox(T("la liste des signaux de cette personne", "this person's signal list"), function () { loadPersonSignals(layer, sg, r, days); })); return; } sg.appendChild(stateBox("error", T("Indisponible", "Unavailable"), x.data.message || "")); return; }
       var rows = x.data.rows || [];
       sg.appendChild(table([T("Priorité", "Priority"), T("Heure", "Time"), T("Règle", "Rule"), T("Fichier", "File")], rows.map(function (z) { return [prioPill(z.priority), timeEl(z.timestamp), ruleTitle(z.dlp_rule_id), fileCell(z.file)]; }),
         T("Aucun signal pour cette personne sur la période.", "No signal for this person over the period."), { cls: ["", "ui-cell-time", "ui-cell-wrap", "ui-cell-path"], open: function (i, row) { openSignal(rows[i].dlp_event_id, row); } }));
@@ -1068,12 +1087,17 @@
     var out = el("div"); out.id = "dlpResult"; b.appendChild(out);
     if (S.inv.result) showResult(out, S.inv.result);
   }
-  /* reuse = page, onglet ou filtre d'un résultat déjà ouvert pour le même sujet : le motif de cette consultation est repris, et le serveur le note (motif_reuse) */
-  function run(kind, subject, tab, reuse) {
-    var m = document.getElementById("dlpMotif"), last = S.inv.last, motif = "";
-    if (reuse) {
-      if (last && last.kind === kind && last.subject === subject && Date.now() - last.at < INV_TTL_MS) motif = last.motif;
-    } else if (m) motif = m.value.trim();
+  /* again = page, onglet ou filtre d'un résultat déjà ouvert : c'est une nouvelle consultation, le motif est demandé à nouveau (22/12/2026, demande jmorin) */
+  function run(kind, subject, tab, again) {
+    var m = document.getElementById("dlpMotif");
+    if (again && subject) {
+      askMotif(T("consultation de ", "lookup of ") + subject).then(function (motif) { runWith(kind, subject, tab, motif || "", true); });
+      return;
+    }
+    runWith(kind, subject, tab, m ? m.value.trim() : "", false);
+  }
+  function runWith(kind, subject, tab, motif, again) {
+    var m = document.getElementById("dlpMotif");
     S.inv.kind = kind; S.inv.subject = subject; S.inv.tab = tab || "all";
     var out = document.getElementById("dlpResult");
     if (!out) { S.view = "investigate"; shell(); renderInvestigate(); out = document.getElementById("dlpResult"); }
@@ -1083,14 +1107,13 @@
     out.textContent = "";
     if (!subject) { out.appendChild(msgCard(T("Indiquez le sujet recherché.", "Enter the subject."))); return; }
     if (motif.length < 10) {
-      out.appendChild(msgCard(reuse ? T("Le motif de cette consultation a expiré : saisissez-le à nouveau.", "The reason for this lookup has expired: enter it again.")
-        : T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum).")));
+      if (again) { S.inv.result = null; out.appendChild(cancelledBox(T("le résultat demandé", "the requested result"), function () { run(kind, subject, tab, true); })); return; }
+      out.appendChild(msgCard(T("Le motif est obligatoire (10 caractères minimum).", "A reason is required (10 characters minimum).")));
       return;
     }
     var rs = ++S.inv.seq;
     out.appendChild(loadingBox(T("Chargement de la consultation…", "Loading the lookup…")));
     var headers = { "X-DLP-Subject": encodeURIComponent(subject), "X-DLP-Motif": encodeURIComponent(motif) };
-    if (reuse) headers["X-DLP-Reuse"] = "1";
     var qs = "kind=" + encodeURIComponent(kind) + "&tab=" + encodeURIComponent(S.inv.tab) + "&days=" + S.inv.days + "&limit=100&offset=" + S.inv.offset +
       (S.inv.cat ? "&category=" + encodeURIComponent(S.inv.cat) : "") + (S.inv.cls ? "&min_class=" + encodeURIComponent(S.inv.cls) : "");
     api("/investigate?" + qs, headers).then(function (r) {
@@ -1098,15 +1121,15 @@
       out.textContent = "";
       if (r.status >= 400 || r.data.available === false) {
         var msg = r.data.message || T("Consultation impossible.", "Lookup impossible.");
-        out.appendChild(stateBox("error", T("Consultation impossible", "Lookup impossible"), r.status >= 500 ? msg + " " + T("Aucune donnée n'est affichée.", "No data is shown.") : msg, r.status >= 500 ? function () { run(kind, subject, tab, reuse); } : null));
+        out.appendChild(stateBox("error", T("Consultation impossible", "Lookup impossible"), r.status >= 500 ? msg + " " + T("Aucune donnée n'est affichée.", "No data is shown.") : msg, r.status >= 500 ? function () { run(kind, subject, tab, again); } : null));
         return;
       }
       S.inv.result = r.data;
-      S.inv.last = { kind: kind, subject: subject, view: "investigate", motif: motif, at: Date.now() };
+      S.inv.last = { kind: kind, subject: subject, view: "investigate", at: Date.now() };
       if (m) m.value = "";
       armExpiry();
       showResult(out, r.data);
-    }).catch(function (e) { if (e === "auth" || rs !== S.inv.seq) return; out.textContent = ""; out.appendChild(unavailable(function () { run(kind, subject, tab, reuse); })); });
+    }).catch(function (e) { if (e === "auth" || rs !== S.inv.seq) return; out.textContent = ""; out.appendChild(unavailable(function () { run(kind, subject, tab, again); })); });
   }
   function partsText(p) {
     if (p && typeof p === "object") return Object.keys(p).map(function (k) { return (SCORE[k] ? L(SCORE, k) : k) + " : " + p[k]; }).join(", ");
@@ -1231,7 +1254,7 @@
         if (r.status >= 400) { c6.appendChild(unavailable(null)); return; }
         c6.appendChild(table([T("Heure", "Time"), T("Compte", "Account"), T("Consultation", "Lookup"), T("Motif", "Reason"), T("Résultat", "Result")],
           (r.data.entries || []).map(function (e) {
-            var x = e.extra || {}, flag = x.motif_reuse ? " (" + T("motif repris", "reason reused") + ")" : x.code ? " (" + T("refusé : ", "denied: ") + x.code + ")" : "";
+            var x = e.extra || {}, flag = x.motif_reuse /* entrées antérieures au 22/12/2026 */ ? " (" + T("motif repris", "reason reused") + ")" : x.code ? " (" + T("refusé : ", "denied: ") + x.code + ")" : "";
             return [timeEl(e.ts), e.actor, e.action + " " + e.target, (e.motif || "") + flag, e.result];
           }), T("Aucune consultation enregistrée.", "No lookup recorded."), { cls: ["ui-cell-time", "", "ui-cell-wrap", "ui-cell-wrap", ""] }));
       }).catch(function () { c6.appendChild(unavailable(null)); });

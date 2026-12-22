@@ -6082,9 +6082,7 @@ class H(BaseHTTPRequestHandler):
                     raise DlpError(400, "bad_request", "Paramètre invalide.")
                 data = get_dlp_investigation(kind, subject, days, tab, limit, offset, category, min_class)
                 try:
-                    extra = {"tab": tab, "days": days}
-                    if self.headers.get("X-DLP-Reuse") == "1":
-                        extra["motif_reuse"] = True       # onglet d'un résultat déjà ouvert : motif repris, dit comme tel
+                    extra = {"tab": tab, "days": days}  # 22/12/2026 (demande jmorin) : motif exigé à chaque consultation, plus de reprise
                     dlp_consult_append(user, "dlp_consult_" + kind, f"{kind}:{subject}", motif, data.get("returned", 0),
                                        admin_client_ip(self), extra)
                 except OSError:
@@ -6109,9 +6107,7 @@ class H(BaseHTTPRequestHandler):
                 view_days = _dlp_days(q1("days", "7"), 7)
                 data, target, returned = dlp_named_view(name, q1, view_days)
                 try:
-                    extra = {"days": view_days}
-                    if self.headers.get("X-DLP-Reuse") == "1":
-                        extra["motif_reuse"] = True
+                    extra = {"days": view_days}  # 22/12/2026 : X-DLP-Reuse n'est plus lu, chaque consultation porte son propre motif
                     dlp_consult_append(user, "dlp_consult_" + name, f"{name}:{target}", motif, returned, admin_client_ip(self), extra)
                 except OSError:
                     return self._json({"error": "journal_unavailable", "available": False,

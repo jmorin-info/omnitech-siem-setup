@@ -8,7 +8,7 @@
  * - Mise à jour : la nouvelle version attend ; la page propose « Recharger » (message skip-waiting).
  */
 "use strict";
-const VERSION = "soc-v25-2026122105";
+const VERSION = "soc-v26-2026122201";
 const SHELL_CACHE = "soc-shell-" + VERSION;
 const DATA_CACHE = "soc-data-v1";
 // Bibliothèques et textures lourdes (~3 Mo) : cache propre, PAS purgé quand VERSION change.
@@ -20,7 +20,7 @@ const DATA_MAX_AGE_MS = 24 * 3600 * 1000;
 const SHELL = [
   "/soc/", "/soc/manifest.webmanifest", "/soc/chart.min.js",
   "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026121802", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026122105", "/soc/app-soar.js?v=2026122105", "/soc/app-v3.js?v=2026122101", "/soc/app-handlers.js?v=2026112601",
-  "/soc/app-tokens.css?v=2026122105", "/soc/app-base.css?v=2026121802", "/soc/app-professional.css?v=2026121802", "/soc/app-professional.js?v=2026122105", "/soc/app-admin.js?v=2026122105", "/soc/app-interactions.js?v=2026122101", "/soc/app-kpi.js?v=2026122105", "/soc/app-modules.js?v=2026122105", "/soc/app-modules.css?v=2026112401", "/soc/app-site.js?v=2026112801", "/soc/app-cases.js?v=2026122105", "/soc/app-dlp.js?v=2026122105", "/soc/app-dlp.css?v=2026122105", "/soc/app-shell.css?v=2026122105", "/soc/app-cases.css?v=2026122105", "/soc/app-admin.css?v=2026122101", "/soc/app-exploit.css?v=2026122101", "/soc/app-exploit.js?v=2026122105",
+  "/soc/app-tokens.css?v=2026122105", "/soc/app-base.css?v=2026121802", "/soc/app-professional.css?v=2026121802", "/soc/app-professional.js?v=2026122105", "/soc/app-admin.js?v=2026122105", "/soc/app-interactions.js?v=2026122101", "/soc/app-kpi.js?v=2026122105", "/soc/app-modules.js?v=2026122105", "/soc/app-modules.css?v=2026112401", "/soc/app-site.js?v=2026112801", "/soc/app-cases.js?v=2026122105", "/soc/app-dlp.js?v=2026122201", "/soc/app-dlp.css?v=2026122105", "/soc/app-shell.css?v=2026122105", "/soc/app-cases.css?v=2026122105", "/soc/app-admin.css?v=2026122101", "/soc/app-exploit.css?v=2026122101", "/soc/app-exploit.js?v=2026122105",
   "/soc/icons/icon-192.png", "/soc/icons/icon-512.png", "/soc/icons/maskable-192.png",
   "/soc/icons/badge-96.png", "/soc/icons/favicon-32.png", "/soc/icons/apple-touch-180.png"
 ];

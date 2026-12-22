@@ -14,6 +14,7 @@ the KPI page names unresolved streams and lists every alert level, false-positiv
 shared confirmation box, and all dates use one local form with seconds.
 Third review pass (21 December 2026): the DLP signal sheet no longer fails (the member-event window is sent in the index time format and the sheet links to the exact Graylog search), the signal list fits 1440 px, incident closing actions are told apart by effect with assignee suggestions, signals and techniques show readable names, loopback sources are qualified, the entity drawer rows show date and related entities, and the KPI page groups unresolved streams and explains the detection-time bounds. Service worker `soc-v25-2026122105`.
 
+DLP named look-ups (22 December 2026): a reason is required for every look-up, including a page, a filter, a tab or a signal sheet opened from a result; the console no longer keeps the reason for five minutes and the API ignores `X-DLP-Reuse`. Service worker `soc-v26-2026122201`.
 Seven work streams delivered together: platform, detections, dashboards, SOC console, response and interactions,
 compatibility, and repository with documentation.
 

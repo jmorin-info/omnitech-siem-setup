@@ -331,7 +331,7 @@ def test_account_tabs_filter_after_the_counters_so_every_tab_count_is_right(dlp)
     assert "post_filter" not in everything and deleted["post_filter"]["bool"]["filter"][1]["terms"]["dlp_category"] == ["delete"]
     assert read["query"] == everything["query"] == deleted["query"]
     reuse = {e["target"] + e["extra"]["tab"]: e["extra"].get("motif_reuse") for e in journal["entries"]}
-    assert reuse == {"account:alice@example.testread": None, "account:alice@example.testall": None, "account:alice@example.testdeleted": True}
+    assert reuse == {"account:alice@example.testread": None, "account:alice@example.testall": None, "account:alice@example.testdeleted": None}  # a reuse claimed by the client is ignored
 def test_storage_figures_are_all_bounded_to_the_chosen_period(dlp):
     with serve(dlp.H) as base:
         code, body, _ = call(dlp, base, "/m/api/dlp/storage?days=7")
@@ -448,7 +448,8 @@ def test_dlp_front_is_csp_compatible_passive_and_free_of_emoji():
 def test_front_does_not_keep_or_prefill_reasons_and_ignores_stale_answers():
     js = (SOC / "app-dlp.js").read_text(encoding="utf-8")
     assert "S.inv.motif" not in js and "motif.value = S." not in js                      # the reason is typed for every lookup
-    assert "X-DLP-Reuse" in js and "INV_TTL_MS" in js and "clearInv()" in js              # reuse only inside one result, expiry, clean on leaving
+    assert "X-DLP-Reuse" not in js and "INV_TTL_MS" in js and "clearInv()" in js            # no reuse, result expiry, clean on leaving
+    assert "askMotif(" in js and "last.motif" not in js and "motif: r.motif" not in js        # a reason is asked for every page, filter, tab and sheet
     assert js.count("seq !== S.seq") >= 3 and "rs !== S.inv.seq" in js                    # request sequence tokens
     assert "Plus de 90" not in js and "Over 90" not in js and "Trois plateformes" not in js and "Burn-in" not in js
     assert re.search(r"function statusOnce", js) and "STATUS_TTL_MS" in js
@@ -539,7 +540,7 @@ def test_named_views_use_the_same_guard_reason_and_journal_as_the_investigation(
     consulted = [e for e in journal["entries"] if e["action"].startswith("dlp_consult_")]
     assert {e["action"] for e in consulted} == {"dlp_consult_signals", "dlp_consult_signal", "dlp_consult_people", "dlp_consult_files"}
     assert all(e["motif"] == MOTIF and e["result"].endswith("lignes") for e in consulted)
-    assert consulted[0]["extra"].get("motif_reuse") is True                                      # newest first
+    assert all(e["extra"].get("motif_reuse") is None for e in consulted)                         # the server never records a reuse
     denied = {(e["actor"], e["action"], e["extra"]["code"]) for e in journal["entries"] if e["action"].startswith("dlp_denied_")}
     assert ("carol", "dlp_denied_signals", "role") in denied and ("alice", "dlp_denied_people", "bad_request") in denied
     monkeypatch.setattr(dlp, "DLP_CONSULT_FILE", "/nonexistent-dir/x/dlp-consult.jsonl")
