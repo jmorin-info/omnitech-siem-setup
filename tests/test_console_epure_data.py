@@ -185,3 +185,10 @@ def test_failed_services_value_is_never_a_bare_number(api, monkeypatch):
     assert _ops(api, monkeypatch, ["a.service", "b.service"])["failed"]["value"] == "2 unités"
     assert _ops(api, monkeypatch, ["a.service"])["failed"]["value"] == "1 unité"
     assert _ops(api, monkeypatch, [])["failed"]["value"] == "aucun"
+
+
+def test_console_shows_the_group_count_and_exports_it():
+    js = (ROOT / "mobile/soc/app.js").read_text(encoding="utf-8")
+    assert "x.count>1" in js and "det-count" in js
+    assert '"msg","count","first_ts"]' in js and "first_seen_utc" in js
+    assert "unités?" in (ROOT / "mobile/soc/app-soar.js").read_text(encoding="utf-8")
