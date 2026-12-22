@@ -324,6 +324,7 @@ The December 2026 redesign keeps the page identifiers (`#p=...`) and the menu en
 | `app-dlp.css` / `app-dlp.js` | DLP page, built with `createElement` and `textContent`, no hard-coded colour. In the minimalist display it uses the shared components (`window.socEmpty`, `window.socDrawer`, `window.socAsk`) and keeps the previous renderer for the *Classic display* (every new rule of the sheet is prefixed with `:not([data-ui="classic"])`). |
 | `app-cases.css` / `app-cases.js` | Incident queue, incident panel and entity file. |
 | `app-admin.css` / `app-admin.js` | Administration space and the shared confirmation dialog (`window.socAsk`) and date helper (`window.socTime`). |
+| `app-platform.css` / `app-platform.js` | Platform tabs in the minimalist display (see *Platform tabs* below). Every rule is prefixed with `:not([data-ui="classic"])`, except the one that hides the elements reserved to the minimalist display by default. |
 | `app-exploit.css` / `app-exploit.js` | Operations pages: SIEM operations and health cards, with the same loading, empty and error states. |
 | `app-interactions.js` | Response and interactions page. Its proposal form can be prefilled by `window.socRespond({account, host, ip, incident, reason})`; the outbox tab is shown to administrators only. |
 Rules that keep the front end safe and testable:
@@ -331,6 +332,15 @@ Rules that keep the front end safe and testable:
 - Buttons are distinguished by effect (primary, neutral, danger), spelled out in full. Every action with an effect asks for one uniform confirmation, shows a busy state, and keeps the form filled in after a refusal from the server.
 - Every figure states what it counts and over which period; a truncated list says "top N of M".
 - Syntax of every script is checked with `bash tools/check-js-syntax.sh` (`NODE=<path> bash tools/check-js-syntax.sh [file...]`); the CI lint job runs it, and the matching pytest case is skipped when Node is absent.
+### Platform tabs (minimalist display)
+`app-platform.js` wraps `renderHealth`, `renderOps`, `renderEms`, `renderNetwork` and `renderDeploy`. The original renderer always runs first (so the classic display is the production markup); in the minimalist display the script then redraws the same container from the same data, and redraws again on the `soc:ui` and `soc:lang` events. Every tab has the same anatomy:
+
+1. a status sentence (`Everything is running`, or `N items to check`) followed by the deviations only, each one a button that scrolls to its line or opens the drawer;
+2. three or four master figures with no frame (the colour is used only when the figure is itself a deviation; counts above one million are abbreviated and the exact value is in the tooltip and the drawer);
+3. sections of component lines (name, state, last activity, value). Deviations are listed first and coloured on their state only; the rest is neutral text folded under one sentence such as "16 integrations up to date". A line opens the common drawer (`window.socDrawer`) with every field of the former page (senders, log types, fields, thresholds, install commands, hashes, messages).
+
+Silent hosts are sorted by age, most recent silence first; those silent for under 48 hours stay visible with the action "Check" (drawer: open the host dossier, copy the name), the older ones are folded and offered for decision. The Environment tab (`app-modules.js`) adds the same sentence and folds the integration catalog; its widgets lose their frame. Empty states use `window.socEmpty`. The charts of these pages (EMS event types, Aruba subsystems) are plain lists, to be plugged into the shared chart component.
+
 ### DLP views
 The DLP page is still read-only (`GET` only, no action of any kind). It offers *Signals* (sorted by a computed priority), *People*, *Files* and a signal sheet listing the member events, next to the aggregate views. The named routes are `GET /m/api/dlp/signals`, `/signal`, `/people`, `/files` and `/rules`; they use the same guard as the investigation (analyst listed in `DLP_ANALYSTS`, otherwise administrator), require a typed reason for every named look-up, and write one entry per look-up to the chained consultation journal (actions `dlp_consult_signals`, `dlp_consult_signal`, `dlp_consult_people`, `dlp_consult_files`). The reason is never kept by the front end: every page, filter, tab or signal sheet asks for a new one. Signals and observed activities are counted separately.
 
