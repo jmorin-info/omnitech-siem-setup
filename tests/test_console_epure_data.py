@@ -101,3 +101,37 @@ def test_normalised_summary_ignores_numbers_guids_and_case(api):
     assert n("Process 101 started  A") == n("process 202 STARTED a")
     assert n("id 0f8fad5b-d9cb-469f-a165-70867728950e x") == n("id 11111111-2222-3333-4444-555555555555 x")
     assert n("cmd a") != n("cmd b") and n(None) == ""
+
+
+def test_kpi_trend_covers_situations_detections_and_silent_hosts(api, monkeypatch):
+    zero = dict(detections=0, ti=0, behavior=0, ueba_entities=0, ueba_documents=0, kev_hosts=0, kev_findings=0)
+    monkeypatch.setattr(api, "get_kpis", lambda: {"alertes_24h": 0, "incidents_critiques_7j": 0, "hotes_risque_ueba": 0, "kev_exposees": 0})
+    monkeypatch.setattr(api, "_overview_counts", lambda gte="now-24h", lt=None: dict(zero, detections=300 if lt is None else 200))
+    monkeypatch.setattr(api, "_count", lambda q: 0)
+    monkeypatch.setattr(api, "_critical_situation_counts", lambda: (6, 3))
+    monkeypatch.setattr(api, "_silent_hosts_counts", lambda: (30, 60))
+    t = api.get_kpi_trend()
+    assert t["situations"] == {"cur": 6, "prev": 3, "pct": 100, "dir": "up", "bad": True, "window": "7 j"}
+    assert t["detections_24h"]["pct"] == 50 and t["detections_24h"]["dir"] == "up"
+    assert t["hotes_silencieux"]["dir"] == "down" and t["hotes_silencieux"]["bad"] is False and t["hotes_silencieux"]["pct"] == 50
+
+
+def test_a_failed_trend_read_only_removes_that_trend(api, monkeypatch):
+    def boom():
+        raise api.SearchBackendError(503)
+    monkeypatch.setattr(api, "_critical_situation_counts", boom)
+    monkeypatch.setattr(api, "_silent_hosts_counts", lambda: (1, 1))
+    pairs = api._trend_pairs()
+    assert "situations" not in pairs and pairs["hotes_silencieux"]["dir"] == "flat"
+
+
+def test_critical_situations_are_split_between_this_week_and_the_one_before(api, monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    fmt = lambda d: d.strftime("%Y-%m-%d %H:%M:%S.000")
+    incs = [{"id": "1", "severity": "critical", "ts": fmt(now - dt.timedelta(days=1)), "rule": "R1", "entities": ["a"]},
+            {"id": "2", "severity": "critical", "ts": fmt(now - dt.timedelta(days=2)), "rule": "R1", "entities": ["a"]},   # même situation
+            {"id": "3", "severity": "critical", "ts": fmt(now - dt.timedelta(days=3)), "rule": "R2", "entities": ["b"]},
+            {"id": "4", "severity": "critical", "ts": fmt(now - dt.timedelta(days=9)), "rule": "R3", "entities": ["c"]},
+            {"id": "5", "severity": "low", "ts": fmt(now - dt.timedelta(days=9)), "rule": "R4", "entities": ["d"]}]
+    monkeypatch.setattr(api, "_case_incidents", lambda limit, days: incs)
+    assert api._critical_situation_counts() == (2, 1)

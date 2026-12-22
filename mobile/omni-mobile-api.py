@@ -2293,6 +2293,26 @@ def _trend(cur: int, prev: int, window: str = "") -> dict:
     return {"cur": cur, "prev": prev, "pct": abs(pct), "dir": d, "bad": cur > prev, "window": window}
 
 
+def _critical_situation_counts():
+    """(7 derniers jours, 7 jours d'avant) : situations critiques DISTINCTES (même clé que la file d'incidents)."""
+    import datetime as _dt
+    cut = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None) - _dt.timedelta(days=7)
+    cur, prev = set(), set()
+    for inc in _case_incidents(CASE_MAX, 14):
+        if sev_rank(inc.get("severity")) < 4:
+            continue
+        ts = _parse_case_ts(inc.get("ts"))
+        if ts:
+            (cur if ts >= cut else prev).add(_case_key(inc))
+    return len(cur), len(prev)
+def _silent_hosts_counts():
+    """(hôtes silencieux signalés sur 26 h, sur les 26 h d'avant), par nombre de postes distincts."""
+    def body(rng):
+        return {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": [
+            {"term": {"alert_tag": "host_go_dark"}}, {"range": {"timestamp": rng}}]}},
+            "aggs": {"h": {"cardinality": {"field": "dark_host"}}}}
+    now, old = _search_many([body({"gte": "now-26h"}), body({"gte": "now-52h", "lt": "now-26h"})])
+    return tuple(int((r.get("aggregations", {}).get("h", {}) or {}).get("value", 0) or 0) for r in (now, old))
 def get_kpi_trend() -> dict:
     """Tendances : chaque indicateur est comparé à la période précédente de MÊME durée avec la MÊME définition
     (avant, la période précédente ignorait les détections du socle v5_tag que la période courante comptait)."""
@@ -2314,9 +2334,24 @@ def get_kpi_trend() -> dict:
         "correspondances_ti_24h": _trend(now24["ti"], old24["ti"], w24),
         "entites_risque_24h": _trend(now24["ueba_entities"], old24["ueba_entities"], w24),
         "postes_kev_24h": _trend(now24["kev_hosts"], old24["kev_hosts"], w24),
+        # 22/12/2026 (console épurée, lot D) : les chiffres qui n'avaient pas de tendance
+        "detections_24h": _trend(now24["detections"], old24["detections"], w24),
+        **_trend_pairs(),
     }
 
 
+def _trend_pairs():
+    """Tendances qui demandent des lectures propres : une panne de lecture n'enlève que sa tendance (clé absente)."""
+    out = {}
+    try:
+        out["situations"] = _trend(*_critical_situation_counts(), "7 j")
+    except Exception:
+        pass
+    try:
+        out["hotes_silencieux"] = _trend(*_silent_hosts_counts(), "26 h")
+    except Exception:
+        pass
+    return out
 def get_report():
     cov = get_attack_matrix()
     src = get_health()
