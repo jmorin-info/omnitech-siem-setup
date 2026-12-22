@@ -60,7 +60,10 @@ window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(
   ((o&&o.items)||[]).filter(x=>x.status!=="ok").forEach(x=>L.push([x.status,x.label+" : "+x.value,"ops"]));
   if(s&&s.count)L.push(["info",s.count+T(" IP bloquée(s) par le SOAR"," IP(s) blocked by SOAR"),"soar"]);
   const el=$("#todo");if(!el)return;
-  el.innerHTML=`<div class="todo"><b>${T("À traiter","To handle")}</b>`+(L.length?L.map(([v,t,p])=>`<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="goNav('${p}')" data-onkeydown="socNavKey(event,'${p}')">${esc(t)}</span>`).join(""):`<span class="tdi tdi-ok">${T("Rien d'urgent","Nothing urgent")}</span>`)+`</div>`;});};window.socTheme=function(v){if(v){try{localStorage.setItem("soc_theme",v)}catch(e){}}
+  /* 23/12/2026 (prototype épuré) : quatre lignes au plus, le reste est replié */
+  const tdi=([v,t,p])=>`<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="goNav('${p}')" data-onkeydown="socNavKey(event,'${p}')">${esc(t)}</span>`;
+  const TOPN=4,rest=L.slice(TOPN);
+  el.innerHTML=`<div class="todo"><b>${T("À traiter","To handle")}</b>`+(L.length?L.slice(0,TOPN).map(tdi).join("")+(rest.length?`<details class="todo-more"><summary>${T("Voir les "+rest.length+" autres","Show "+rest.length+" more")}</summary>${rest.map(tdi).join("")}</details>`:""):`<span class="tdi tdi-ok">${T("Rien d'urgent","Nothing urgent")}</span>`)+`</div>`;});};window.socTheme=function(v){if(v){try{localStorage.setItem("soc_theme",v)}catch(e){}}
   let th=v;if(!th){try{th=localStorage.getItem("soc_theme")}catch(e){}}th=th||window.SOC_THEME_DEFAULT||((window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark");
   document.documentElement.setAttribute("data-theme",th);const b=document.getElementById("themeBtn");if(b){const en=(typeof LANG!=="undefined"&&LANG==="en");b.textContent=th==="light"?(en?"☾ Dark":"☾ Sombre"):(en?"☀ Light":"☀ Clair");b.setAttribute("aria-label",en?"Toggle light / dark theme":"Basculer thème clair / sombre");}};
 socTheme();

@@ -18,7 +18,7 @@
 <script src="/soc/app-boot.js?v=2026112101"></script><script src="/soc/app-theme.js?v=2026121802"></script><script src="/soc/app-csp.js?v=2026112101"></script>
 <!-- cytoscape (graphe) + globe.gl (1,8 Mo, carte) : charges A LA DEMANDE (lazy) -> ne bloquent plus le rendu initial -->
 <script src="/soc/app-loader.js?v=2026112101"></script>
-<link rel="stylesheet" href="/soc/app-tokens.css?v=2026122105">
+<link rel="stylesheet" href="/soc/app-tokens.css?v=2026122301">
 <link rel="stylesheet" href="/soc/app-base.css?v=2026121802">
 <link rel="stylesheet" href="/soc/app-professional.css?v=2026121802">
 <link rel="stylesheet" href="/soc/app-modules.css?v=2026112401">
@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="/soc/app-cases.css?v=2026122105">
 <link rel="stylesheet" href="/soc/app-admin.css?v=2026122211">
 <link rel="stylesheet" href="/soc/app-exploit.css?v=2026122211">
+<link rel="stylesheet" href="/soc/app-epure.css?v=2026122301">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -137,21 +138,24 @@
       </div>
       <div class="grid cols" style="margin-bottom:16px">
         <div class="card"><h3><svg class="svi"><use href="#i-chart"></use></svg> <span data-i18n="card_det24">Détections (24 h)</span><span class="tag" data-i18n="tag_perhour">par heure</span></h3><div class="chartbox"><canvas id="cTs" role="img" aria-label="Courbe des détections sur 24 heures"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-warning"></use></svg> <span data-i18n="card_topent">Top entités à risque</span><span class="tag" data-i18n="tag_topent">7 j · cliquer pour la fiche</span></h3><div class="feed" id="topEnt"></div></div>
+      </div>
+      <details class="ov-more" id="ovMore"><summary data-i18n="ov_more">Plus de détails</summary>
+      <div class="grid ui-grid ov-stats" id="kpisMore"></div>
+      <div class="grid cols">
         <div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> <span data-i18n="card_tactics">Tactiques ATT&CK</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox"><canvas id="cTac" role="img" aria-label="Répartition des détections par tactique"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-flame"></use></svg> <span data-i18n="card_topdet">Top détections</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cDet" role="img" aria-label="Détections les plus fréquentes"></canvas></div></div>
       </div>
       <div class="grid cols">
-        <div class="card"><h3><svg class="svi"><use href="#i-flame"></use></svg> <span data-i18n="card_topdet">Top détections</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cDet" role="img" aria-label="Détections les plus fréquentes"></canvas></div></div>
         <div class="card"><h3><svg class="svi"><use href="#i-antenna"></use></svg> <span data-i18n="card_sources">Sources</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cSrc" role="img" aria-label="Répartition des détections par source"></canvas></div></div>
-      </div>
-      <div class="grid cols" style="margin-top:18px">
         <div class="card"><h3><svg class="svi"><use href="#i-cpu"></use></svg> <span data-i18n="card_mlanom">Anomalies ML</span><span class="tag" data-i18n="tag_mlanom">oms-ml · IsolationForest · cliquer pour la fiche</span></h3><div class="feed" id="mlTop"></div></div>
-        <div class="card"><h3><svg class="svi"><use href="#i-bars"></use></svg> <span data-i18n="card_uebarisk">Risque UEBA</span><span class="tag" data-i18n="tag_uebarisk">score comportemental · 24 h</span></h3><div class="feed" id="uebaTop"></div></div>
       </div>
-      <div class="grid cols" style="margin-top:18px">
-        <div class="card"><h3><svg class="svi"><use href="#i-warning"></use></svg> <span data-i18n="card_topent">Top entités à risque</span><span class="tag" data-i18n="tag_topent">7 j · cliquer pour la fiche</span></h3><div class="feed" id="topEnt"></div></div>
+      <div class="grid cols">
+        <div class="card"><h3><svg class="svi"><use href="#i-bars"></use></svg> <span data-i18n="card_uebarisk">Risque UEBA</span><span class="tag" data-i18n="tag_uebarisk">score comportemental · 24 h</span></h3><div class="feed" id="uebaTop"></div></div>
         <div class="card"><h3><span class="livedot"></span> <span data-i18n="card_live">Flux temps réel</span><span class="tag" id="liveCount">live</span></h3><div class="live" id="liveFeed"><div class="muted" data-i18n="empty_waiting">En attente d'événements…</div></div></div>
       </div>
       <div class="card" style="margin-top:18px"><h3><svg class="svi"><use href="#i-globe"></use></svg> <span data-i18n="card_geo">Origines géographiques des sources externes</span><span class="tag" data-i18n="tag_geo">7 j · FortiGate GeoIP</span></h3><div id="geoFeed" class="geo"></div></div>
+      </details>
     </section>
 
     <section class="page" id="p-incidents"><div class="card"><h3><svg class="svi"><use href="#i-alert"></use></svg> <span data-i18n="card_incidents">Incidents corrélés (oms-xdr)</span><span class="tag" id="incWin"></span></h3><div class="incbar" role="toolbar" aria-label="Filtrer les incidents"><input id="incQ" class="search" type="search" placeholder="Filtrer : titre, entité, technique, assigné…" autocomplete="off" aria-label="Filtrer les incidents" data-oninput="socIncQuery(this.value)"><span class="fchips" id="incChips"></span><select id="incSort" class="incsort" aria-label="Trier les incidents" data-onchange="socIncSort(this.value)"></select></div><div class="incsum" id="incSum" aria-live="polite"></div><div class="incbulk" id="incBulk" role="region" aria-label="Actions groupées" hidden></div><div class="feed" id="incFeed"></div></div></section>
@@ -317,8 +321,8 @@
   </div>
 </div>
 
-<script src="/soc/app.js?v=2026122210"></script>
-<script src="/soc/app-soar.js?v=2026122105"></script>
+<script src="/soc/app.js?v=2026122301"></script>
+<script src="/soc/app-soar.js?v=2026122301"></script>
 <script src="/soc/app-v3.js?v=2026122210"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
 <script src="/soc/app-professional.js?v=2026122105"></script>
 <script src="/soc/app-admin.js?v=2026122211"></script>

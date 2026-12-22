@@ -59,7 +59,7 @@ const I18N={
   card_sentinel:"OMNI Sentinel — Posture proactive",tag_sentinel:"jumeau d'attaque · cliquer",
   card_det24:"Détections (24 h)",tag_perhour:"par heure",card_tactics:"Tactiques ATT&CK",tag_7d:"7 j",card_topdet:"Top détections",card_sources:"Sources",
   card_mlanom:"Anomalies ML",tag_mlanom:"détection d'anomalies · cliquer pour la fiche",card_uebarisk:"Risque UEBA",tag_uebarisk:"score comportemental · 24 h",
-  card_topent:"Top entités à risque",tag_topent:"7 j · risque fusionné · cliquer",card_live:"Flux temps réel",card_geo:"Origines géographiques des sources externes",tag_geo:"7 j · FortiGate GeoIP",
+  ov_more:"Plus de détails",card_topent:"Top entités à risque",tag_topent:"7 j · risque fusionné · cliquer",card_live:"Flux temps réel",card_geo:"Origines géographiques des sources externes",tag_geo:"7 j · FortiGate GeoIP",
   card_incidents:"Incidents corrélés",card_matrix:"Matrice MITRE ATT&CK",tag_matrix:"couverture × activité (7 j)",card_graph:"Graphe ATT&CK",tag_graph:"entités ↔ techniques ATT&CK (7 j)",
   card_leaksrc:"Sources de fuite surveillées",tag_leaksrc:"30 j · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Sources de collecte (24 h)",tag_collect:"volume · dernier événement",card_dark:"Hôtes silencieux (go‑dark)",tag_dark:"muets > 26 h · à vérifier",card_posture:"Rapport de posture",
   ph_detsearch:"🔎 Rechercher (tag, entité, technique, message…)",btn_reset:"Réinitialiser",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Centrer une entité…",btn_print:"Imprimer / PDF",ph_palette:"Rechercher / naviguer…  (pages, entités)",
@@ -80,7 +80,7 @@ const I18N={
   card_sentinel:"OMNI Sentinel — Proactive posture",tag_sentinel:"attack twin · click",
   card_det24:"Detections (24h)",tag_perhour:"per hour",card_tactics:"ATT&CK tactics",tag_7d:"7d",card_topdet:"Top detections",card_sources:"Sources",
   card_mlanom:"ML anomalies",tag_mlanom:"anomaly detection · click for details",card_uebarisk:"UEBA risk",tag_uebarisk:"behavioral score · 24h",
-  card_topent:"Top risk entities",tag_topent:"7d · fused risk · click",card_live:"Live feed",card_geo:"External source geography",tag_geo:"7d · FortiGate GeoIP",
+  ov_more:"More details",card_topent:"Top risk entities",tag_topent:"7d · fused risk · click",card_live:"Live feed",card_geo:"External source geography",tag_geo:"7d · FortiGate GeoIP",
   card_incidents:"Correlated incidents",card_matrix:"MITRE ATT&CK matrix",tag_matrix:"coverage × activity (7d)",card_graph:"ATT&CK graph",tag_graph:"entities ↔ ATT&CK techniques (7d)",
   card_leaksrc:"Monitored leak sources",tag_leaksrc:"30d · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Collection sources (24h)",tag_collect:"volume · last event",card_dark:"Silent hosts (go‑dark)",tag_dark:"silent > 26h · to check",card_posture:"Posture report",
   ph_detsearch:"🔎 Search (tag, entity, technique, message…)",btn_reset:"Reset",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Focus an entity…",btn_print:"Print / PDF",ph_palette:"Search / navigate…  (pages, entities)",
@@ -630,12 +630,17 @@ function renderKpis(k){k=k||{};
       tip:E?"Distinct hosts running software with a vulnerability from the CISA catalogue of actively exploited flaws.":"Postes distincts faisant tourner un logiciel affecté par une faille du catalogue CISA des vulnérabilités activement exploitées.",
       sub:kev?(ovNum(kev.findings)+(E?" findings on these hosts":" constats sur ces postes")):NA,go:"kev"}];
   box.className="ui-grid ov-stats";
-  box.innerHTML=tiles.map(x=>{const na=x.v===null||x.v===undefined;
+  /* 23/12/2026 (prototype épuré) : quatre chiffres en tête ; les correspondances de renseignement passent dans « Plus de détails » */
+  const more=$("#kpisMore"),isAux=x=>!!more&&x.key==="correspondances_ti_24h";
+  if(more){more.className="ui-grid ov-stats";}
+  const tileHtml=x=>{const na=x.v===null||x.v===undefined;
     return `<div class="ui-stat ui-stat--${x.sev}${na?" ui-stat--empty":""} ov-stat" data-key="${x.key}"${na?"":` role="link" tabindex="0" data-onclick="ovGo('${x.go}')" data-onkeydown="ovKey(event,'${x.go}')"`} style="${na?"":"cursor:pointer"}">
       <div class="ui-stat__head"><span class="ui-stat__label">${ic(x.icon)} ${esc(x.label)}</span><span class="ui-tip" tabindex="0" role="img" aria-label="${esc(x.tip)}" data-tip="${esc(x.tip)}">i</span></div>
       <div class="ui-stat__value">${ovNum(x.v)}</div>
       <div class="ui-stat__meta"><span class="ui-stat__period">${esc(x.period)}</span><span class="ov-trend" data-trend="${x.key}"></span></div>
-      <div class="ui-stat__sub">${esc(x.sub)}</div></div>`;}).join("");
+      <div class="ui-stat__sub">${esc(x.sub)}</div></div>`;};
+  box.innerHTML=tiles.filter(x=>!isAux(x)).map(tileHtml).join("");
+  if(more)more.innerHTML=tiles.filter(isAux).map(tileHtml).join("");
   ovScopeBar();
   if(KTREND&&Object.keys(KTREND).length)renderKpiTrend(KTREND);
 }
@@ -1622,10 +1627,9 @@ function detWinLabel(){const E=LANG==="en";return detW===7?(E?"7 days":"7 jours"
 function detSync(){if(window.socHashReplace)window.socHashReplace("detections",{kind:detKind==="behavior"?"":detKind,w:detW===1?"":detW,tactic:detF.tactic,source:detF.source,technique:detF.technique,tag:detF.tag,q:detQ,sort:detSort==="score"?"score":""});}
 function detShell(){const c=document.querySelector("#p-detections .card");if(!c||c.getAttribute("data-shell")===LANG)return;c.setAttribute("data-shell",LANG);
   const E=LANG==="en";
-  const kinds=[["behavior",E?"Behaviour":"Comportement"],["ti",E?"Threat intelligence":"Renseignement"],["all",E?"All":"Toutes"]];
+  const kinds=[["behavior",E?"Behaviour":"Comportement",E?"Rules and analytics on what happens":"Règles et analyses sur ce qui se passe"],["ti",E?"Threat intelligence":"Renseignement",E?"Traffic with listed addresses":"Trafic avec des adresses listées"],["all",E?"All":"Toutes",E?"Both types":"Les deux types"]];
   c.innerHTML=`<h3>${ic("target")} <span>${E?"Detections":"Détections"}</span><span class="tag" id="detCount"></span></h3>
-    <div class="det-kinds"><span class="ui-seg" id="detKinds" role="group" aria-label="${E?"Type of detection":"Type de détection"}">${kinds.map(k=>`<button type="button" data-kind="${k[0]}" aria-pressed="false" data-onclick="detSetKind('${k[0]}')">${k[1]}</button>`).join("")}</span>
-      <span class="det-kinds__help">${E?"Behaviour: rules and analytics on what happens. Threat intelligence: traffic with listed addresses.":"Comportement : règles et analyses sur ce qui se passe. Renseignement : trafic avec des adresses listées."}</span></div>
+    <div class="det-kinds"><span class="ui-seg" id="detKinds" role="group" aria-label="${E?"Type of detection":"Type de détection"}">${kinds.map(k=>`<button type="button" data-kind="${k[0]}" aria-pressed="false" title="${k[2]}" data-onclick="detSetKind('${k[0]}')">${k[1]}</button>`).join("")}</span></div>
     <div class="dfilter">
       <input id="detSearch" class="search" type="search" data-oninput="applyDetSearch()" placeholder="${E?"Search: tag, entity, technique, message…":"Rechercher : balise, entité, technique, message…"}" aria-label="${E?"Search detections":"Rechercher dans les détections"}" autocomplete="off" style="flex:1;min-width:200px;margin:0">
       <select id="fWin" data-onchange="onFilter()" aria-label="${E?"Period":"Période"}"><option value="1">24 h</option><option value="3">${E?"3 days":"3 jours"}</option><option value="7">${E?"7 days":"7 jours"}</option></select>
