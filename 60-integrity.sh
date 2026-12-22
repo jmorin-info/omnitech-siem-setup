@@ -10,7 +10,7 @@
 #     - copie hors-SIEM (partage SMB) -> un insider ne peut pas reecrire l'historique.
 #     - attestation emise dans le SIEM (event_source:siem_integrity) + mode --verify.
 #   Complete par : role Graylog LECTURE SEULE (moindre privilege) + procedure
-#   forensique (docs/securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md). Idempotent.
+#   forensique (docs/security-model.md). Idempotent.
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -134,7 +134,7 @@ After=network-online.target
 Type=oneshot
 ExecStart=${SBIN}
 # copie hors-SIEM du registre (best-effort) vers le partage SMB des sauvegardes
-ExecStartPost=/bin/bash -c 'M=\$(mktemp -d); mount -t cifs "${SMB_BACKUP_UNC:-//10.33.50.5/Public}" "\$M" -o "credentials=${SMB_CRED_FILE:-/root/.smb-siem.cred},vers=3.0" 2>/dev/null && { mkdir -p "\$M/SIEM/integrity"; cp -f /var/lib/omni-integrity/chain.jsonl "\$M/SIEM/integrity/"; umount "\$M"; }; rmdir "\$M" 2>/dev/null || true'
+ExecStartPost=+/bin/bash -c 'M=\$(mktemp -d); mount -t cifs "${SMB_BACKUP_UNC:-//10.33.50.5/Public}" "\$M" -o "credentials=${SMB_CRED_FILE:-/root/.smb-siem.cred},vers=3.0" 2>/dev/null && { mkdir -p "\$M/SIEM/integrity"; cp -f /var/lib/omni-integrity/chain.jsonl "\$M/SIEM/integrity/"; umount "\$M"; }; rmdir "\$M" 2>/dev/null || true'
 Nice=10
 EOF
 cat > /etc/systemd/system/omni-integrity.timer <<'EOF'
@@ -186,4 +186,4 @@ echo
 echo "=== 60 termine. Verifier la chaine a tout moment : ${SBIN} --verify"
 echo "    Registre : /var/lib/omni-integrity/chain.jsonl (+ copie SMB /SIEM/integrity)."
 echo "    Affecter les comptes analystes au role LECTURE SEULE ; reserver l'admin"
-echo "    (seul a pouvoir supprimer) en break-glass. Cf. docs/securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md ==="
+echo "    (seul a pouvoir supprimer) en break-glass. Cf. docs/security-model.md ==="

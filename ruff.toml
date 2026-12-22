@@ -2,9 +2,9 @@
 # l'exécution sont bloquantes (syntaxe, comparaisons invalides, noms indéfinis).
 # oms-ml, oms-xdr et oms-graph gardent leur propre configuration (pyproject.toml).
 line-length = 120
-# Python 3.12 minimum (Ubuntu 24.04) : triage/omni-alert-digest utilise des barres obliques
-# inverses dans des f-strings, syntaxe refusée par Python 3.11 (Debian 12) et 3.10 (Ubuntu 22.04).
-target-version = "py312"
+# Python 3.10 minimum (Ubuntu 22.04 ; Debian 12 : 3.11) : pas de barre oblique inverse dans
+# les expressions des f-strings (syntaxe Python 3.12) ; tests/test_site_compat.py le vérifie aussi.
+target-version = "py310"
 
 [lint]
 select = ["E9", "F63", "F7", "F82"]

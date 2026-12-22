@@ -1,0 +1,29 @@
+{
+  "_comment": "Example only. Copy to /etc/omni-siem/fp-signatures.json (0640 root:root) and adapt to the site. Read by /usr/local/lib/omni-siem/omni_fp_v4.py; reloaded when the file changes. An invalid file disables every signature.",
+  "signatures": [
+    {
+      "id": "dns_reserved_domain_probe",
+      "type": "dns_requete_hotes",
+      "tag": "malware_domain",
+      "libelle": "Reserved domain example.com resolved by the scheduled connectivity test of dc01",
+      "domaines": ["example.com"],
+      "ip_sources": ["192.0.2.10"]
+    },
+    {
+      "id": "jvm_attach_build_agent",
+      "type": "attache_jvm",
+      "tag": "sysmon_injection",
+      "libelle": "JVM attach java to java (IDE on ws-dev-042, build agent on srv-build01)",
+      "hotes": {
+        "ws-dev-042": {"comptes": ["corp\\alice"], "binaire": "c:\\users\\alice\\.jdks\\jbr-21\\bin\\java.exe"},
+        "srv-build01": {"comptes": ["nt authority\\system"], "binaire": "c:\\buildagent\\jre\\bin\\java.exe"}
+      }
+    },
+    {
+      "id": "schtask_pdf24_explorermenu",
+      "type": "tache_pdf24_menu",
+      "tag": "schtask_payload",
+      "libelle": "PDF24 Explorer menu scheduled task created by the machine account"
+    }
+  ]
+}

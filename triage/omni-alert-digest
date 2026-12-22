@@ -19,7 +19,7 @@
 #   Aucune dependance externe (stdlib). Lance par omni-alert-digest.timer.
 #   Test a blanc : DIGEST_DRYRUN=1 /usr/local/sbin/omni-alert-digest
 # =============================================================================
-import json, os, re, smtplib, sys, time, urllib.request
+import json, os, re, sys, time, urllib.request
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formatdate
@@ -137,6 +137,15 @@ def clean_reason(r):
 INK, BODY, MUT, LAB = "#101828", "#344054", "#667085", "#98a2b3"
 LINE, BOX, BG = "#e4e7ec", "#f9fafb", "#f4f5f7"
 
+RX_PREFIXE = re.compile(r"^OMNI\s*-\s*")
+RX_PREFIXE_V5 = re.compile(r"^OMNI\s*v5\s*-\s*")
+
+
+def sans_prefixe(titre, rx=RX_PREFIXE):
+    """Titre sans le préfixe « OMNI - » (hors des f-strings : Python 3.10 et 3.11)."""
+    return rx.sub("", titre)
+
+
 def esc(s):
     import html
     return html.escape(str(s if s is not None else ""))
@@ -211,7 +220,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
             lignes += (
                 f'<tr><td style="padding:11px 0;border-bottom:1px solid {LINE}">'
                 f'<div><span style="display:inline-block;min-width:26px;font-weight:600;color:{INK}">{d["n"]}×</span>'
-                f'<span style="color:{INK};font-weight:600">{esc(re.sub(r"^OMNI\s*-\s*", "", t))}</span>'
+                f'<span style="color:{INK};font-weight:600">{esc(sans_prefixe(t))}</span>'
                 f'<span style="color:{sev_color(d["tier"])};font-size:11px;margin-left:8px">score {d["score"]}</span></div>'
                 + (f'<div style="font-size:12px;color:{BODY};margin-top:3px;line-height:1.5">{esc(d["why"][:260])}</div>' if d["why"] else "")
                 + (f'<div style="font-size:11px;color:{MUT};margin-top:3px">Concerne : {esc(ents_txt)}</div>' if ents_txt.strip(" ,") else "")
@@ -233,7 +242,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
         if news:
             nl = "".join(f'<span style="display:inline-block;background:#eef4ff;border:1px solid #b2ccff;'
                          f'border-radius:6px;padding:3px 9px;margin:0 6px 6px 0;font-size:11.5px;color:#1849a9">'
-                         f'{esc(re.sub(r"^OMNI\s*-\s*", "", t))}</span>' for t in news[:8])
+                         f'{esc(sans_prefixe(t))}</span>' for t in news[:8])
             blocks += (f'<tr><td style="padding:16px 32px 0"><div style="font-size:11px;color:{LAB};font-weight:600;'
                        f'letter-spacing:.4px;text-transform:uppercase;margin-bottom:6px">Nouveau depuis la période précédente</div>'
                        f'<div>{nl}</div></td></tr>')
@@ -257,7 +266,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
     if RECAP:
         rl = "".join(
             f'<tr><td style="padding:8px 0;border-bottom:1px solid {LINE};font-size:12.5px;color:{BODY}">'
-            f'<span style="font-weight:600;color:{INK}">{n}×</span>&nbsp; {esc(re.sub(r"^OMNI\s*-\s*", "", t))}'
+            f'<span style="font-weight:600;color:{INK}">{n}×</span>&nbsp; {esc(sans_prefixe(t))}'
             f'<div style="font-size:11px;color:{MUT};margin-top:2px">{ne} entité(s) : {esc(", ".join(es))}'
             f'{"…" if ne > len(es) else ""}</div></td></tr>' for t, n, ne, es in RECAP)
         blocks += (f'<tr><td style="padding:18px 32px 0"><div style="font-size:11px;color:{LAB};font-weight:600;'
@@ -280,7 +289,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
         f'<tr><td align="center"><table width="640" cellpadding="0" cellspacing="0" '
         f'style="background:#fff;border:1px solid {LINE};border-radius:10px;border-top:3px solid #101828;overflow:hidden">'
         f'<tr><td style="padding:24px 32px 0">'
-        f'<div style="font-size:11px;letter-spacing:1.5px;color:{LAB};text-transform:uppercase">SIEM OMNITECH &middot; SOC</div>'
+        f'<div style="font-size:11px;letter-spacing:1.5px;color:{LAB};text-transform:uppercase">{SIEM_TITRE} &middot; SOC</div>'
         f'<div style="font-size:20px;font-weight:600;color:{INK};margin-top:8px">Récapitulatif des alertes retenues</div>'
         f'<div style="font-size:12px;color:{MUT};margin-top:4px">{esc(since_txt)}</div></td></tr>'
         f'<tr><td style="padding:16px 32px 0"><table cellpadding="0" cellspacing="0"><tr>'
@@ -297,7 +306,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
         f'Les signaux écartés comme faux positifs en sont volontairement absents ; le détail complet reste en console.</div>'
         f'</td></tr></table></td></tr></table></body>')
 
-    txt = [f"SIEM OMNITECH - Recapitulatif des alertes retenues", since_txt, "",
+    txt = [f"{SIEM_TITRE} - Recapitulatif des alertes retenues", since_txt, "",
            f"{n} alerte(s) retenue(s) | {crit} critique(s) | {len(by_title)} detection(s) | {len(by_entity)} entite(s)",
            f"{trend} | {dropped} signal(aux) ecarte(s) ({taux} % du volume traite)", ""]
     if chains:
@@ -310,7 +319,7 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
                    ", ".join(re.sub(r"^OMNI\s*-\s*", "", t) for t in news[:8]))
         txt.append("")
     for t, d in titles:
-        txt.append(f"- {d['n']}x  {re.sub(r'^OMNI\s*-\s*', '', t)}  (score {d['score']})")
+        txt.append(f"- {d['n']}x  {sans_prefixe(t)}  (score {d['score']})")
         if d["why"]: txt.append(f"    {d['why'][:240]}")
     if tacs:
         txt += ["", "Phases ATT&CK : " + ", ".join(f"{k} ({v})" for k, v in tacs)]
@@ -318,17 +327,383 @@ def render(rows, hours, since_txt, prev_rows=None, dropped=0):
         txt += ["", "Entites les plus concernees :"] + [f"  {v}x  {k}" for k, v in ents]
     if RECAP:
         txt += ["", "SIGNAUX REGROUPES (sans mail unitaire) :"] + [
-            f"  {n}x  {re.sub(r'^OMNI\s*-\s*', '', t)}  ({ne} entite(s))" for t, n, ne, es in RECAP]
+            f"  {n}x  {sans_prefixe(t)}  ({ne} entite(s))" for t, n, ne, es in RECAP]
     if FPSIG:   # v2-20261111
         txt += ["", "ACTIVITE LEGITIME CONNUE ECARTEE (faux positifs, signatures) :"] + [f"  {n}x  {fp_lib(sig)}  ({nh} machine(s))" for sig, n, nh in FPSIG]
     txt += ["", f"Console SOC : {SOC}"]
     return html, "\n".join(txt)
 
+# =============================================================================
+# v4 26/11/2026 : récapitulatif en charte v3 (cohérence avec les rapports DSI) + signatures FP v4 du tri.
+# Retour : OMNI_MAIL_CHARTE=v2 dans /etc/omni-alert-triage.env. Aperçu sans envoi : DIGEST_APERCU=/chemin.html
+# =============================================================================
+sys.path.insert(0, os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"))
+import omni_smtp  # noqa: E402  messagerie du site (00-vars.env), aucun relais implicite
+# Libellé des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME ; 00-vars.env, surchargé par
+# l'environnement du robot).
+try:
+    _SITE = omni_smtp.read_env(os.environ.get("OMNI_SITE_VARS") or "/opt/omni-siem/repository/00-vars.env")
+except Exception:  # noqa: BLE001 - libellé générique si le fichier de site est illisible
+    _SITE = {}
+_SITE = {**_SITE, **{k: v for k, v in E.items() if k in ("SITE_LABEL", "SITE_NAME") and v}}
+SIEM_TITRE = ("SIEM " + (_SITE.get("SITE_LABEL") or _SITE.get("SITE_NAME") or "")).strip()
+try:
+    import omni_mail_v3 as M3
+except Exception as _ex:
+    M3 = None; print(f"[v4] charte v3 indisponible ({_ex!r}) -> gabarit v2", file=sys.stderr)
+try:
+    import omni_fp_v4 as FP4
+    FP_LIBELLES.update(FP4.LIBELLES)
+except Exception:
+    FP4 = None
+FPV4 = []
+def collect_fp_v4(hours):
+    """Alertes écartées par une signature v4 du tri (triage_reason=fp_v4:<id>)."""
+    q = {"bool": {"filter": [{"term": {"event_source": "alert_triage"}}, {"prefix": {"triage_reason": "fp_v4:"}},
+                             {"range": {"timestamp": {"gte": f"now-{hours}h"}}}]}}
+    try:
+        r = search({"size": 0, "query": q, "aggs": {"s": {"terms": {"field": "triage_reason", "size": 20}}}})
+        return [(b["key"].split(":", 1)[1], b["doc_count"]) for b in r["aggregations"]["s"]["buckets"]]
+    except Exception:
+        return []
+def count_mails(hours):
+    """Mails réellement envoyés sur la période : immédiats (decision=mail) et alertes mises en lot."""
+    return count_only("mail", f"now-{hours}h"), count_only("lot", f"now-{hours}h")
+
+# =============================================================================
+# v5 27/11/2026 (chantier 2 « tri ») : section « Nouvelles détections en rodage » (décision rodage du tri)
+# et indicateurs sur 7 jours (volume par niveau, faux positifs par détection, MTTA).
+# Retour : OMNI_V5_DIGEST=0 dans /etc/omni-alert-triage.env (sections retirées, le reste inchangé).
+# =============================================================================
+ROD, IND = [], {}
+_DEC_URL = f"{OS_URL}/omni-interne*,omni-m365*/_search"
+def _search_dec(body):
+    req = urllib.request.Request(_DEC_URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+def collect_rodage(hours):
+    q = {"bool": {"filter": [{"term": {"event_source": "alert_triage"}}, {"term": {"triage_decision": "rodage"}},
+                             {"range": {"timestamp": {"gte": f"now-{hours}h"}}}]}}
+    try:
+        r = _search_dec({"size": 0, "query": q, "aggs": {"t": {"terms": {"field": "alert_title", "size": 40},
+              "aggs": {"e": {"terms": {"field": "triage_entity", "size": 4}}, "n": {"cardinality": {"field": "triage_entity"}},
+                       "tier": {"terms": {"field": "triage_tier", "size": 3}}, "sc": {"max": {"field": "triage_score"}},
+                       "last": {"max": {"field": "timestamp"}}}}}})
+        out = []
+        for b in r["aggregations"]["t"]["buckets"]:
+            ti = [x["key"] for x in b["tier"]["buckets"]]
+            out.append({"titre": b["key"], "n": b["doc_count"], "ne": int(b["n"]["value"]),
+                        "ents": [x["key"] for x in b["e"]["buckets"]],
+                        "tier": "CRITICAL" if "CRITICAL" in ti else ("GRAY" if "GRAY" in ti else (ti[0] if ti else "")),
+                        "score": int(b["sc"]["value"] or 0), "last": b["last"].get("value_as_string", "")})
+        return out
+    except Exception as ex:
+        print(f"[v5] rodage indisponible ({ex!r})", file=sys.stderr); return []
+
+def _niveaux_aggs():
+    crit = {"bool": {"filter": [{"term": {"triage_decision": "mail"}}],
+                     "should": [{"term": {"triage_tier": "CRITICAL"}}, {"prefix": {"triage_reason": "killchain"}}], "minimum_should_match": 1}}
+    return {"critique": {"filter": crit},
+            "mail_autre": {"filter": {"bool": {"filter": [{"term": {"triage_decision": "mail"}}], "must_not": [crit]}}},
+            "lot": {"filter": {"term": {"triage_decision": "lot"}},
+                    "aggs": {"h": {"date_histogram": {"field": "timestamp", "fixed_interval": "1h", "min_doc_count": 1}}}},
+            "recap": {"filter": {"terms": {"triage_decision": ["digest", "rodage"]}}},
+            "ecartees": {"filter": {"terms": {"triage_decision": ["drop", "dedup", "seal_relance"]}}},
+            "fp": {"filter": {"prefix": {"triage_reason": "fp_"}}},
+            "qa": {"filter": {"term": {"triage_decision": "qa_console"}}}}
+
+def collect_indicateurs(jours=7):
+    """Indicateurs v5 sur `jours` jours glissants. Jamais bloquant : {} si OpenSearch ne répond pas."""
+    # jours COMPLETS (heure de Paris) : J-7 00:00 -> aujourd'hui 00:00
+    base = {"bool": {"filter": [{"term": {"event_source": "alert_triage"}},
+                                {"range": {"timestamp": {"gte": f"now-{jours}d/d", "lt": "now/d", "time_zone": "Europe/Paris"}}}],
+                     "must_not": [{"term": {"triage_decision": "fp_add"}}]}}
+    out = {"jours": jours}
+    try:
+        r = _search_dec({"size": 0, "query": base, "aggs": {
+            "j": {"date_histogram": {"field": "timestamp", "calendar_interval": "1d", "time_zone": "Europe/Paris", "min_doc_count": 1},
+                  "aggs": _niveaux_aggs()},
+            "t": {"terms": {"field": "alert_title", "size": 400},
+                  "aggs": {"fp": {"filter": {"prefix": {"triage_reason": "fp_"}}},
+                           "mail": {"filter": {"terms": {"triage_decision": ["mail", "lot"]}}},
+                           "bruit": {"filter": {"bool": {"filter": [{"term": {"triage_decision": "drop"}}],
+                                                         "must_not": [{"prefix": {"triage_reason": "fp_"}}]}}}}}}})
+        jl = []
+        for b in r["aggregations"]["j"]["buckets"]:
+            jl.append({"jour": b.get("key_as_string", "")[:10], "critique": b["critique"]["doc_count"],
+                       "attention": b["lot"]["doc_count"] + b["mail_autre"]["doc_count"], "recap": b["recap"]["doc_count"],
+                       "ecartees": b["ecartees"]["doc_count"], "qa": b["qa"]["doc_count"],
+                       "mails": b["critique"]["doc_count"] + b["mail_autre"]["doc_count"] + len(b["lot"]["h"]["buckets"])})
+        out["jours_l"] = jl
+        det = []
+        for b in r["aggregations"]["t"]["buckets"]:
+            n, fp = b["doc_count"], b["fp"]["doc_count"]
+            det.append({"titre": b["key"], "n": n, "fp": fp, "taux": round(fp * 100.0 / n, 1) if n else 0.0,
+                        "mail": b["mail"]["doc_count"], "bruit": b["bruit"]["doc_count"]})
+        out["det"] = det
+    except Exception as ex:
+        print(f"[v5] indicateurs indisponibles ({ex!r})", file=sys.stderr); return {}
+    try:   # faux positifs déclarés par un analyste (console /soc/ ou bouton « Marquer faux positif »)
+        q = {"bool": {"filter": [{"term": {"event_source": "alert_triage"}}, {"term": {"triage_decision": "fp_add"}},
+                                 {"range": {"timestamp": {"gte": f"now-{jours}d/d", "lt": "now/d", "time_zone": "Europe/Paris"}}}]}}
+        out["fp_add"] = _search_dec({"size": 0, "query": q, "track_total_hits": True})["hits"]["total"]["value"]
+    except Exception:
+        out["fp_add"] = None
+    # Signatures omni-fp-26 posées AVANT la détection : fp_allowlist_reason commence par l'alert_tag visé
+    # (« admin_share: gMSA Veeam… ») -> taux = événements neutralisés / (neutralisés + restés en détection).
+    try:
+        req = urllib.request.Request(f"{OS_URL}/omni-*/_search", data=json.dumps({"size": 0, "query": {"bool": {"filter": [
+              {"exists": {"field": "fp_signature"}}, {"range": {"timestamp": {"gte": f"now-{jours}d/d", "lt": "now/d", "time_zone": "Europe/Paris"}}}]}},
+              "aggs": {"r": {"terms": {"field": "fp_allowlist_reason", "size": 40}}, "s": {"terms": {"field": "fp_signature", "size": 40}}}}).encode(),
+              headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=90) as rr: res = json.load(rr)
+        tags = {}
+        for b in res["aggregations"]["r"]["buckets"]:
+            tg = str(b["key"]).split(":", 1)[0].strip()
+            tags[tg] = tags.get(tg, 0) + b["doc_count"]
+        rest = {}
+        if tags:
+            req = urllib.request.Request(f"{OS_URL}/omni-*/_search", data=json.dumps({"size": 0, "query": {"bool": {"filter": [
+                  {"terms": {"alert_tag": sorted(tags)}}, {"range": {"timestamp": {"gte": f"now-{jours}d/d", "lt": "now/d", "time_zone": "Europe/Paris"}}}]}},
+                  "aggs": {"t": {"terms": {"field": "alert_tag", "size": 40}}}}).encode(), headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=90) as rr:
+                rest = {b["key"]: b["doc_count"] for b in json.load(rr)["aggregations"]["t"]["buckets"]}
+        out["fp_pipeline"] = sorted(([tg, n, rest.get(tg, 0), round(n * 100.0 / (n + rest.get(tg, 0)), 1)] for tg, n in tags.items()),
+                                    key=lambda x: -x[1])
+        out["fp_pipeline_sig"] = len(res["aggregations"]["s"]["buckets"])
+    except Exception as ex:
+        print(f"[v5] FP pipeline indisponibles ({ex!r})", file=sys.stderr); out["fp_pipeline"] = []
+    # MTTA : il faut une heure d'acquittement par alerte. Les mails n'ont pas encore d'action « pris en charge »
+    # et les dossiers /soc/ (cases.json) ne portent que des notes horodatées, sans lien fiable avec l'alerte.
+    try:
+        mt = os.path.getmtime("/var/lib/omni-mobile/cases.json")
+        out["cases_maj"] = datetime.fromtimestamp(mt).strftime("%d/%m/%Y")
+    except Exception:
+        out["cases_maj"] = ""
+    return out
+
+SEALR = []
+def collect_seal(hours):
+    """v5 29/11/2026 : alarmes SEAL traitées par la règle « récapitulatif sauf ouverture prolongée », regroupées par alarme."""
+    q = {"bool": {"filter": [{"term": {"event_source": "alert_triage"}}, {"exists": {"field": "seal_alarme_id"}},
+                             {"range": {"timestamp": {"gte": f"now-{hours}h"}}}]}}
+    try:
+        r = _search_dec({"size": 0, "query": q, "aggs": {"a": {"terms": {"field": "seal_alarme_id", "size": 60, "order": {"last": "desc"}},
+              "aggs": {"last": {"max": {"field": "timestamp"}}, "age": {"max": {"field": "seal_age_min"}},
+                       "mail": {"filter": {"term": {"triage_decision": "mail"}}},
+                       "d": {"top_hits": {"size": 1, "sort": [{"timestamp": "desc"}],
+                             "_source": ["alert_title", "seal_site", "seal_porte", "seal_ouverture", "seal_etat", "seal_type"]}}}}}})
+        out = []
+        for b in r["aggregations"]["a"]["buckets"]:
+            s = b["d"]["hits"]["hits"][0]["_source"] if b["d"]["hits"]["hits"] else {}
+            out.append({"id": b["key"], "n": b["doc_count"], "mails": b["mail"]["doc_count"], "age": int(b["age"]["value"] or 0),
+                        "titre": s.get("alert_title", ""), "site": s.get("seal_site", ""), "porte": s.get("seal_porte", ""),
+                        "ouv": s.get("seal_ouverture", ""), "etat": s.get("seal_etat", ""), "type": s.get("seal_type", ""),
+                        "last": b["last"].get("value_as_string", "")})
+        return out
+    except Exception as ex:
+        print(f"[v5] alarmes SEAL indisponibles ({ex!r})", file=sys.stderr); return []
+
+def _duree(m):
+    j, r = divmod(int(m or 0), 1440); h, mi = divmod(r, 60)
+    return (f"{j} j " if j else "") + (f"{h} h " if h or j else "") + f"{mi:02d} min"
+
+def v5_txt():
+    """Lignes texte (version texte du mail et gabarit v2)."""
+    t = []
+    if SEALR:
+        t += ["", f"ALARMES SEAL (sans mail sauf ouverture >= {E.get('OMNI_SEAL_MAIL_DUREE_MIN', '240')} min) :"]
+        t += [f"  alarme {a['id']} | {a['site'] or '-'} | porte {a['porte'] or 'non transmise'} | ouverte {a['ouv'] or '?'} | {_duree(a['age'])} | etat {a['etat'] or '-'} | {a['n']} notif., {a['mails']} mail(s)" for a in SEALR]
+    if ROD:
+        t += ["", "NOUVELLES DETECTIONS EN RODAGE (sans mail unitaire jusqu'au " + _rodage_fin() + ") :"]
+        t += [f"  {r['n']}x  {sans_prefixe(r['titre'], RX_PREFIXE_V5)}  ({r['ne']} entite(s), {('CRITIQUE' if r['tier'] == 'CRITICAL' else 'a qualifier')})" for r in ROD]
+    if IND.get("jours_l"):
+        t += ["", f"INDICATEURS {IND['jours']} JOURS (jour : critiques / attention / recap / ecartees / mails envoyes) :"]
+        t += [f"  {x['jour'][8:10]}/{x['jour'][5:7]} : {x['critique']} / {x['attention']} / {x['recap']} / {x['ecartees']} / {x['mails']}" for x in IND["jours_l"]]
+        if IND.get("fp_pipeline"):
+            t += ["  Faux positifs par detection (evenements neutralises par signature / total de la detection) :"]
+            t += [f"    {tx:.1f} %  {n}/{n + r}  {tg}" for tg, n, r, tx in IND["fp_pipeline"][:10]]
+        top = [x for x in sorted(IND.get("det", []), key=lambda x: (-x["fp"], -x["n"])) if x["fp"]][:8]
+        n_tot = sum(x["n"] for x in IND.get("det", [])); fp_tot = sum(x["fp"] for x in IND.get("det", []))
+        t += [f"  Faux positifs au tri : {fp_tot}/{n_tot} alertes triees"]
+        t += [f"    {x['taux']:.0f} %  {x['fp']}/{x['n']}  {sans_prefixe(x['titre'])}" for x in top]
+        t += ["  MTTA : non mesurable (aucune donnee d'acquittement)."]
+    return t
+
+def _rodage_fin():
+    """Fin de rodage la plus lointaine encore à venir (règle historique OMNI_RODAGE_JUSQUA + OMNI_RODAGE_REGLES)."""
+    dates = [(E.get("OMNI_RODAGE_JUSQUA") or "").strip()]
+    dates += [p.rsplit("|", 1)[1].strip() for p in (E.get("OMNI_RODAGE_REGLES") or "").split(";") if "|" in p]
+    dates = sorted(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and d >= time.strftime("%Y-%m-%d"))
+    j = dates[-1] if dates else ""
+    return f"{j[8:10]}/{j[5:7]}/{j[:4]} 23:59" if j else "(date non fixée)"
+
+def v5_sections_v3():
+    """Sections HTML charte v3 (rodage + indicateurs)."""
+    e3 = M3.esc; h = ""
+    if ROD:
+        lig = []
+        for r in ROD:
+            niv = "CRITIQUE" if r["tier"] == "CRITICAL" else "ATTENTION"
+            ents = ", ".join(str(x).split("=", 1)[-1] for x in r["ents"]) + ("…" if r["ne"] > len(r["ents"]) else "")
+            lig.append([f"<b>{r['n']}</b>", f"<b>{e3(M3.titre_lisible(r['titre'])[0])}</b>",
+                        M3.badge(niv, "CRITIQUE" if niv == "CRITIQUE" else "À QUALIFIER"), e3(f"{r['ne']} : {ents}"),
+                        e3(M3.quand_court(r["last"]))])
+        h += M3.section("Nouvelles détections en rodage", M3.table(["Nb", "Détection", "Gravité prévue", "Entités", "Dernière"], lig),
+                        f"Détections récemment mises en service ou corrigées : regroupées ici, sans mail unitaire, au plus tard jusqu'au "
+                        f"{e3(_rodage_fin())} (une alerte CRITIQUE suit toujours le circuit normal). À relire pour valider ou corriger "
+                        f"chaque règle avant sa sortie de rodage.")
+    if SEALR:   # v5 29/11/2026 : alarmes SEAL regroupées par alarme
+        lig = []
+        for a in SEALR:
+            ouv = M3.quand(a["ouv"]) if a["ouv"] else "?"
+            etat = a["etat"] or "-"
+            lig.append([f"<b>{e3(a['id'])}</b>" + (f"<div style='color:#6b7280;font-size:12px'>{e3(M3.titre_lisible(a['titre'])[0])}</div>" if a["titre"] else ""),
+                        e3(a["site"] or "-"), e3(a["porte"] or "non transmise"), e3(ouv), e3(_duree(a["age"])),
+                        M3.badge("ATTENTION" if etat == "open" else "OK", etat), f"{a['n']}" + (f" · <b>{a['mails']} mail(s)</b>" if a["mails"] else "")])
+        h += M3.section("Alarmes SEAL (sûreté physique)", M3.table(["Alarme", "Site", "Porte", "Ouverture", "Durée", "État", "Notifications"], lig),
+                        f"Plus de mail pour les alarmes SEAL, sauf une alarme encore ouverte depuis au moins "
+                        f"{e3(_duree(E.get('OMNI_SEAL_MAIL_DUREE_MIN', '240')))} (puis au plus un rappel toutes les "
+                        f"{e3(_duree(E.get('OMNI_SEAL_RAPPEL_MIN', '480')))}). Durée = la plus longue observée sur la période.")
+    if IND.get("jours_l"):
+        jl = IND["jours_l"]
+        tot = {k: sum(x[k] for x in jl) for k in ("critique", "attention", "recap", "ecartees", "mails")}
+        lig = [[e3(f"{x['jour'][8:10]}/{x['jour'][5:7]}"), f"<b>{x['critique']}</b>", str(x["attention"]), str(x["recap"]),
+                str(x["ecartees"]), f"<b>{x['mails']}</b>"] for x in jl]
+        lig.append(["<b>Total</b>", f"<b>{tot['critique']}</b>", f"<b>{tot['attention']}</b>", f"<b>{tot['recap']}</b>",
+                    f"<b>{tot['ecartees']}</b>", f"<b>{tot['mails']}</b>"])
+        h += "<!--v5-ind-->"
+        h += M3.section(f"Indicateurs — volume par niveau sur {IND['jours']} jours",
+                        M3.table(["Jour", "Critique", "Attention", "Récapitulatif", "Écartées", "Mails envoyés"], lig),
+                        "Critique = mail immédiat ; Attention = lot horaire ; Récapitulatif = signaux regroupés et rodage ; "
+                        "Écartées = bruit, doublons, faux positifs. Mails envoyés = immédiats + lots horaires.")
+        det = IND.get("det", [])
+        fpp = IND.get("fp_pipeline") or []
+        lig = [[f"<code>{e3(tg)}</code>", f"<b>{n}</b>", str(r), f"<b>{t:.1f} %</b>"] for tg, n, r, t in fpp[:12]]
+        h += M3.section(f"Indicateurs — faux positifs par détection ({IND['jours']} j)",
+                        M3.table(["Détection (alert_tag)", "Événements neutralisés (signature FP)", "Restés en détection", "Taux FP"], lig,
+                                 "Aucun événement neutralisé par une signature de faux positif sur la période."),
+                        f"Signatures omni-fp-26 du pipeline ({IND.get('fp_pipeline_sig', 0)} actives sur la période), posées avant la détection "
+                        f"(<code>_exists_:fp_signature</code>). Un taux proche de 100 % = détection presque entièrement faite d'activité connue.")
+        top = [x for x in sorted(det, key=lambda x: (-x["fp"], -x["n"])) if x["fp"]][:10]
+        n_tot = sum(x["n"] for x in det); fp_tot = sum(x["fp"] for x in det)
+        lig = [[e3(M3.titre_lisible(x["titre"])[0]), str(x["n"]), str(x["fp"]), f"<b>{x['taux']:.0f} %</b>", str(x["bruit"]), str(x["mail"])] for x in top]
+        note = (f"Décisions du tri : alertes écartées par une signature v4, une règle /soc/ ou la liste d'entités / alertes triées. "
+                f"Global : {fp_tot}/{n_tot} ({(fp_tot * 100.0 / n_tot if n_tot else 0):.1f} %)."
+                + (f" Faux positifs déclarés par un analyste : {IND['fp_add']}." if IND.get("fp_add") is not None else ""))
+        h += M3.section(f"Indicateurs — faux positifs au tri ({IND['jours']} j)",
+                        M3.table(["Détection", "Triées", "Faux positifs", "Taux", "Bruit écarté", "Mail / lot"], lig,
+                                 "Aucune alerte écartée comme faux positif au tri sur la période."), note)
+        h += M3.section("Indicateurs — délai de prise en compte (MTTA)",
+                        "<div style='color:#374151;font-size:13px'>Non mesurable : aucune donnée d'acquittement n'existe encore. "
+                        "Les mails n'ont pas d'action « pris en charge » et les dossiers de la console /soc/ ne sont pas reliés "
+                        "à l'heure de l'alerte" + (f" (dernière mise à jour des dossiers : {e3(IND['cases_maj'])})" if IND.get("cases_maj") else "")
+                        + ".</div>")
+    return h
+
+def render_v3(rows, hours, since_txt, prev_rows=None, dropped=0):
+    e3 = M3.esc
+    prev_rows = prev_rows or []
+    n = len(rows)
+    by_title, by_entity, by_tac, ent_tacs, ent_titles = {}, {}, {}, {}, {}
+    for r in rows:
+        t = r.get("alert_title") or "(sans titre)"
+        d = by_title.setdefault(t, {"n": 0, "score": 0, "tier": "", "why": "", "ents": set(), "last": ""})
+        d["n"] += 1
+        try: sc = int(r.get("triage_score") or 0)
+        except Exception: sc = 0
+        if sc >= d["score"]: d["score"], d["tier"] = sc, r.get("triage_tier") or ""
+        w = clean_reason(r.get("triage_reason"))
+        if w and len(w) > len(d["why"]): d["why"] = w
+        if str(r.get("timestamp", "")) > d["last"]: d["last"] = str(r.get("timestamp", ""))
+        ent = (r.get("triage_entity") or "").strip()
+        if ent and ent != "-":
+            d["ents"].add(ent); by_entity[ent] = by_entity.get(ent, 0) + 1
+            ent_titles.setdefault(ent, set()).add(t)
+        tac = (r.get("triage_tactic") or "").strip()
+        if tac:
+            by_tac[tac] = by_tac.get(tac, 0) + 1
+            if ent and ent != "-": ent_tacs.setdefault(ent, set()).add(tac)
+    crit = sum(1 for r in rows if r.get("triage_tier") == "CRITICAL")
+    chains = sorted(((e, ts, ent_titles.get(e, set())) for e, ts in ent_tacs.items() if len(ts) >= 2), key=lambda x: -len(x[1]))
+    prev_titles = {r.get("alert_title") for r in prev_rows}
+    news = [t for t in by_title if t not in prev_titles] if prev_titles else []
+    pn = len(prev_rows)
+    trend = (f"{'+' if n >= pn else ''}{round((n - pn) / pn * 100)} % par rapport à la période précédente ({pn})" if pn
+             else "première période de référence")
+    total = n + dropped; taux = round(dropped / total * 100) if total else 0
+    n_mail, n_lot = count_mails(hours)
+    titles = sorted(by_title.items(), key=lambda kv: (kv[1]["tier"] != "CRITICAL", -kv[1]["n"], kv[0]))
+    k = M3.kpis([("alertes retenues", n, "ATTENTION" if n else "OK"), ("critiques", crit, "CRITIQUE" if crit else "OK"),
+                 ("mails immédiats", n_mail, None), ("alertes en lot horaire", n_lot, None)])
+    corps = k
+    nu = lambda s: str(s or "").split("=", 1)[-1] if re.match(r"^[a-z_]+=", str(s or "")) else str(s or "")
+    def why_v3(w):
+        w = str(w or "")
+        if w in ("critical", "critique") or w.startswith(("noise", "fp_", "admin_connu", "recapitulatif")): return ""
+        return "Plusieurs détections corrélées sur la même entité." if w.startswith("killchain") else w
+    for d in by_title.values(): d["why"] = why_v3(d["why"])
+    if chains:
+        corps += M3.section("Incidents corrélés — à traiter en priorité", M3.table(["Entité", "Tactiques ATT&CK", "Détections"],
+                 [[f"<b>{e3(nu(e))}</b>", e3(" → ".join(sorted(ts))), e3(", ".join(sorted(M3.titre_lisible(x)[0] for x in tt if x)[:4]))] for e, ts, tt in chains[:6]]),
+                 "Une même entité touchée par plusieurs phases d'attaque décrit une chaîne, pas une répétition.")
+    if news:
+        corps += M3.section("Nouveau depuis la période précédente",
+                            "<div>" + "".join(M3.puce(e3(M3.titre_lisible(t)[0]), "#1d4ed8", "#eff6ff", "#bfdbfe") for t in news[:10]) + "</div>")
+    if n:
+        lig = []
+        for t, d in titles:
+            ents_txt = ", ".join(sorted({nu(x) for x in d["ents"]})[:3]) + ("…" if len(d["ents"]) > 3 else "")
+            niv = "CRITIQUE" if d["tier"] == "CRITICAL" else "ATTENTION"
+            lig.append([f"<b>{d['n']}</b>", f"<b>{e3(M3.titre_lisible(t)[0])}</b>" + (f"<div style='color:#6b7280;font-size:12px'>{e3(d['why'][:200])}</div>" if d["why"] else ""),
+                        M3.badge(niv, "CRITIQUE" if niv == "CRITIQUE" else "ÉLEVÉ"), e3(ents_txt), e3(M3.quand_court(d["last"]))])
+        corps += M3.section("Alertes retenues", M3.table(["Nb", "Détection", "Gravité", "Concerne", "Dernière"], lig))
+    else:
+        corps += M3.section("Alertes retenues", M3.table([], [], "Aucune alerte retenue sur la période."))
+    try:   # v5 27/11/2026 : rodage + indicateurs (une erreur ici ne casse jamais le récapitulatif)
+        _v5 = v5_sections_v3()
+    except Exception as ex:
+        _v5 = ""; print(f"[v5] sections v5 en echec ({ex!r})", file=sys.stderr)
+    _v5_rod, _sep, _v5_ind = _v5.partition("<!--v5-ind-->")
+    corps += _v5_rod
+    if by_tac:
+        corps += M3.section("Phases ATT&CK observées", "<div>" + "".join(M3.puce(f"{e3(kk)} · {v}") for kk, v in sorted(by_tac.items(), key=lambda x: -x[1])) + "</div>")
+    if by_entity:
+        corps += M3.section("Entités les plus concernées", M3.table(["Nb", "Entité"], [[f"<b>{v}</b>", e3(nu(kk))] for kk, v in sorted(by_entity.items(), key=lambda x: -x[1])[:10]]))
+    if RECAP:
+        corps += M3.section("Signaux regroupés (sans mail unitaire)", M3.table(["Nb", "Détection", "Entités"],
+                 [[f"<b>{c}</b>", e3(M3.titre_lisible(t)[0]), e3(f"{ne} : " + ", ".join(es) + ("…" if ne > len(es) else ""))] for t, c, ne, es in RECAP]),
+                 "Détections heuristiques à fort volume et rafales : à parcourir, sans urgence.")
+    fpl = [[f"<b>{c}</b>", e3(fp_lib(sig)), e3(f"{nh} machine(s)")] for sig, c, nh in FPSIG] + \
+          [[f"<b>{c}</b>", e3(fp_lib(sig)), "alertes écartées au tri"] for sig, c in FPV4]
+    if fpl:
+        corps += M3.section("Activité légitime connue écartée (faux positifs)", M3.table(["Nb", "Signature", "Portée"], fpl),
+                            "Reconnue par signature précise (compte + machine + processus). Recherche Graylog : <code>_exists_:fp_signature</code> "
+                            "ou <code>triage_reason:fp_v4*</code>.")
+    corps += _v5_ind
+    corps += f"<div style='margin-top:14px'>{M3.bouton('Ouvrir la console SOC', SOC, True)}</div>"
+    resume = (f"<b>{n} alerte(s) retenue(s)</b>, dont <b>{crit} critique(s)</b>, sur {hours} h. {e3(trend)}. "
+              f"{dropped} signal(aux) écarté(s) comme non pertinents ({taux} % du volume traité)."
+              + (f"<br><b>{len(chains)} incident(s) corrélé(s)</b> à examiner en priorité." if chains else "")
+              + (f"<br><b>{sum(r['n'] for r in ROD)} alerte(s) de {len(ROD)} nouvelle(s) détection(s) en rodage</b> à relire." if ROD else ""))
+    titre = f"Récapitulatif SIEM du {datetime.now().strftime('%d/%m/%Y')}"
+    sujet = M3.objet("INFO", "Récapitulatif quotidien", f"{n} alerte(s) retenue(s), {crit} critique(s)")
+    html = M3.page(titre, since_txt, "INFO", resume, corps,
+                   pied_html="Ne liste que les alertes jugées pertinentes ; le détail complet reste en console. ISO/IEC 27001:2022 — A.8.16.",
+                   generateur="omni-alert-digest")
+    return sujet, html
+
 def main():
     hours = int(os.environ.get("DIGEST_HOURS") or window_hours())
-    global RECAP, FPSIG
+    global RECAP, FPSIG, FPV4, ROD, IND, SEALR
     RECAP = collect_recap(hours)
     FPSIG = collect_fp(hours)
+    FPV4 = collect_fp_v4(hours)
+    if str(E.get("OMNI_V5_DIGEST", "1")) != "0":   # v5 27/11/2026 : rodage + indicateurs
+        ROD = collect_rodage(hours)
+        SEALR = collect_seal(hours)
+        IND = collect_indicateurs(int(E.get("OMNI_V5_INDICATEURS_JOURS", "7") or 7))
     rows = collect(hours)
     prev_rows = collect(hours, offset=hours)
     dropped = count_only("drop", f"now-{hours}h")
@@ -336,23 +711,50 @@ def main():
     since_txt = (f"Période du {start.strftime('%d/%m/%Y %H:%M')} au "
                  f"{datetime.now().strftime('%d/%m/%Y %H:%M')}")
     html, txt = render(rows, hours, since_txt, prev_rows, dropped)
+    try:   # v5 : rodage + indicateurs dans la version texte (et donc dans le gabarit v2 de secours)
+        _t5 = v5_txt()
+        if _t5:
+            txt = txt.replace(f"\nConsole SOC : {SOC}", "\n".join(_t5) + f"\n\nConsole SOC : {SOC}", 1)
+            # gabarit v2 de secours : même contenu, en texte préformaté, avant le pied de page
+            html = html.replace(f'<tr><td style="padding:20px 32px 0"><a href="{SOC}"',
+                                f'<tr><td style="padding:18px 32px 0"><pre style="font-size:11.5px;color:{BODY};white-space:pre-wrap">'
+                                + esc("\n".join(_t5).strip()) + f'</pre></td></tr><tr><td style="padding:20px 32px 0"><a href="{SOC}"', 1)
+    except Exception as ex:
+        print(f"[v5] texte v5 en echec ({ex!r})", file=sys.stderr)
+    sujet = f"{E.get('SMTP_SUBJECT_PREFIX', '[' + SIEM_TITRE + ']')} Récapitulatif - {len(rows)} alerte(s) retenue(s)"
+    if M3 is not None and E.get("OMNI_MAIL_CHARTE", "v3").lower() != "v2":   # v4 : charte v3
+        try:
+            sujet, html = render_v3(rows, hours, since_txt, prev_rows, dropped)
+            if FPV4:
+                txt += "\n\nECARTEES AU TRI (signatures v4) :\n" + "\n".join(f"  {c}x  {fp_lib(s)}" for s, c in FPV4)
+        except Exception as ex:
+            print(f"[v4] rendu v3 en echec ({ex!r}) -> gabarit v2", file=sys.stderr)
+    if os.environ.get("DIGEST_APERCU"):
+        open(os.environ["DIGEST_APERCU"], "w", encoding="utf-8").write(M3.apercu(html) if M3 else html)
+        print(sujet); return 0
 
     if os.environ.get("DIGEST_DRYRUN"):
         print(txt); print(f"\n[dry-run] {len(rows)} alerte(s) retenue(s) sur {hours} h ; HTML {len(html)} octets")
         return 0
 
-    to = [a.strip() for a in (E.get("MAIL_RECIPIENTS", "")).split(",") if a.strip()]
+    cfg = omni_smtp.settings(E)   # robot puis 00-vars.env (SMTP_RELAY, SMTP_FROM, ALERT_EMAIL)
+    to = cfg["to"]
     if not to:
         print("aucun destinataire (MAIL_RECIPIENTS)", file=sys.stderr); return 2
+    frm = cfg["from"]
+    if M3 is not None and "cid:" + M3.LOGO_CID in html:   # v4 : html v3 + logo en pièce liée
+        m = M3.message(sujet, frm, to, txt, html)
+        omni_smtp.send(cfg, m, to=to, sender=frm)
+        print(f"recap envoye : {len(rows)} alerte(s) retenue(s) sur {hours} h -> {', '.join(to)}")
+        return 0
     m = EmailMessage()
-    m["Subject"] = f"{E.get('SMTP_SUBJECT_PREFIX','[SIEM OMNITECH]')} Récapitulatif - {len(rows)} alerte(s) retenue(s)"
-    m["From"] = E.get("SMTP_FROM", "no-reply@omnitech-security.fr")
+    m["Subject"] = sujet
+    m["From"] = frm
     m["To"] = ", ".join(to)
     m["Date"] = formatdate(localtime=True)
     m.set_content(txt)
     m.add_alternative(html, subtype="html")
-    with smtplib.SMTP(E.get("SMTP_HOST", "127.0.0.1"), int(E.get("SMTP_PORT", "25")), timeout=30) as s:
-        s.send_message(m)
+    omni_smtp.send(cfg, m, to=to, sender=frm)
     print(f"recap envoye : {len(rows)} alerte(s) retenue(s) sur {hours} h -> {', '.join(to)}")
     return 0
 

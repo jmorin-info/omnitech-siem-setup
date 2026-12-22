@@ -1,70 +1,96 @@
-# Contribuer au dépôt OMNI SIEM
+# Contributing to Omni SIEM
 
-Ce dépôt provisionne et maintient un SIEM **en production**. Toute
-modification doit pouvoir être relue, testée hors ligne, rejouée sans
-dommage et annulée. Ce guide fixe les conventions communes.
+Omni SIEM provisions and maintains SIEM platforms **in production**. Every change must be reviewable, testable offline,
+safe to replay and reversible. This guide sets the shared conventions.
 
-## Avant de commencer
+## Before you start
 
-- Lire [l'index de la documentation](docs/README.md) et, pour un script de
-  provisioning, [l'inventaire des scripts](docs/reference/SCRIPTS-PROVISIONING.md).
-- Travailler sur une branche dédiée, jamais directement sur `main`.
-- Installer les crochets Git du dépôt une fois par clone :
-  `./scan-depot.sh --installer` (blocage des secrets et des mentions d'outillage).
-- Ne jamais tester une modification directement sur la production : utiliser
-  les tests hors ligne, la VM de qualification (`tools/test-ubuntu-vm.sh`) ou
-  la pile Docker de préproduction.
+- Read the [documentation hub](docs/README.md) and the [architecture](docs/architecture.md). For a provisioning script,
+  read the [provisioning scripts reference](docs/installation.md#provisioning-scripts-reference).
+- Work on a dedicated branch, never directly on `main`.
+- Install the repository's Git hooks once per clone: `./scan-depot.sh --installer`. They block secrets in commits.
+- Never test a change on a production deployment. Use the offline suites, the virtual-machine bench
+  (`tools/test-ubuntu-vm.sh`) or the Docker pre-production stack under `docker/`.
 
-## Scripts Bash
+## Workflow
 
-**En-tête obligatoire** : nom du script, objet, contexte (pourquoi), prérequis
-(numéros des scripts ou services attendus), effet sur la production, mode
-d'emploi et retour arrière.
+```mermaid
+flowchart LR
+    BR["Branch from main"] --> CH["Change + tests + docs"]
+    CH --> RT["bash run-tests.sh"]
+    RT --> HK["Commit<br/>pre-commit scan"]
+    HK --> PR["Pull request<br/>template filled"]
+    PR --> RV["Review"]
+    RV --> MG["Merge"]
+    MG --> DP["Deployment by the site admin<br/>omni-update / omni-deploy"]
 
-**Idempotence** : un script se rejoue sans effet de bord. Créer les entités
-Graylog par les fonctions `ensure_*` et `wrap_entity` de `lib-graylog.sh`,
-vérifier l'existence avant toute création (définitions d'événements :
-`all_event_defs`, qui pagine). Une entité est retrouvée **par son titre** :
-changer un titre crée une nouvelle entité ; pour renommer, modifier l'entité
-existante par son identifiant.
+    classDef src     fill:#0A0F1C,stroke:#22D3EE,color:#E5E7EB,stroke-width:1.5px
+    classDef ingest  fill:#0A0F1C,stroke:#3B82F6,color:#E5E7EB,stroke-width:1.5px
+    classDef proc    fill:#0A0F1C,stroke:#A78BFA,color:#E5E7EB,stroke-width:1.5px
+    classDef store   fill:#0A0F1C,stroke:#94A3B8,color:#E5E7EB,stroke-width:1.5px
+    classDef detect  fill:#0A0F1C,stroke:#F59E0B,color:#E5E7EB,stroke-width:1.5px
+    classDef respond fill:#0A0F1C,stroke:#EF4444,color:#E5E7EB,stroke-width:1.5px
+    classDef ui      fill:#0A0F1C,stroke:#00E5A0,color:#E5E7EB,stroke-width:1.5px
+    class BR,CH src
+    class RT,HK detect
+    class PR,RV proc
+    class MG ui
+    class DP respond
+```
 
-**Simulation par défaut** : tout script qui modifie la production affiche ce
-qu'il ferait et n'écrit qu'avec une option explicite (`APPLY=1` ou `--apply`).
-Un script destructif (purge, suppression d'index) le signale dans son nom ou
-son en-tête, exige une confirmation et n'est jamais lancé par une boucle.
+A merge never deploys anything. Sites pull reviewed revisions through [Updating](docs/updating.md).
 
-**Structure** :
+## Shell scripts
+
+**Header.** Every script starts with its name, purpose, context (why it exists), prerequisites (scripts or services it
+expects), effect on a running platform, usage and rollback.
+
+**Idempotence.** A script can be replayed without side effects. Create Graylog entities through the `ensure_*` and
+`wrap_entity` helpers of `lib-graylog.sh`, and check for existence before creating (`all_event_defs` paginates event
+definitions). Entities are matched **by title**: changing a title creates a new entity; to rename, update the existing
+entity by its identifier.
+
+**Dry run by default.** A script that changes a running platform prints what it would do and writes only with an
+explicit option (`APPLY=1` or `--apply`). A destructive script (purge, index deletion) says so in its name or header,
+asks for confirmation and is never called from a loop.
+
+**Skeleton:**
 
 ```bash
 #!/usr/bin/env bash
-# NN-objet.sh - Objet en une ligne.
-#   Contexte, effet, prérequis, retour arrière.
-#   Idempotent. DRY-RUN par défaut ; appliquer : APPLY=1 ./NN-objet.sh
-set -uo pipefail
+# NN-topic.sh - One-line purpose.
+#   Context, effect, prerequisites, rollback.
+#   Idempotent. Dry run by default; apply with: APPLY=1 ./NN-topic.sh
+set -uo pipefail          # lib-graylog.sh handles API errors itself
 cd "$(dirname "$0")"
-source ./00-vars.env      # toujours en premier
-source ./lib-graylog.sh   # puis la bibliothèque (construit API à partir de 00-vars.env)
+source ./00-vars.env      # always first
+source ./lib-graylog.sh   # then the library (builds the API URL from 00-vars.env)
 require_api
 ```
 
-**Numérotation** : ne pas créer de nouveau numéro en double. Un nouveau
-script de provisioning prend le prochain numéro libre et est ajouté à
-[SCRIPTS-PROVISIONING.md](docs/reference/SCRIPTS-PROVISIONING.md). Un script à
-usage unique (correctif daté, migration, retour arrière) n'est pas numéroté :
-il va dans [`tools/ponctuel/`](tools/ponctuel/README.md), avec sa date.
+**Numbering.** Do not reuse a number. A new provisioning script takes the next free number and is added to the
+[provisioning scripts reference](docs/installation.md#provisioning-scripts-reference). A one-off script (dated fix,
+migration, rollback) is not numbered: it goes to [`tools/ponctuel/`](tools/ponctuel/README.md) with its date.
 
-**Commentaires dans `00-vars.env`** : toujours sur une ligne séparée ; les
-collecteurs Python ne retirent pas les commentaires en fin de ligne.
+**Comments in `00-vars.env`** go on their own line: the Python collectors do not strip trailing comments.
 
-## Code Python
+**Site values.** Never hard-code an address, host name, domain, mailbox or account. Read it from the
+[site configuration](docs/site-configuration.md); `tests/test_site_mail.py` and the documentation gate enforce part of
+this rule.
 
-- Les projets `oms-xdr`, `oms-ml` et `oms-graph` ont leurs propres tests sous
-  `<projet>/tests` ; toute évolution s'accompagne d'un test.
-- Les collecteurs déployés sous `/usr/local/sbin` privilégient la bibliothèque
-  standard (pas de dépendance à installer sur le serveur).
-- Une action de réponse non implémentée doit le signaler explicitement et ne
-  jamais renvoyer un succès simulé.
-- La couche LLM ne déclenche jamais seule une action bloquante ou destructrice.
+## Python code
+
+- `oms-xdr`, `oms-ml` and `oms-graph` have their own tests under `<project>/tests`; every change comes with a test.
+- Collectors deployed under `/usr/local/sbin` prefer the standard library, so nothing has to be installed on the server.
+- A response action that is not implemented must say so explicitly and never return a simulated success.
+- The language-model layer never triggers a blocking or destructive action on its own.
+
+## Deployed files
+
+- Anything installed on a server lives under `deploye/` and is listed in `manifeste-deploye.txt`.
+  Regenerate the manifest with `bash generer-manifeste.sh`; check it with `bash generer-manifeste.sh --verifier`.
+- systemd units, nginx snippets and console files are installed with mode `0644`; executables keep their executable bit
+  in Git.
 
 ## Tests
 
@@ -73,57 +99,35 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 bash run-tests.sh
 ```
 
-`run-tests.sh` compile le code Python, contrôle les liens internes de la
-documentation (`tools/check-doc-links.py`) et lance les suites `pytest` du
-dépôt et des sous-projets, sans réseau ni service. Pour utiliser un autre
-interpréteur : `OMNI_TEST_PYTHON=/chemin/python bash run-tests.sh`.
-La suite doit être verte avant toute demande de fusion ; ajouter des tests
-pour ce qui est ajouté.
+The suite must pass before a pull request is reviewed; add tests for what you add. See [Testing](docs/testing.md).
 
 ## Documentation
 
-- Le français est la langue de référence, correctement accentué ; l'anglais
-  est maintenu pour le `README.md` et les documents listés dans la
-  [politique linguistique](docs/README.md#politique-linguistique).
-- Aucun émoji ni pictogramme : utiliser des libellés (`[OK]`, `[Partiel]`,
-  `Attention :`).
-- Aucune affirmation non vérifiable : un chiffre cite sa source et sa date
-  (code, API en lecture seule) ; une fonctionnalité non implémentée est
-  présentée comme telle.
-- Ranger un nouveau document dans le dossier de son usage et l'ajouter à
-  [docs/README.md](docs/README.md). Un document daté qui n'évolue plus rejoint
-  `docs/archives/`.
-- Après un déplacement de fichier, corriger les liens et les références
-  (scripts compris) ; `run-tests.sh` signale les liens cassés.
-- Consigner toute évolution notable dans la section « Non publié » de
-  [CHANGELOG.md](CHANGELOG.md).
+- English only, following the page template and design rules of the existing guides. `README.fr.md` is the only French
+  document.
+- Facts only: every service, path, key, port, schedule and count must be verifiable in the code. A feature that is not
+  implemented is presented as such.
+- Use documentation-safe examples (`example.com`, `corp.example`, `dc01`, `alice`, RFC 5737 addresses). Never include
+  real names, internal addresses or alert samples.
+- Add a new guide to the [documentation hub](docs/README.md) and keep the navigation footers in reading order.
+- After moving a file, fix links and references, scripts included; `run-tests.sh` reports broken links.
+- Record notable changes in the **Unreleased** section of [CHANGELOG.md](CHANGELOG.md).
 
 ## Secrets
 
-- Aucun secret dans le dépôt : mots de passe, jetons, clés, URL de webhook,
-  certificats privés. Les valeurs réelles vivent dans `00-vars.env`
-  (permissions 600, ignoré par Git) et dans les fichiers `/etc/*.env` du
-  serveur.
-- Les gabarits versionnés (`00-vars.env.example`,
-  [SECRETS.example.md](docs/securite-conformite/SECRETS.example.md)) ne
-  contiennent que des valeurs factices (`CHANGEME`).
-- Le crochet `pre-commit` (`scan-depot.sh --index`) bloque un commit suspect ;
-  ne pas le contourner. En cas de fuite, suivre [SECURITY.md](SECURITY.md).
+- No secret in the repository: passwords, tokens, keys, webhook URLs, private certificates. Real values live in
+  `00-vars.env` (mode `0600`, ignored by Git) and in `/etc/*.env` files on the server.
+- Versioned templates contain placeholders only (`CHANGEME`).
+- The `pre-commit` hook (`scan-depot.sh --index`) blocks a suspicious commit; never bypass it. If a secret leaks, follow
+  [SECURITY.md](SECURITY.md).
 
-## Messages de commit
+## Commit messages
 
-- En français, sobres et descriptifs : un titre de 72 caractères au plus,
-  au présent (« Ajoute… », « Corrige… », « Range… »), puis un corps qui
-  explique le pourquoi et l'effet.
-- Un commit par sujet : ne pas mélanger un déplacement de fichiers et une
-  modification de fond.
-- Aucun émoji, aucune mention d'outil d'assistance, aucune ligne de
-  co-signature automatique (le crochet `commit-msg` les refuse).
+- A title of 72 characters or fewer in the imperative mood, then a body that explains why and the effect.
+- One topic per commit: do not mix a file move with a change of content.
+- No emoji and no automatic trailer lines; the `commit-msg` hook rejects them.
 
-## Demandes de fusion
+## Pull requests
 
-Utiliser le modèle proposé (`.github/pull_request_template.md`) : objet,
-effet sur la production, procédure de déploiement et de retour arrière,
-tests exécutés. Toute modification qui touche la production décrit les
-commandes à exécuter par l'administrateur ; rien n'est déployé
-automatiquement par une fusion.
+Use the template (`.github/pull_request_template.md`): purpose, effect on running platforms, deployment and rollback
+procedure, tests run. A change that affects running platforms lists the exact commands the site administrator runs.

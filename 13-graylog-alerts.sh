@@ -344,9 +344,11 @@ ensure_event "OMNI - Service Windows installé (hors svchost)" 2 \
 ensure_event "OMNI - Accès massif à des fichiers sensibles (exfiltration?)" 3 \
   'alert_tag:file_sensitive_access' "[\"${ST_WINSEC}\",\"${ST_WINOTH}\"]" \
   '["user"]' "${COUNT_SERIES}" "$(count_ge 200)" 10 5 30
+# 17/12/2026 (demande jmorin) : seuil 30 -> 60. Une suppression compte desormais deux fois (4663 DELETE
+# reconnu en code OU en libelle, puis 4660) : 60 evenements = environ 30 fichiers, comme avant.
 ensure_event "OMNI - Suppressions massives de fichiers (ransomware?)" 3 \
   'alert_tag:file_delete_sensible' "[\"${ST_WINSEC}\",\"${ST_WINOTH}\"]" \
-  '["user"]' "${COUNT_SERIES}" "$(count_ge 30)" 10 5 20
+  '["user"]' "${COUNT_SERIES}" "$(count_ge 60)" 10 5 20
 
 # Integrite des logs : la chaine de hachage signee est rompue (suppression/
 # alteration retroactive detectee par omni-integrity --verify). Critique -> mail.

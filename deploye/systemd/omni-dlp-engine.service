@@ -1,0 +1,12 @@
+[Unit]
+Description=OMNI - DLP : moteur de corrélation (détection seule, lecture OpenSearch, écriture GELF locale)
+# Module dlp, opt-in (docs/modules.md) : actif seulement si le site le cite dans site.modules.
+ConditionPathExists=/etc/omni-siem/modules.d/dlp.enabled
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/omni-dlp-engine run
+TimeoutStartSec=4min
+Nice=10

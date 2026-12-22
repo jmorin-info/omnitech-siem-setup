@@ -763,7 +763,7 @@ class ConsoleUpdater:
             add("manifeste", "Manifeste du candidat valide", not errors, "; ".join(errors[:3]) or "valide")
             add("revue_manuelle", "Aucun changement exigeant une revue manuelle", not cats["revue_manuelle"],
                 "aucun" if not cats["revue_manuelle"] else
-                "pile, dépendances, verrous Python ou migrations modifiés : appliquer à la main selon docs/UPDATES.md ("
+                "pile, dépendances, verrous Python ou migrations modifiés : appliquer à la main selon docs/updating.md ("
                 + ", ".join(cats["revue_manuelle"][:6]) + ")")
             if cats["scripts_numerotes"]:
                 add("scripts", "Scripts numérotés modifiés", False, "jamais lancés automatiquement ; à examiner et lancer "
@@ -1117,7 +1117,7 @@ class ConsoleUpdater:
             self._end(run, step, "ok" if ok else "echec", detail)
             if not ok:
                 status, note = "terminee_avec_avertissements", ("mise à jour appliquée ; installation de module en échec "
-                                                                 "(non annulée automatiquement, voir docs/INTEGRATIONS-MODULAIRES.md)")
+                                                                 "(non annulée automatiquement, voir docs/modules.md)")
         run["rollback_available"] = True
         return self._finish(run, status, note)
 

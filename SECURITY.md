@@ -1,86 +1,79 @@
-# Politique de sécurité
+# Security policy
 
-Ce dépôt décrit et provisionne le SIEM de production d'OMNITECH SECURITY.
-Une vulnérabilité dans son code ou une fuite d'information par son contenu
-peut affecter directement la supervision de sécurité de l'entreprise.
+Omni SIEM provisions and operates a security monitoring platform. A vulnerability in its code, or information leaked
+through its content, can directly weaken the monitoring of the estates that run it. Reports are welcome and handled
+privately.
 
-## Signaler une vulnérabilité
+## Reporting a vulnerability
 
-- **Ne pas ouvrir de ticket ni de demande de fusion publique** décrivant la
-  vulnérabilité.
-- Utiliser un canal privé : l'avis de sécurité privé de GitHub (onglet
-  « Security » du dépôt, si la fonction est activée) ou un contact direct
-  avec le RSSI d'OMNITECH SECURITY.
-- Décrire : le composant concerné (chemin dans le dépôt), la version (commit),
-  le scénario d'exploitation, l'impact estimé et, si possible, une
-  reproduction sur un environnement de test.
-- Ne jamais tester une vulnérabilité sur la production ni joindre de
-  journaux réels non pseudonymisés.
+> [!CAUTION]
+> Do not open a public issue, discussion or pull request that describes a vulnerability.
 
-Le RSSI accuse réception, qualifie la gravité et décide du traitement :
-correctif, mesure compensatoire ou acceptation du risque, consignée dans le
-[registre d'amélioration continue](docs/securite-conformite/REGISTRE-AMELIORATION-CONTINUE.md).
+1. Use GitHub private vulnerability reporting: **Security** tab of the repository, then **Report a vulnerability**.
+2. Describe the affected component (path in the repository), the version (commit or release), the exploitation
+   scenario, the estimated impact and, when possible, a reproduction on a test environment.
+3. Never test a vulnerability against a production deployment, and never attach real logs. Use synthetic or
+   pseudonymized data only.
 
-## Périmètre
+The maintainers acknowledge the report, qualify its severity and decide on the treatment: a fix, a compensating measure
+or a documented risk acceptance. Fixes are released through the signed distribution channel and listed in the
+[changelog](CHANGELOG.md).
 
-Dans le périmètre :
+## Supported versions
 
-- les scripts de provisioning et les bibliothèques (`NN-*.sh`, `lib-*.sh`, `tools/`) ;
-- les services maison : triage (`triage/`), SOAR (`soar-v2/`), `oms-xdr`,
-  `oms-ml`, `oms-graph`, robots déployés (`deploye/`) ;
-- la console SOC, la PWA et leur backend (`mobile/`) ;
-- les modules d'intégration, le kit d'enrôlement et les configurations
-  versionnées (`integrations/`, `kit/`, `windows/`, `fortigate/`, `docker/`).
+| Version | Supported |
+|---|---|
+| `main` and the latest `0.1.0-rc.*` pre-release | Yes |
+| Older pre-releases | No: update first, see [Updating](docs/updating.md) |
 
-Hors périmètre : les produits tiers eux-mêmes (Graylog, OpenSearch, MongoDB,
-nginx, Fortinet, etc.), à signaler à leur éditeur ; l'infrastructure
-d'OMNITECH SECURITY non décrite par ce dépôt.
+## Scope
 
-## Gestion des secrets
+In scope:
 
-**Aucun secret n'est versionné.** Les valeurs réelles résident uniquement sur
-le serveur :
+- provisioning scripts and shared libraries (`NN-*.sh`, `lib-*.sh`, `tools/`);
+- Omni services: triage (`triage/`), SOAR (`soar-v2/`), `oms-xdr`, `oms-ml`, `oms-graph`, deployed robots (`deploye/`);
+- the SOC console and its backend (`mobile/`);
+- integration modules, the endpoint agent kit and versioned configurations (`integrations/`, `kit/`, `windows/`,
+  `fortigate/`, `docker/`);
+- the release tooling and signed repositories (`distribution/`, `tools/build-release.py`).
 
-- `00-vars.env` (permissions 600, ignoré par Git) pour la configuration du site ;
-- fichiers d'environnement des services sous `/etc` (permissions restreintes) ;
-- clés TLS, fichier de clé MongoDB, secret Graylog et clé HMAC d'intégrité
-  sous `/etc` et `/root`.
+Out of scope: third-party products themselves (Graylog, OpenSearch, MongoDB, nginx, vendor appliances), which should be
+reported to their vendors, and infrastructure not described by this repository.
 
-Mesures dans le dépôt :
+## Secrets handling
 
-- `.gitignore` exclut `00-vars.env`, ses copies de sauvegarde, `SECRETS.md`,
-  les clés, certificats et fichiers d'identifiants ;
-- seuls des gabarits à valeurs factices sont versionnés :
-  `00-vars.env.example` et [SECRETS.example.md](docs/securite-conformite/SECRETS.example.md) ;
-- les crochets Git installés par `./scan-depot.sh --installer` bloquent tout
-  commit contenant un motif de secret ;
-- la recopie du code en service vers `deploye/` (`synchro-manifeste.sh`)
-  lance ce même contrôle et annule la copie en cas d'alerte.
+**No secret is committed.** Real values live only on the server:
 
-**En cas de fuite** (secret commité, journal exposé) :
+- `00-vars.env` (mode `0600`, ignored by Git) for the site configuration;
+- per-service environment files under `/etc/` with restricted permissions;
+- TLS keys, the MongoDB key file, the Graylog secret and the integrity HMAC key under `/etc/` and `/root/`.
 
-1. révoquer ou changer immédiatement le secret concerné, avant toute autre action ;
-2. retirer le secret de l'historique Git si le dépôt a été poussé, puis
-   prévenir les détenteurs de clones ;
-3. rechercher dans le SIEM toute utilisation du secret depuis la fuite ;
-4. consigner l'incident selon la [procédure de gestion des incidents](docs/exploitation/PROCEDURE-INCIDENT.md).
+Safeguards in the repository:
 
-## Données traitées
+- `.gitignore` excludes `00-vars.env`, its backups, keys, certificates and credential files;
+- only templates with placeholder values are versioned (`00-vars.env.example`, `*.example.json`);
+- the Git hooks installed by `./scan-depot.sh --installer` block any commit that contains a secret pattern;
+- `synchro-manifeste.sh` runs the same scan before copying server files into `deploye/` and aborts on a finding;
+- the documentation gate (`tools/check-docs.py`) rejects internal addresses, mailboxes and site identifiers in Markdown.
 
-- Le SIEM traite des données personnelles (comptes, adresses IP, accès
-  physiques). Les captures publiées dans le dépôt sont synthétiques ou
-  pseudonymisées.
-- Le triage des alertes transmet, pour les seuls cas ambigus, le contexte de
-  l'alerte à une API LLM externe. Ce flux, sa finalité et son fournisseur
-  doivent figurer au registre des traitements ; le service doit rester
-  fonctionnel sans cette API (décision par règles en cas d'indisponibilité).
+If a secret leaks (committed secret, exposed log):
 
-## Mesures de sécurité de la plateforme
+1. revoke or rotate the secret immediately, before anything else;
+2. if the repository was pushed, remove the secret from the history and notify the holders of clones;
+3. search the SIEM for any use of the secret since the leak;
+4. record the incident in your incident management process.
 
-Rappel des mesures en place sur l'installation de référence (détails dans le
-[dossier d'architecture](docs/architecture/DOSSIER-ARCHITECTURE-SIEM.md)) :
-services internes à l'écoute de l'interface locale, accès HTTPS par nginx,
-filtrage nftables, données OpenSearch chiffrées au repos (LUKS2 et TPM2),
-durcissement systemd des services maison (`27-harden-services.sh`), en-têtes
-de sécurité et politique de contenu stricte pour la console, chaîne
-d'intégrité HMAC des journaux (`60-integrity.sh`).
+## Data processed
+
+- A SIEM processes personal data (accounts, IP addresses, physical access events). Screenshots and examples in this
+  repository are synthetic.
+- The triage service can send the context of ambiguous alerts to an external language-model API when the site enables
+  it. That flow, its purpose and its provider must appear in the site's record of processing, and triage keeps working
+  on rules alone when the API is unavailable or disabled.
+
+## Platform safeguards
+
+The [Security model](docs/security-model.md) documents the threat model and the controls: loopback-only internal
+services, HTTPS through nginx, nftables filtering with a default `drop` policy, optional encryption at rest of the data
+volume, systemd sandboxing of Omni services, security headers and a strict content security policy for the console,
+and an HMAC integrity chain for exported logs.

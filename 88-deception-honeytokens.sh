@@ -5,18 +5,13 @@
 #   le piege. Des leurres (comptes/SPN/FQDN canari) qui n'ont AUCUN usage legitime
 #   -> tout contact = attaquant, fidelite ~100%, FP structurellement nul.
 #
-#   Concu + mesure + VERIFIE ADVERSARIALEMENT (workflow 15 agents, 2026-06-23) sur
-#   les donnees REELLES du parc. Carte d'environnement derivee en direct (nommage,
-#   joyaux, pieds-a-terre) -> leurres places sur les CHEMINS D'ATTAQUE vers les
-#   joyaux (DC, SIEM, Veeam, Vault, PKI, fichiers, vSphere) et credibles (se fondent
-#   dans la nomenclature reelle bx-*/svc_*/adm-*).
-#
-#   COLLISION VERIFIEE = 0 sur 30 j pour les 15 comptes/machines + 5 FQDN canari
-#   (TargetUserName/ServiceName/QueryName) -> 0-FP par construction : la regle
-#   s'arme et ne tire qu'au CONTACT d'un leurre.
+#   Les leurres se placent sur les chemins d'attaque vers les actifs critiques du site
+#   et suivent sa nomenclature. Avant d'en ajouter un, verifier sur 30 jours qu'aucune
+#   valeur identique n'apparait dans TargetUserName/ServiceName/QueryName : la regle
+#   ne tire alors qu'au CONTACT d'un leurre.
 #
 #   Registre extensible : lookups/deception-decoys.csv (key->type) via lookup Graylog
-#   'omni-deception'. Julien ajoute 1 ligne -> couvert en <60 s, SANS toucher au code.
+#   'omni-deception'. Une ligne ajoutee -> couverte en <60 s, sans toucher au code.
 #
 #   5 regles (stage 13), pilotees par le lookup, multi-sources :
 #     1) decoy_identity   (T1078, Credential Access)   : windows_security 4624/4625/4768,
@@ -31,16 +26,14 @@
 #     5) canary_token (FortiGate)                      : fortigate qname == FQDN canari
 #        -> visibilite reseau complementaire (requete ne passant pas par un hote Sysmon).
 #
-#   Verdicts adversariaux : decoy_kerberoast zero_fp=TRUE (le plus fort) ; decoy_identity
-#   deploy (FP non-structurel = DISCIPLINE de provisionning, cf plan) ; canary revise ->
-#   domaine canari EXTERNE disjoint de la zone AD (fait : *.bkp-omnitech-vault.net etc.,
-#   PAS sous omnitech.security) ; decoy_host DROP (EID3 = bruit de scan) -> fondu dans
-#   'identity' via les comptes MACHINE leurres (bx-ad03-it-vm$...) ; decoy_file DROP
-#   (pas d'audit lecture fichier) -> remplace par le canari embarque.
+#   Choix de conception : decoy_kerberoast est le plus fiable ; decoy_identity ne produit
+#   de FP que si un leurre est cable a un usage (discipline de dormance) ; les FQDN canari
+#   appartiennent a un domaine EXTERNE disjoint de la zone AD ; les hotes leurres sont
+#   couverts par leurs comptes MACHINE (type 'identity') ; pas de leurre fichier (pas
+#   d'audit de lecture) -> remplace par le canari embarque.
 #
-#   L'APPAT (creer les comptes en AD, deposer les fichiers canari) est l'action de Julien
-#   en DRY-RUN sur l'AD/infra OMNITECH -- JAMAIS sur le tenant co-manage invissys.com.
-#   Voir docs/detection/DECEPTION-PLAN.md (genere). La detection ci-dessous est le PIEGE, deja arme.
+#   L'APPAT (comptes AD, fichiers canari) est pose par l'administrateur du site selon son
+#   plan de deception, conserve hors depot. La detection ci-dessous est le PIEGE, deja arme.
 #
 #   Pipeline 'OMNI - Deception' (stage 13) connecte aux streams Windows Security / Sysmon
 #   / M365 / FortiGate. MITRE csv + alertes mk_a (count>=1, priorite haute). Idempotent.
@@ -189,5 +182,5 @@ mk_a "OMNI - LEURRE Canari ouvert (fichier appat)"               "alert_tag:cana
 echo
 echo "=== 88 termine. OMNI Sentinel - couche deception armee (5 regles, lookup omni-deception)."
 echo "    3 tags : decoy_identity (T1078), decoy_kerberoast (T1558.003), canary_token (T1005)."
-echo "    Collision 0 / baseline 0 verifies. L'APPAT = action Julien (docs/detection/DECEPTION-PLAN.md, dry-run AD OMNITECH)."
+echo "    Collision 0 / baseline 0 verifies. L'APPAT = plan de deception du site (hors depot)."
 echo "    Relancer 57 (carte ATT&CK) puis 14 (dashboards). ==="

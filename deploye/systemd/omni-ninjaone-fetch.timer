@@ -1,0 +1,9 @@
+[Unit]
+Description=OMNI - NinjaOne : collecte toutes les 15 min
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Persistent=true
+[Install]
+WantedBy=timers.target

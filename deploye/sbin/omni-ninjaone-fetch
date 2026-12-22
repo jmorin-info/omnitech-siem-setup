@@ -1,0 +1,953 @@
+#!/usr/bin/env python3
+# =============================================================================
+# omni-ninjaone-fetch - Module d'intégration NinjaOne (RMM), API publique v2 en LECTURE SEULE.
+#
+#   collecter    organisations, appareils, alertes, activités (scripts, installations,
+#                correctifs), correctifs OS/logiciels, état antivirus, menaces, santé
+#                -> GELF (event_source=ninjaone) + tables CSV de corrélation + état local.
+#   correler     croise l'inventaire NinjaOne avec ce que le SIEM reçoit (API Graylog en
+#                lecture) : appareils gérés mais muets / hôtes sans agent, activités NinjaOne
+#                <-> Sysmon 1 / 4688 / 7045 (« admin connu »), correctifs en attente <-> KEV,
+#                antivirus NinjaOne <-> EDR.
+#   provisionner index set omni-ninjaone + stream « OMNI integration - NinjaOne » (simulation
+#                par défaut, --appliquer pour créer ; objets enregistrés par ID).
+#   retirer      supprime PAR ID les objets créés par provisionner (index conservés).
+#
+#   --simuler    réponses d'exemple (integrations/ninjaone/exemples-api.json), aucun appel
+#                réseau, aucune écriture : les messages GELF sont affichés.
+#
+# Configuration : /etc/omni-siem/integrations.json -> integrations.ninjaone.{parameters,secrets}
+# Secrets (root:root 0600, jamais affichés ni journalisés) :
+#   api      JSON {"client_id": "...", "client_secret": "..."} (application « API Services
+#            (machine-to-machine) », grant client_credentials, scope monitoring)
+#   graylog  jeton d'accès Graylog d'un compte en lecture (corrélations)
+# Seules requêtes vers NinjaOne : POST /ws/oauth/token (jeton) puis GET /v2/... ; tout autre
+# verbe est refusé par NinjaClient.get().
+# =============================================================================
+import argparse
+import base64
+import datetime as dt
+import ipaddress
+import json
+import os
+import re
+import ssl
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+MODULE = "ninjaone"
+SITE_CONFIG = os.environ.get("OMNI_SITE_CONFIG", "/etc/omni-siem/integrations.json")
+STATE_DIR = Path(os.environ.get("OMNI_NINJAONE_STATE", "/var/lib/omni-ninjaone"))
+LOOKUP_DIR = Path(os.environ.get("OMNI_NINJAONE_LOOKUPS", "/etc/graylog/lookup"))
+SECRETS_DIR = "/etc/omni-siem/secrets/ninjaone/"
+STREAM_TITLE = "OMNI integration - NinjaOne"
+INDEX_PREFIX = "omni-ninjaone"
+USER_AGENT = "omni-siem-ninjaone/1"
+EXEMPLES = ("integrations/ninjaone/exemples-api.json",)
+REPO_CANDIDATES = (os.environ.get("OMNI_REPO", ""), "/opt/omni-siem/repository", str(Path(__file__).resolve().parents[2]))
+
+DEFAULTS = {
+    "instance": "", "organisations": [], "inventaire_minutes": 360, "page_size": 500, "pause_ms": 250,
+    "retroactif_heures": 24, "jours_hors_ligne": 14, "gelf_url": "http://127.0.0.1:12201/gelf",
+    "correlation_enabled": False, "graylog_api": "https://127.0.0.1:9000/api", "graylog_ca": "",
+    "silence_heures": 48, "sources_hotes": ["windows_security", "sysmon", "windows"],
+    "motif_serveur": r"(?i)(^srv|^svr|srv-|-srv|-sv\d*$|-vm$|^dc\d|-dc\d*$|-ad-?\d*$)",
+    "fenetre_activite_minutes": 20, "activites_max": 200, "kev_requete": "vuln_type:kev AND _exists_:vuln_host",
+    "kev_champ_machines": "vuln_host", "kev_champ_cve": "vuln_kev", "kev_champ_produit": "vuln_product",
+    "edr": [], "edr_jours": 7, "retention_indices": 400,
+}
+# Activités NinjaOne qui exécutent quelque chose sur l'appareil (scripts, installations, correctifs).
+SCRIPT_TYPES = {"ACTION", "ACTIONSET", "CONDITION_ACTION", "CONDITION_ACTIONSET", "SCRIPTING", "SCHEDULED_TASK"}
+INSTALL_TYPES = {"PATCH_MANAGEMENT", "SOFTWARE_PATCH_MANAGEMENT"}
+INSTALL_CODES = re.compile(r"(INSTALL|SOFTWARE_ADDED|SOFTWARE_UPDATED|SOFTWARE_REMOVED|APPLY_PATCH)")
+REMOTE_TYPES = {"REMOTE_TOOLS", "NINJA_REMOTE", "TEAMVIEWER", "SPLASHTOP", "RDP", "NINJA_QUICK_CONNECT"}
+TIME_KEYS = {"activityTime", "lastContact", "lastUpdate", "created", "createTime", "updateTime", "timestamp",
+             "installedAt"}
+SECRET_RX = re.compile(r"(?i)(client_secret|access_token|authorization|bearer)\S*")
+
+
+# ----------------------------------------------------------------------------- utilitaires
+def log(*parts):
+    """Journal sans secret : tout texte passe par le filtre (aucune valeur de jeton ne sort)."""
+    text = " ".join(str(p) for p in parts)
+    print("[ninjaone] " + SECRET_RX.sub(lambda m: m.group(1) + "=<masqué>", text), file=sys.stderr, flush=True)
+
+
+def short_host(*names):
+    """Nom court en minuscules (FQDN, NetBIOS ou nom affiché) ; '' si rien d'exploitable."""
+    for name in names:
+        name = str(name or "").strip().lower()
+        if not name:
+            continue
+        try:
+            ipaddress.ip_address(name)
+            return name
+        except ValueError:
+            pass
+        name = name.split("\\")[-1].split(".")[0]
+        name = re.sub(r"[^a-z0-9_-]", "", name)
+        if name:
+            return name
+    return ""
+
+
+def epoch(value):
+    """Horodatage NinjaOne (secondes décimales, parfois millisecondes) -> secondes."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v / 1000.0 if v > 1e11 else v
+
+
+def iso(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts else ""
+
+
+def load_json(path, default):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def write_atomic(path, text, mode=0o640):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+# ----------------------------------------------------------------------------- configuration
+class Config:
+    def __init__(self, site_path=SITE_CONFIG):
+        doc = load_json(site_path, {})
+        entry = (doc.get("integrations") or {}).get(MODULE) or {}
+        modules = (doc.get("site") or {}).get("modules")
+        self.declared = bool(entry) or (modules is not None and MODULE in modules)
+        # Module opt-in (contrat) : actif seulement s'il est cité dans site.modules, même sur un site historique.
+        self.active = modules is not None and MODULE in modules
+        self.params = dict(DEFAULTS)
+        self.params.update(entry.get("parameters") or {})
+        self.secret_paths = {"api": SECRETS_DIR + "api", "graylog": SECRETS_DIR + "graylog"}
+        self.secret_paths.update(entry.get("secrets") or {})
+
+    def __getitem__(self, key):
+        return self.params[key]
+
+    def secret(self, name):
+        """Contenu d'un secret : $CREDENTIALS_DIRECTORY/<nom> (LoadCredential) sinon chemin du site.
+        Refus si le fichier n'est pas 0600 (jamais de lecture d'un secret lisible par d'autres)."""
+        cred = os.environ.get("CREDENTIALS_DIRECTORY")
+        path = Path(cred, name) if cred and Path(cred, name).is_file() else Path(self.secret_paths[name])
+        if not path.is_file():
+            return None
+        if not cred and path.stat().st_mode & 0o077:
+            raise PermissionError(f"secret {name} : droits trop ouverts (attendu 0600)")
+        return path.read_text(encoding="utf-8").strip()
+
+
+def ninja_credentials(cfg):
+    raw = cfg.secret("api")
+    if not raw:
+        return None
+    data = json.loads(raw)
+    if not data.get("client_id") or not data.get("client_secret"):
+        raise ValueError("secret api : client_id et client_secret attendus (JSON)")
+    return data["client_id"], data["client_secret"]
+
+
+# ----------------------------------------------------------------------------- client NinjaOne (lecture)
+class NinjaClient:
+    """Client OAuth2 client_credentials, jeton gardé en mémoire uniquement. GET seulement."""
+
+    def __init__(self, instance, client_id, client_secret, *, opener=None, pause_ms=250, sleep=time.sleep):
+        instance = instance.strip().lower()
+        if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", instance):
+            raise ValueError("paramètre instance invalide (ex. eu.ninjarmm.com)")
+        self.base = "https://" + instance
+        self._cid, self._csecret = client_id, client_secret
+        self._token, self._expires = None, 0.0
+        self.opener = opener or urllib.request.build_opener(urllib.request.HTTPSHandler(
+            context=ssl.create_default_context()))
+        self.pause, self.sleep, self.calls = pause_ms / 1000.0, sleep, 0
+
+    def _send(self, req):
+        for attempt in range(4):
+            try:
+                with self.opener.open(req, timeout=60) as resp:
+                    return json.loads(resp.read().decode("utf-8", errors="replace") or "null")
+            except urllib.error.HTTPError as err:
+                if err.code == 429 or err.code >= 500:
+                    wait = err.headers.get("Retry-After") if err.headers else None
+                    delay = float(wait) if wait and str(wait).isdigit() else 2 ** (attempt + 1)
+                    log(f"HTTP {err.code} sur {urllib.parse.urlsplit(req.full_url).path} : nouvel essai dans {delay:.0f} s")
+                    self.sleep(min(delay, 120))
+                    continue
+                raise RuntimeError(f"NinjaOne HTTP {err.code} sur {urllib.parse.urlsplit(req.full_url).path}") from None
+        raise RuntimeError("NinjaOne : trop de refus (429/5xx), passage abandonné")
+
+    def _ensure_token(self):
+        if self._token and time.time() < self._expires - 60:
+            return
+        body = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self._cid,
+                                       "client_secret": self._csecret, "scope": "monitoring"}).encode()
+        req = urllib.request.Request(self.base + "/ws/oauth/token", data=body, method="POST", headers={
+            "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
+            "User-Agent": USER_AGENT})
+        data = self._send(req) or {}
+        if not data.get("access_token"):
+            raise RuntimeError("NinjaOne : jeton OAuth absent de la réponse (identifiants ou scope ?)")
+        self._token = data["access_token"]
+        self._expires = time.time() + float(data.get("expires_in") or 3600)
+
+    def get(self, path, params=None):
+        if not path.startswith("/v2/"):
+            raise ValueError("chemin hors API v2 refusé")
+        self._ensure_token()
+        query = urllib.parse.urlencode({k: v for k, v in (params or {}).items() if v not in (None, "")})
+        req = urllib.request.Request(self.base + path + ("?" + query if query else ""), method="GET", headers={
+            "Authorization": "Bearer " + self._token, "Accept": "application/json", "User-Agent": USER_AGENT})
+        if self.calls and self.pause:
+            self.sleep(self.pause)
+        self.calls += 1
+        return self._send(req)
+
+    # Pagination « after = dernier identifiant » (organisations, appareils).
+    def list_after(self, path, page_size, params=None):
+        out, after = [], None
+        while True:
+            page = self.get(path, dict(params or {}, pageSize=page_size, after=after)) or []
+            out += page
+            if len(page) < page_size:
+                return out
+            after = page[-1].get("id")
+
+    # Pagination par curseur des requêtes /v2/queries/* ({"cursor": {"name"}, "results": [...]}).
+    def query(self, path, page_size, params=None, max_pages=200):
+        out, cursor = [], None
+        for _ in range(max_pages):
+            page = self.get(path, dict(params or {}, pageSize=page_size, cursor=cursor)) or {}
+            results = page.get("results") or []
+            out += results
+            cursor = (page.get("cursor") or {}).get("name")
+            if not results or not cursor or len(results) < page_size:
+                break
+        return out
+
+    # Activités : on remonte du plus récent vers le curseur (olderThan), quel que soit l'ordre renvoyé.
+    def activities_since(self, last_id, page_size, not_before, max_pages=50):
+        found, older = {}, None
+        for _ in range(max_pages):
+            page = (self.get("/v2/activities", {"pageSize": page_size, "olderThan": older}) or {}).get("activities") or []
+            if not page:
+                break
+            done = False
+            for item in page:
+                aid = int(item.get("id") or 0)
+                ts = epoch(item.get("activityTime")) or 0
+                if (last_id and aid <= last_id) or (not last_id and ts < not_before):
+                    done = True
+                    continue
+                found[aid] = item
+            ids = [int(i.get("id") or 0) for i in page]
+            if done or len(page) < page_size or older == min(ids):
+                break
+            older = min(ids)
+        return [found[k] for k in sorted(found)]
+
+
+class SampleNinja:
+    """Réponses d'exemple pour --simuler et les tests (horodatages négatifs = secondes avant maintenant)."""
+
+    def __init__(self, doc, now):
+        self.doc, self.now, self.calls = doc, now, 0
+
+    def _fix(self, value):
+        if isinstance(value, list):
+            return [self._fix(v) for v in value]
+        if isinstance(value, dict):
+            return {k: (self.now + v if k in TIME_KEYS and isinstance(v, (int, float)) and v < 0 else self._fix(v))
+                    for k, v in value.items()}
+        return value
+
+    def _part(self, key):
+        self.calls += 1
+        return self._fix(self.doc.get(key, []))
+
+    def list_after(self, path, page_size, params=None):
+        return self._part(path)
+
+    def query(self, path, page_size, params=None, max_pages=200):
+        return self._part(path)
+
+    def get(self, path, params=None):
+        return self._part(path)
+
+    def activities_since(self, last_id, page_size, not_before, max_pages=50):
+        items = self._part("/v2/activities")
+        return sorted((a for a in items if int(a["id"]) > (last_id or 0) and (last_id or epoch(a["activityTime"]) >= not_before)),
+                      key=lambda a: int(a["id"]))
+
+
+# ----------------------------------------------------------------------------- sortie GELF
+class Gelf:
+    def __init__(self, url, simulate=False, opener=None):
+        self.url, self.simulate, self.sent, self.errors = url, simulate, [], 0
+        self.opener = opener or urllib.request.build_opener()
+
+    def emit(self, host, short, fields, ts=None):
+        msg = {"version": "1.1", "host": host or "ninjaone", "short_message": short[:250],
+               "timestamp": round(ts or time.time(), 3), "_event_source": MODULE}
+        for key, value in fields.items():
+            if value is None or value == "":
+                continue
+            if isinstance(value, bool):
+                value = "true" if value else "false"
+            elif isinstance(value, (list, dict)):
+                value = json.dumps(value, ensure_ascii=False)[:2000]
+            msg["_" + key] = value
+        self.sent.append(msg)
+        if self.simulate:
+            print(json.dumps(msg, ensure_ascii=False))
+            return
+        try:
+            req = urllib.request.Request(self.url, data=json.dumps(msg).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+            self.opener.open(req, timeout=10).close()
+        except Exception as err:  # noqa: BLE001 - un message perdu ne doit pas arrêter le passage
+            self.errors += 1
+            if self.errors <= 3:
+                log("GELF injoignable :", type(err).__name__)
+
+
+# ----------------------------------------------------------------------------- normalisation
+def device_view(dev, orgs, now, offline_days):
+    host = short_host(dev.get("systemName"), dev.get("dnsName"), dev.get("netbiosName"), dev.get("displayName"))
+    last = epoch(dev.get("lastContact"))
+    days = round((now - last) / 86400.0, 1) if last else None
+    os_info = dev.get("os") if isinstance(dev.get("os"), dict) else {}
+    return {
+        "host_name": host, "ninja_device_id": dev.get("id"), "ninja_org_id": dev.get("organizationId"),
+        "ninja_org_name": orgs.get(dev.get("organizationId"), ""), "ninja_location_id": dev.get("locationId"),
+        "ninja_node_class": dev.get("nodeClass", ""), "ninja_approval_status": dev.get("approvalStatus", ""),
+        "ninja_offline": bool(dev.get("offline")), "ninja_last_contact": iso(last),
+        "ninja_jours_sans_contact": days, "ninja_hors_ligne_long": bool(days is not None and days >= offline_days),
+        "ninja_display_name": dev.get("displayName", ""), "ninja_dns_name": dev.get("dnsName", ""),
+        "ninja_os_name": os_info.get("name", ""), "ninja_policy_id": dev.get("policyId"),
+        "ninja_last_user": dev.get("lastLoggedInUser", ""),
+    }
+
+
+def activity_category(act):
+    kind, code = str(act.get("activityType", "")), str(act.get("statusCode", ""))
+    if kind in REMOTE_TYPES:
+        return "acces_distant"
+    if kind in INSTALL_TYPES or INSTALL_CODES.search(code):
+        return "installation"
+    if kind in SCRIPT_TYPES:
+        return "script"
+    if kind == "ANTIVIRUS" or kind == "SECURITY":
+        return "securite"
+    if kind == "SYSTEM":
+        return "systeme"
+    return "autre"
+
+
+def av_degraded(state, definitions):
+    s, d = str(state or "").lower(), str(definitions or "").lower()
+    off = not any(w in s for w in ("on", "enabled", "active", "running", "protected")) or any(
+        w in s for w in ("off", "disabled", "snoozed", "expired"))
+    old = any(w in d for w in ("out", "old", "expired", "unknown"))
+    return off or old
+
+
+# ----------------------------------------------------------------------------- collecte
+def collect(cfg, ninja, gelf, state, now):
+    p = cfg.params
+    size = int(p["page_size"])
+    stats = {}
+    orgs_list = ninja.list_after("/v2/organizations", size)
+    wanted = {str(o).lower() for o in p["organisations"]}
+    orgs = {o.get("id"): o.get("name", "") for o in orgs_list}
+    keep_org = (lambda oid: not wanted or str(oid) in wanted or str(orgs.get(oid, "")).lower() in wanted)
+
+    # Moniteurs cloud (URL, ping…) exclus : ce ne sont pas des hôtes du parc.
+    devices = [d for d in ninja.list_after("/v2/devices-detailed", size) if keep_org(d.get("organizationId"))
+               and not str(d.get("nodeClass", "")).startswith("CLOUD_MONITOR")]
+    views = {d.get("id"): device_view(d, orgs, now, int(p["jours_hors_ligne"])) for d in devices}
+    by_id = {k: v for k, v in views.items() if v["host_name"]}
+    stats["appareils"] = len(by_id)
+
+    def dev_fields(device_id):
+        v = by_id.get(device_id) or {}
+        return {k: v.get(k) for k in ("host_name", "ninja_device_id", "ninja_org_name", "ninja_node_class")}
+
+    inventory_due = now - float(state.get("inventaire", 0)) >= int(p["inventaire_minutes"]) * 60
+    snapshot = {"genere": now, "appareils": {}}
+    for did, v in by_id.items():
+        snapshot["appareils"][v["host_name"]] = dict(v, av=[], os_en_attente=0, os_echec=0, logiciels=[],
+                                                     logiciels_en_attente=0, sante={})
+
+    # Alertes actives : émises à l'apparition ou à la mise à jour (uid + updateTime).
+    seen = state.setdefault("alertes", {})
+    current = {}
+    for al in ninja.get("/v2/alerts") or []:
+        if al.get("deviceId") not in by_id:
+            continue
+        uid, upd = str(al.get("uid")), str(al.get("updateTime") or al.get("createTime"))
+        current[uid] = upd
+        if seen.get(uid) == upd:
+            continue
+        f = dev_fields(al.get("deviceId"))
+        f.update({"ninja_record_type": "alert", "ninja_alert_uid": uid, "ninja_alert_source_type": al.get("sourceType"),
+                  "ninja_alert_source_name": al.get("sourceName"), "ninja_alert_subject": al.get("subject"),
+                  "ninja_message": al.get("message"), "ninja_severity": (al.get("data") or {}).get("severity", "")
+                  if isinstance(al.get("data"), dict) else ""})
+        gelf.emit(f["host_name"], f"NinjaOne alerte {al.get('sourceType')} : {al.get('subject') or al.get('message') or ''}",
+                  f, epoch(al.get("updateTime")) or epoch(al.get("createTime")))
+    state["alertes"] = current
+    stats["alertes"] = len(current)
+
+    # Activités (incrémental par identifiant).
+    last_id = int(state.get("activite_id") or 0)
+    acts = ninja.activities_since(last_id, size, now - int(p["retroactif_heures"]) * 3600)
+    recent = load_json(STATE_DIR / "activites-recentes.json", []) if not getattr(gelf, "simulate", False) else []
+    lookup_rows = {}
+    for act in acts:
+        did = act.get("deviceId")
+        if did and did not in by_id:
+            continue
+        cat = activity_category(act)
+        f = dev_fields(did) if did else {"host_name": ""}
+        ts = epoch(act.get("activityTime"))
+        f.update({"ninja_record_type": "activity", "ninja_activity_id": act.get("id"),
+                  "ninja_activity_type": act.get("activityType"), "ninja_activity_category": cat,
+                  "ninja_status_code": act.get("statusCode"), "ninja_status": act.get("status"),
+                  "ninja_activity_result": act.get("activityResult"), "ninja_source_name": act.get("sourceName"),
+                  "ninja_subject": act.get("subject"), "ninja_message": act.get("message"),
+                  "ninja_user_id": act.get("userId"), "ninja_severity": act.get("severity"),
+                  "ninja_series_uid": act.get("seriesUid"), "ninja_activity_class": "DEVICE" if did else "SYSTEM"})
+        user = (act.get("data") or {}).get("message", {}).get("params", {}).get("appUserName") \
+            if isinstance((act.get("data") or {}).get("message"), dict) else None
+        if user:
+            f["ninja_user"] = user
+        label = act.get("sourceName") or act.get("statusCode") or ""
+        gelf.emit(f.get("host_name") or "ninjaone", f"NinjaOne {cat} {act.get('activityType')} {label} : {act.get('status') or ''}",
+                  f, ts)
+        if cat in ("script", "installation", "acces_distant") and f.get("host_name"):
+            recent.append({"host_name": f["host_name"], "ts": ts, "id": act.get("id"), "categorie": cat,
+                           "nom": str(label), "utilisateur": f.get("ninja_user") or f.get("ninja_user_id") or "",
+                           "code": act.get("statusCode")})
+        state["activite_id"] = max(int(state.get("activite_id") or 0), int(act.get("id") or 0))
+    horizon = now - 7 * 86400
+    recent = [r for r in recent if (r.get("ts") or 0) >= horizon][-5000:]
+    for r in recent:
+        lookup_rows[r["host_name"]] = r
+    stats["activites"] = len(acts)
+
+    # Inventaire (correctifs, antivirus, santé) au rythme inventaire_minutes ; installations en incrémental.
+    if inventory_due:
+        for kind, path in (("os", "/v2/queries/os-patches"), ("logiciel", "/v2/queries/software-patches")):
+            rows = ninja.query(path, size)
+            n = 0
+            for row in rows:
+                if row.get("deviceId") not in by_id:
+                    continue
+                f = dev_fields(row.get("deviceId"))
+                status = str(row.get("status", "")).upper()
+                name = row.get("name") or row.get("title") or ""
+                f.update({"ninja_record_type": "patch", "ninja_patch_kind": kind, "ninja_patch_name": name,
+                          "ninja_patch_kb": row.get("kbNumber"), "ninja_patch_status": status,
+                          "ninja_patch_severity": row.get("severity") or row.get("impact"),
+                          "ninja_patch_type": row.get("type"), "ninja_patch_id": row.get("id"),
+                          "ninja_product_id": row.get("productIdentifier")})
+                gelf.emit(f["host_name"], f"NinjaOne correctif {kind} {status} : {name}", f, now)
+                n += 1
+                snap = snapshot["appareils"][f["host_name"]]
+                if status in ("FAILED",):
+                    snap["os_echec" if kind == "os" else "logiciels_en_attente"] += 1
+                elif status not in ("INSTALLED", "REJECTED"):
+                    if kind == "os":
+                        snap["os_en_attente"] += 1
+                    else:
+                        snap["logiciels_en_attente"] += 1
+                        snap["logiciels"].append(str(name)[:120])
+            stats["correctifs_" + kind] = n
+        for row in ninja.query("/v2/queries/antivirus-status", size):
+            if row.get("deviceId") not in by_id:
+                continue
+            f = dev_fields(row.get("deviceId"))
+            bad = av_degraded(row.get("productState"), row.get("definitionStatus"))
+            f.update({"ninja_record_type": "av_status", "ninja_av_product": row.get("productName"),
+                      "ninja_av_state": row.get("productState"), "ninja_av_definition_status": row.get("definitionStatus"),
+                      "ninja_av_version": row.get("version"), "ninja_av_degrade": bad})
+            gelf.emit(f["host_name"], f"NinjaOne antivirus {row.get('productName')} : {row.get('productState')}", f,
+                      epoch(row.get("timestamp")) or now)
+            snapshot["appareils"][f["host_name"]]["av"].append(
+                {"produit": row.get("productName"), "etat": row.get("productState"),
+                 "definitions": row.get("definitionStatus"), "degrade": bad})
+        for row in ninja.query("/v2/queries/device-health", size):
+            if row.get("deviceId") not in by_id:
+                continue
+            f = dev_fields(row.get("deviceId"))
+            f.update({"ninja_record_type": "health", "ninja_health_status": row.get("healthStatus"),
+                      "ninja_pending_os_patches": row.get("pendingOSPatchesCount"),
+                      "ninja_failed_os_patches": row.get("failedOSPatchesCount"),
+                      "ninja_pending_software_patches": row.get("pendingSoftwarePatchesCount"),
+                      "ninja_active_threats": row.get("activeThreatsCount"),
+                      "ninja_critical_vulns": row.get("criticalVulnerabilityCount"),
+                      "ninja_high_vulns": row.get("highVulnerabilityCount"),
+                      "ninja_av_install_status": row.get("avInstallStatus"),
+                      "ninja_pending_reboot": row.get("pendingRebootReason")})
+            gelf.emit(f["host_name"], f"NinjaOne santé {row.get('healthStatus')}", f, now)
+            snapshot["appareils"][f["host_name"]]["sante"] = {
+                "statut": row.get("healthStatus"), "vuln_critiques": row.get("criticalVulnerabilityCount") or 0}
+        for did, v in by_id.items():
+            gelf.emit(v["host_name"], f"NinjaOne appareil {v['ninja_node_class']} "
+                      f"{'hors ligne' if v['ninja_offline'] else 'en ligne'} ({v['ninja_jours_sans_contact']} j)",
+                      dict(v, ninja_record_type="device"), now)
+        state["inventaire"] = now
+        state["instantane"] = snapshot
+    else:
+        previous = state.get("instantane") or {}
+        for host, old in (previous.get("appareils") or {}).items():
+            if host in snapshot["appareils"]:
+                for key in ("av", "os_en_attente", "os_echec", "logiciels", "logiciels_en_attente", "sante"):
+                    snapshot["appareils"][host][key] = old.get(key, snapshot["appareils"][host][key])
+        state["instantane"] = snapshot
+
+    # Menaces antivirus et installations de correctifs : incrémental par horodatage.
+    last_threat = float(state.get("menace_ts") or 0)
+    for row in ninja.query("/v2/queries/antivirus-threats", size):
+        ts = epoch(row.get("timestamp")) or 0
+        if row.get("deviceId") not in by_id or ts <= last_threat:
+            continue
+        f = dev_fields(row.get("deviceId"))
+        f.update({"ninja_record_type": "av_threat", "ninja_threat_name": row.get("name"),
+                  "ninja_threat_status": row.get("status"), "ninja_threat_category": row.get("category"),
+                  "ninja_threat_level": row.get("level"), "ninja_threat_id": row.get("threatId"),
+                  "ninja_av_product": row.get("productCode"), "ninja_detection_source": row.get("detectionSource")})
+        gelf.emit(f["host_name"], f"NinjaOne menace {row.get('name')} ({row.get('status')})", f, ts)
+        state["menace_ts"] = max(float(state.get("menace_ts") or 0), ts)
+    since = iso(float(state.get("installations_ts") or (now - int(p["retroactif_heures"]) * 3600)))[:10]
+    for kind, path in (("os", "/v2/queries/os-patch-installs"), ("logiciel", "/v2/queries/software-patch-installs")):
+        last = float(state.get("installations_ts") or 0)
+        for row in ninja.query(path, size, {"installedAfter": since}):
+            ts = epoch(row.get("installedAt")) or epoch(row.get("timestamp")) or 0
+            if row.get("deviceId") not in by_id or ts <= last:
+                continue
+            f = dev_fields(row.get("deviceId"))
+            f.update({"ninja_record_type": "patch_install", "ninja_patch_kind": kind,
+                      "ninja_patch_name": row.get("name") or row.get("title"), "ninja_patch_kb": row.get("kbNumber"),
+                      "ninja_patch_status": str(row.get("status", "")).upper(),
+                      "ninja_patch_severity": row.get("severity") or row.get("impact")})
+            gelf.emit(f["host_name"], f"NinjaOne installation {kind} {f['ninja_patch_status']} : {f['ninja_patch_name']}", f, ts)
+            state["installations_ts_next"] = max(float(state.get("installations_ts_next") or 0), ts)
+    if state.get("installations_ts_next"):
+        state["installations_ts"] = state.pop("installations_ts_next")
+    return stats, lookup_rows, recent
+
+
+def write_lookups(state, lookup_rows):
+    devices = ((state.get("instantane") or {}).get("appareils") or {})
+    lines = ["cle,valeur"]
+    for host in sorted(devices):
+        v = devices[host]
+        val = "|".join(str(x) for x in (v.get("ninja_org_name", ""), v.get("ninja_node_class", ""),
+                                         "hors_ligne" if v.get("ninja_offline") else "en_ligne",
+                                         v.get("ninja_last_contact", ""), v.get("ninja_device_id", "")))
+        lines.append(host + "," + val.replace(",", " "))
+    write_atomic(LOOKUP_DIR / "omni-ninjaone-appareils.csv", "\n".join(lines) + "\n", 0o644)
+    lines = ["cle,valeur"]
+    for host in sorted(lookup_rows):
+        r = lookup_rows[host]
+        val = "|".join(str(x) for x in (int(r.get("ts") or 0), r.get("categorie", ""), r.get("nom", ""),
+                                         r.get("utilisateur", ""), r.get("id", "")))
+        lines.append(host + "," + val.replace(",", " "))
+    write_atomic(LOOKUP_DIR / "omni-ninjaone-activites.csv", "\n".join(lines) + "\n", 0o644)
+
+
+# ----------------------------------------------------------------------------- Graylog (lecture)
+class GraylogReader:
+    """Recherches agrégées (POST /search/aggregate) : lecture seule, aucun objet créé."""
+
+    def __init__(self, api, token, ca="", opener=None):
+        self.api = api.rstrip("/")
+        host = urllib.parse.urlsplit(self.api).hostname or ""
+        if ca:
+            ctx = ssl.create_default_context(cafile=ca)
+        elif host in ("127.0.0.1", "localhost", "::1"):
+            ctx = ssl._create_unverified_context()  # boucle locale uniquement
+        else:
+            ctx = ssl.create_default_context()
+        self._auth = "Basic " + base64.b64encode((token + ":token").encode()).decode()
+        self.opener = opener or urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
+
+    def call(self, method, path, body=None):
+        req = urllib.request.Request(self.api + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": self._auth, "Accept": "application/json",
+                                              "Content-Type": "application/json", "X-Requested-By": "omni-ninjaone"})
+        try:
+            with self.opener.open(req, timeout=120) as resp:
+                return json.loads(resp.read().decode("utf-8", errors="replace") or "null")
+        except urllib.error.HTTPError as err:
+            raise RuntimeError(f"Graylog HTTP {err.code} sur {path}") from None
+
+    def terms(self, query, fields, seconds=None, start=None, end=None, limit=5000):
+        timerange = ({"type": "relative", "range": int(seconds)} if seconds else
+                     {"type": "absolute", "from": iso(start).replace("Z", ".000Z"), "to": iso(end).replace("Z", ".000Z")})
+        body = {"query": query, "timerange": timerange, "group_by": [{"field": f, "limit": limit} for f in fields],
+                "metrics": [{"function": "count"}]}
+        data = self.call("POST", "/search/aggregate", body) or {}
+        return [row for row in data.get("datarows") or []]
+
+
+def lucene_values(values):
+    return "(" + " OR ".join('"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"' for v in values) + ")"
+
+
+# ----------------------------------------------------------------------------- corrélations
+def correlate(cfg, graylog, gelf, state, now):
+    p = cfg.params
+    snap = (state.get("instantane") or {}).get("appareils") or {}
+    if not snap:
+        return {"statut": "aucun inventaire NinjaOne (lancer d'abord la collecte)"}
+    emitted = state.setdefault("correlations", {})
+    emitted = {k: v for k, v in emitted.items() if now - v < 86400}
+    state["correlations"] = emitted
+    stats = {}
+
+    def once(kind, host, fields, short, ts=None):
+        key = kind + ":" + host + ":" + str(fields.get("ninja_cle", ""))
+        if key in emitted:
+            return
+        emitted[key] = now
+        fields = dict(fields, ninja_record_type="correlation", ninja_correl=kind, host_name=host)
+        fields.pop("ninja_cle", None)
+        gelf.emit(host, short, fields, ts or now)
+        stats[kind] = stats.get(kind, 0) + 1
+
+    # 1. Gérés par NinjaOne mais muets dans le SIEM, et l'inverse.
+    sources = " OR ".join(str(s) for s in p["sources_hotes"])
+    window = int(p["silence_heures"]) * 3600
+    rows = graylog.terms(f"event_source:({sources})", ["source"], seconds=window)
+    siem = {}
+    for row in rows:
+        siem.setdefault(short_host(row[0]), set()).add(str(row[0]))
+    siem.pop("", None)
+    server_rx = re.compile(p["motif_serveur"]) if p["motif_serveur"] else None
+    managed = {h: v for h, v in snap.items()
+               if str(v.get("ninja_node_class", "")).startswith(("WINDOWS_", "LINUX_", "MAC"))
+               and v.get("ninja_approval_status", "APPROVED") == "APPROVED"}
+    for host, v in managed.items():
+        days = v.get("ninja_jours_sans_contact")
+        if host not in siem and days is not None and days * 86400 < window:
+            once("gere_sans_siem", host, {"ninja_node_class": v.get("ninja_node_class"),
+                                          "ninja_org_name": v.get("ninja_org_name"),
+                                          "ninja_explication": f"Appareil géré par NinjaOne (contact il y a {days} j) "
+                                                               f"sans aucun journal SIEM depuis {p['silence_heures']} h : "
+                                                               "agent de collecte absent ou arrêté."},
+                 f"NinjaOne : {host} géré mais muet dans le SIEM")
+    for host, names in siem.items():
+        if host not in snap:
+            serveur = bool(server_rx and server_rx.search(host))
+            once("siem_sans_ninja", host, {"ninja_serveur": serveur, "ninja_siem_noms": sorted(names)[:5],
+                                           "ninja_explication": "Hôte qui envoie des journaux au SIEM mais inconnu "
+                                                                "de NinjaOne : agent RMM absent ou appareil hors parc."},
+                 f"NinjaOne : {host} présent dans le SIEM sans agent NinjaOne" + (" (serveur)" if serveur else ""))
+
+    # 2. Activités NinjaOne (scripts, installations) <-> Sysmon 1 / 4688 / 7045 sur le même hôte.
+    margin = int(p["fenetre_activite_minutes"]) * 60
+    pool = state["_activites_simulees"] if "_activites_simulees" in state else \
+        load_json(STATE_DIR / "activites-recentes.json", [])
+    recent = [r for r in pool
+              if now - (r.get("ts") or 0) <= max(window, 2 * margin) and r.get("categorie") in ("script", "installation")]
+    for act in recent[-int(p["activites_max"]):]:
+        names = siem.get(act["host_name"])
+        if not names:
+            continue
+        ts = float(act["ts"])
+        q = (f"source:{lucene_values(sorted(names))} AND event_source:(sysmon OR windows_security OR windows) "
+             "AND winlogbeat_winlog_event_id:(1 OR 4688 OR 7045)")
+        hits = graylog.terms(q, ["winlogbeat_winlog_event_id"], start=ts - 300, end=ts + margin, limit=10)
+        total = sum(int(r[-1] or 0) for r in hits)
+        if not total:
+            continue
+        detail = ", ".join(f"{r[0]}×{r[-1]}" for r in hits)
+        once("activite_admin_connue", act["host_name"], {
+            "ninja_cle": act.get("id"), "ninja_admin_connu": True, "ninja_activity_id": act.get("id"),
+            "ninja_activity_category": act.get("categorie"), "ninja_source_name": act.get("nom"),
+            "ninja_user": act.get("utilisateur"), "ninja_siem_evenements": total, "ninja_siem_detail": detail,
+            "ninja_fenetre_debut": iso(ts - 300), "ninja_fenetre_fin": iso(ts + margin),
+            "ninja_explication": f"Admin connu : {act.get('categorie')} NinjaOne « {act.get('nom')} » "
+                                 f"({act.get('utilisateur') or 'technicien NinjaOne'}) à {iso(ts)} ; "
+                                 f"{total} création(s) de processus/service ({detail}) dans la fenêtre."},
+            f"NinjaOne : activité connue sur {act['host_name']} explique {total} événement(s) Sysmon/4688/7045", ts)
+
+    # 3. Correctifs en attente <-> CVE KEV (index de vulnérabilités du site, s'il existe).
+    if p["kev_requete"]:
+        try:
+            kev = graylog.terms(p["kev_requete"], [p["kev_champ_machines"], p["kev_champ_cve"], p["kev_champ_produit"]],
+                                seconds=7 * 86400, limit=2000)
+        except RuntimeError as err:
+            kev = []
+            stats["kev"] = "indisponible (" + str(err) + ")"
+        for row in kev:
+            machines, cve, produit = (str(row[0]), str(row[1]), str(row[2])) if len(row) >= 4 else ("", "", "")
+            for raw in re.split(r"[,;\s|]+", machines):
+                host = short_host(raw)
+                v = snap.get(host)
+                if not v:
+                    continue
+                pending = int(v.get("os_en_attente") or 0) + int(v.get("logiciels_en_attente") or 0)
+                fix = any(produit.lower() in s.lower() for s in v.get("logiciels") or []) if produit and produit != "None" else False
+                once("correctif_kev", host, {
+                    "ninja_cle": cve, "ninja_kev_cve": cve, "ninja_kev_produit": produit,
+                    "ninja_patches_en_attente": pending, "ninja_kev_correctif_disponible": fix,
+                    "ninja_explication": f"{cve} (KEV, {produit}) sur {host} : {pending} correctif(s) en attente "
+                                         "dans NinjaOne" + (" dont un pour ce produit" if fix else "") + "."},
+                     f"NinjaOne : {host} exposé à {cve} (KEV), {pending} correctif(s) en attente")
+
+    # 4. Antivirus NinjaOne <-> EDR reçu par le SIEM.
+    for host, v in managed.items():
+        for av in v.get("av") or []:
+            if av.get("degrade"):
+                once("av_degrade", host, {"ninja_cle": av.get("produit"), "ninja_av_product": av.get("produit"),
+                                          "ninja_av_state": av.get("etat"), "ninja_av_definition_status": av.get("definitions"),
+                                          "ninja_explication": f"NinjaOne signale {av.get('produit')} en état "
+                                                               f"{av.get('etat')} / définitions {av.get('definitions')}."},
+                     f"NinjaOne : antivirus dégradé sur {host}")
+    if p["edr"]:
+        edr_hosts = set()
+        for spec in p["edr"]:
+            try:
+                for row in graylog.terms(spec["query"], [spec["field"]], seconds=int(p["edr_jours"]) * 86400):
+                    edr_hosts.add(short_host(row[0]))
+            except (RuntimeError, KeyError) as err:
+                stats["edr"] = "indisponible (" + str(err) + ")"
+        for host, v in managed.items():
+            days = v.get("ninja_jours_sans_contact")
+            if host not in edr_hosts and days is not None and days <= int(p["edr_jours"]):
+                produits = ", ".join(str(a.get("produit")) for a in v.get("av") or []) or "aucun"
+                once("sans_edr", host, {"ninja_av_product": produits,
+                                        "ninja_explication": f"Appareil actif dans NinjaOne sans aucun événement EDR "
+                                                            f"reçu depuis {p['edr_jours']} j (antivirus vu par NinjaOne : {produits})."},
+                     f"NinjaOne : {host} sans remontée EDR")
+    return stats
+
+
+# ----------------------------------------------------------------------------- provisionnement Graylog
+class GraylogAdmin(GraylogReader):
+    pass
+
+
+def provision(cfg, token, apply=False, out=print):
+    """Index set + stream du module, par nom ; IDs créés enregistrés pour le retrait."""
+    gl = GraylogAdmin(cfg["graylog_api"], token, cfg["graylog_ca"])
+    sets = gl.call("GET", "/system/indices/index_sets?limit=500")["index_sets"]
+    streams = gl.call("GET", "/streams")["streams"]
+    inputs = gl.call("GET", "/system/inputs")["inputs"]
+    port = urllib.parse.urlsplit(cfg["gelf_url"]).port or 12201
+    plan = {"index_set": None, "stream": None, "entree_gelf": None, "actions": []}
+    found_set = [s for s in sets if s.get("index_prefix") == INDEX_PREFIX]
+    found_stream = [s for s in streams if s.get("title") == STREAM_TITLE]
+    found_input = [i for i in inputs if "gelf" in i.get("type", "").lower() and i.get("attributes", {}).get("port") == port]
+    plan["entree_gelf"] = found_input[0]["id"] if found_input else None
+    if not found_input:
+        plan["actions"].append(f"ATTENTION : aucune entrée GELF sur le port {port} ; créer l'entrée GELF interne du socle "
+                               "(omni-site-detections) ou renseigner gelf_url")
+    plan["index_set"] = found_set[0]["id"] if found_set else None
+    plan["stream"] = found_stream[0]["id"] if found_stream else None
+    if not found_set:
+        plan["actions"].append(f"créer l'index set {INDEX_PREFIX} (rotation quotidienne, {cfg['retention_indices']} indices)")
+    if not found_stream:
+        plan["actions"].append(f"créer le stream « {STREAM_TITLE} » (event_source = ninjaone, retiré du flux par défaut)")
+    if not apply or not plan["actions"] or (plan["index_set"] and plan["stream"]):
+        out(json.dumps(dict(plan, mode="appliqué" if apply else "simulation"), ensure_ascii=False, indent=1))
+        return plan
+    created = load_json(STATE_DIR / "objets-graylog.json", {})
+    if not plan["index_set"]:
+        body = {"title": STREAM_TITLE, "description": "Module ninjaone (API NinjaOne en lecture)",
+                "index_prefix": INDEX_PREFIX, "shards": 1, "replicas": 0,
+                "rotation_strategy_class": "org.graylog2.indexer.rotation.strategies.TimeBasedRotationStrategy",
+                "rotation_strategy": {"type": "org.graylog2.indexer.rotation.strategies.TimeBasedRotationStrategyConfig",
+                                      "rotation_period": "P1D", "rotate_empty_index_set": False},
+                "retention_strategy_class": "org.graylog2.indexer.retention.strategies.DeletionRetentionStrategy",
+                "retention_strategy": {"type": "org.graylog2.indexer.retention.strategies.DeletionRetentionStrategyConfig",
+                                       "max_number_of_indices": int(cfg["retention_indices"])},
+                "index_analyzer": "standard", "index_optimization_max_num_segments": 1,
+                "index_optimization_disabled": False, "field_type_refresh_interval": 5000, "writable": True,
+                "creation_date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+        plan["index_set"] = gl.call("POST", "/system/indices/index_sets", body)["id"]
+        created["index_set"] = plan["index_set"]
+    if not plan["stream"]:
+        body = {"title": STREAM_TITLE, "description": "Module ninjaone : inventaire, alertes, activités, correctifs, "
+                "antivirus et corrélations NinjaOne", "index_set_id": plan["index_set"],
+                "remove_matches_from_default_stream": True, "matching_type": "AND",
+                "rules": [{"field": "event_source", "type": 1, "value": MODULE, "inverted": False,
+                           "description": "messages du module ninjaone"}]}
+        plan["stream"] = gl.call("POST", "/streams", body)["stream_id"]
+        gl.call("POST", f"/streams/{plan['stream']}/resume")
+        created["stream"] = plan["stream"]
+    created["date"] = iso(time.time())
+    write_atomic(STATE_DIR / "objets-graylog.json", json.dumps(created, indent=1), 0o600)
+    out(json.dumps(dict(plan, mode="appliqué", objets_crees=created), ensure_ascii=False, indent=1))
+    return plan
+
+
+def unprovision(cfg, token, apply=False, out=print):
+    created = load_json(STATE_DIR / "objets-graylog.json", {})
+    steps = []
+    if created.get("stream"):
+        steps.append(("DELETE", f"/streams/{created['stream']}"))
+    if created.get("index_set"):
+        steps.append(("DELETE", f"/system/indices/index_sets/{created['index_set']}?delete_indices=false"))
+    if not apply:
+        out(json.dumps({"mode": "simulation", "suppressions_par_id": steps, "index": "conservés"}, ensure_ascii=False))
+        return steps
+    gl = GraylogAdmin(cfg["graylog_api"], token, cfg["graylog_ca"])
+    for method, path in steps:
+        gl.call(method, path)
+    write_atomic(STATE_DIR / "objets-graylog.json", json.dumps({"retire": iso(time.time())}), 0o600)
+    out(json.dumps({"mode": "appliqué", "supprimes": steps, "index": "conservés"}, ensure_ascii=False))
+    return steps
+
+
+# ----------------------------------------------------------------------------- simulation de Graylog
+class SampleGraylog:
+    def __init__(self, doc):
+        self.doc = doc.get("graylog", {})
+
+    def terms(self, query, fields, seconds=None, start=None, end=None, limit=5000):
+        for key, rows in self.doc.items():
+            if key in query:
+                return rows
+        return []
+
+
+def find_examples(path=None):
+    if path:
+        return Path(path)
+    for root in REPO_CANDIDATES:
+        for rel in EXEMPLES:
+            if root and Path(root, rel).is_file():
+                return Path(root, rel)
+    raise FileNotFoundError("exemples-api.json introuvable (option --exemples)")
+
+
+# ----------------------------------------------------------------------------- point d'entrée
+def run(argv=None, *, ninja=None, graylog=None, gelf_opener=None, now=None):
+    ap = argparse.ArgumentParser(description="Module NinjaOne (API v2 en lecture seule)")
+    ap.add_argument("commande", nargs="?", default="collecter",
+                    choices=["collecter", "correler", "provisionner", "retirer", "etat"])
+    ap.add_argument("--simuler", action="store_true", help="réponses d'exemple, aucun appel réseau ni écriture")
+    ap.add_argument("--exemples", help="fichier de réponses d'exemple (défaut : integrations/ninjaone/exemples-api.json)")
+    ap.add_argument("--site-config", default=SITE_CONFIG)
+    ap.add_argument("--appliquer", action="store_true", help="provisionner/retirer : effectuer les changements")
+    ap.add_argument("--jeton-fichier", help="provisionner/retirer : fichier 0600 d'un jeton Graylog administrateur")
+    args = ap.parse_args(argv)
+    now = now or time.time()
+    cfg = Config(args.site_config)
+
+    if args.commande == "etat":
+        print(json.dumps({k: v for k, v in load_json(STATE_DIR / "etat.json", {}).items() if k != "instantane"},
+                         ensure_ascii=False, indent=1))
+        return 0
+    if not args.simuler and not cfg.active:
+        print("[ninjaone] module inactif sur ce site (site.modules) -> rien à faire.")
+        return 0
+    if args.commande in ("provisionner", "retirer"):
+        token_path = Path(args.jeton_fichier) if args.jeton_fichier else Path(cfg.secret_paths["graylog"])
+        if not token_path.is_file() or token_path.stat().st_mode & 0o077:
+            print("[ninjaone] jeton Graylog absent ou droits trop ouverts (0600 attendu) : " + str(token_path))
+            return 2
+        jeton_admin = token_path.read_text(encoding="utf-8").strip()
+        fn = provision if args.commande == "provisionner" else unprovision
+        fn(cfg, jeton_admin, apply=args.appliquer)
+        return 0
+
+    sample = None
+    if args.simuler:
+        sample = json.loads(find_examples(args.exemples).read_text(encoding="utf-8"))
+        cfg.params.update(sample.get("parameters") or {})
+    gelf = Gelf(cfg["gelf_url"], simulate=args.simuler, opener=gelf_opener)
+    state = {} if args.simuler else load_json(STATE_DIR / "etat.json", {})
+    started = time.time()
+    try:
+        if args.commande == "collecter":
+            if ninja is None:
+                if sample is not None:
+                    ninja = SampleNinja(sample, now)
+                else:
+                    if not cfg["instance"]:
+                        print("[ninjaone] paramètre instance non configuré -> rien à faire.")
+                        return 0
+                    creds = ninja_credentials(cfg)
+                    if not creds:
+                        print("[ninjaone] secret api non configuré -> rien à faire.")
+                        return 0
+                    ninja = NinjaClient(cfg["instance"], *creds, pause_ms=int(cfg["pause_ms"]))
+            stats, lookup_rows, recent = collect(cfg, ninja, gelf, state, now)
+            if not args.simuler:
+                write_lookups(state, lookup_rows)
+                write_atomic(STATE_DIR / "activites-recentes.json", json.dumps(recent), 0o600)
+        else:
+            if not args.simuler and not cfg["correlation_enabled"]:
+                print("[ninjaone] corrélations désactivées (correlation_enabled=false) -> rien à faire.")
+                return 0
+            if graylog is None:
+                if sample is not None:
+                    graylog = SampleGraylog(sample)
+                    sn = SampleNinja(sample, now)
+                    collect(cfg, sn, _Mute(), state, now)
+                    state["_activites_simulees"] = [
+                        {"host_name": short_host(a.get("host")), "ts": now + a.get("delta", -600), "id": a.get("id"),
+                         "categorie": a.get("categorie"), "nom": a.get("nom"), "utilisateur": a.get("utilisateur")}
+                        for a in sample.get("activites_recentes", [])]
+                else:
+                    token = cfg.secret("graylog")
+                    if not token:
+                        print("[ninjaone] secret graylog non configuré -> corrélations impossibles.")
+                        return 0
+                    graylog = GraylogReader(cfg["graylog_api"], token, cfg["graylog_ca"])
+            stats = correlate(cfg, graylog, gelf, state, now)
+        status, error = "ok", ""
+    except Exception as err:  # noqa: BLE001 - le passage est tracé puis signalé par le code retour
+        stats, status, error = {}, "erreur", f"{type(err).__name__}: {err}"
+        log("échec :", error)
+    gelf.emit("ninjaone", f"NinjaOne {args.commande} : {status}", {
+        "ninja_record_type": "collecte", "ninja_commande": args.commande, "ninja_statut": status,
+        "ninja_erreur": error, "ninja_duree_s": round(time.time() - started, 1),
+        "ninja_compteurs": stats, "ninja_appels_api": getattr(ninja, "calls", None), "ninja_gelf_erreurs": gelf.errors})
+    if not args.simuler:
+        state.pop("_activites_simulees", None)
+        state["dernier_" + args.commande] = {"date": iso(now), "statut": status, "compteurs": stats}
+        write_atomic(STATE_DIR / "etat.json", json.dumps(state, ensure_ascii=False), 0o600)
+    log(f"{args.commande} {status} {json.dumps(stats, ensure_ascii=False)}")
+    return 0 if status == "ok" else 1
+
+
+class _Mute:
+    simulate = True
+    errors = 0
+
+    def emit(self, *a, **k):
+        pass
+
+
+if __name__ == "__main__":
+    sys.exit(run())

@@ -47,9 +47,14 @@ import sys
 import time
 import urllib.request
 
+# Dépôt : ../deploye/lib/omni-siem ; production : /usr/local/lib/omni-siem.
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "deploye", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402  paramètres du site (00-vars.env, server.conf, fstab)
+
 REPO = "/opt/omni-siem/repository"
 GELF_URL = "http://127.0.0.1:12201/gelf"
-SIEM = "bx-it-graylog-vm"
+SIEM = omni_site.siem_hostname()  # champ host des GELF : SIEM_HOSTNAME
 STATE_FILE = "/var/lib/omni-version-watch/state.json"
 
 # Paquets de la stack couplee, ceux-la memes qui sont geles (apt-mark hold).
@@ -76,9 +81,9 @@ def _bash_vars(keys):
 
 
 _BV = _bash_vars(["SIEM_FQDN", "GRAYLOG_ADMIN_PASS", "API_CA"])
-GL_HOST = _BV.get("SIEM_FQDN") or "bx-it-graylog-vm.omnitech.security"
-GL_API = f"https://{GL_HOST}:9000/api"
-GL_CA = _BV.get("API_CA") or "/etc/graylog/certs/omnitech-rootca.crt"
+_API = omni_site.graylog_api()  # GRAYLOG_API_URL, sinon schéma de server.conf
+GL_API = _API.url
+GL_CA = _BV.get("API_CA") or _API.ca
 GL_PASS = _BV.get("GRAYLOG_ADMIN_PASS", "")
 
 

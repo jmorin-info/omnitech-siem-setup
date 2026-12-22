@@ -1,0 +1,80 @@
+{
+  "_lisez_moi": "Réponses FICTIVES de l'API NinjaOne v2 (forme : https://app.ninjarmm.com/apidocs/NinjaRMM-API-v2.json) pour omni-ninjaone-fetch --simuler et les tests. Horodatages négatifs = secondes avant maintenant. La clé graylog simule les agrégations du SIEM (sous-chaîne de la requête -> lignes [valeur..., compte]).",
+  "parameters": {"instance": "eu.ninjarmm.com", "edr": [{"query": "event_source:edr_exemple", "field": "edr_hote"}]},
+  "/v2/organizations": [
+    {"id": 1, "name": "Organisation exemple", "nodeApprovalMode": "AUTOMATIC"}
+  ],
+  "/v2/devices-detailed": [
+    {"id": 101, "organizationId": 1, "locationId": 1, "nodeClass": "WINDOWS_SERVER", "approvalStatus": "APPROVED",
+     "offline": false, "displayName": "SRV-EXEMPLE01", "systemName": "SRV-EXEMPLE01", "dnsName": "srv-exemple01.exemple.test",
+     "lastContact": -120, "lastUpdate": -120, "os": {"name": "Windows Server 2022 Standard"}},
+    {"id": 102, "organizationId": 1, "locationId": 1, "nodeClass": "WINDOWS_WORKSTATION", "approvalStatus": "APPROVED",
+     "offline": true, "displayName": "Poste exemple 02", "systemName": "PC-EXEMPLE02", "dnsName": "pc-exemple02.exemple.test",
+     "lastContact": -1728000, "lastUpdate": -1728000, "os": {"name": "Windows 11 Professionnel"}},
+    {"id": 103, "organizationId": 1, "locationId": 1, "nodeClass": "WINDOWS_WORKSTATION", "approvalStatus": "APPROVED",
+     "offline": false, "displayName": "PC-EXEMPLE03", "systemName": "PC-EXEMPLE03", "dnsName": "pc-exemple03.exemple.test",
+     "lastContact": -300, "lastUpdate": -300},
+    {"id": 104, "organizationId": 1, "locationId": 1, "nodeClass": "CLOUD_MONITOR_TARGET", "approvalStatus": "APPROVED",
+     "offline": false, "displayName": "https://www.exemple.test", "lastContact": -60}
+  ],
+  "/v2/alerts": [
+    {"uid": "00000000-0000-4000-8000-000000000001", "deviceId": 101, "message": "Disque C: à 92 %",
+     "createTime": -3600, "updateTime": -1800, "sourceType": "CONDITION_AGENT_DISK_USAGE", "sourceName": "Espace disque",
+     "subject": "Espace disque faible"}
+  ],
+  "/v2/activities": [
+    {"id": 5001, "activityTime": -900, "deviceId": 101, "severity": "NONE", "priority": "NONE",
+     "activityType": "ACTION", "statusCode": "COMPLETED", "status": "Script terminé", "activityResult": "SUCCESS",
+     "sourceName": "Exemple - Inventaire logiciels", "subject": "", "userId": 7, "message": "Script exécuté",
+     "data": {"message": {"params": {"appUserName": "technicien.exemple"}}}},
+    {"id": 5002, "activityTime": -600, "deviceId": 103, "severity": "NONE", "priority": "NONE",
+     "activityType": "SOFTWARE_PATCH_MANAGEMENT", "statusCode": "SOFTWARE_PATCH_MANAGEMENT_INSTALLED",
+     "status": "Correctif installé", "activityResult": "SUCCESS", "sourceName": "Navigateur exemple 1.2.3"},
+    {"id": 5003, "activityTime": -300, "deviceId": 102, "activityType": "SYSTEM", "statusCode": "NODE_UPDATED",
+     "status": "Appareil mis à jour"},
+    {"id": 5004, "activityTime": -200, "activityType": "SYSTEM", "statusCode": "SCRIPT_UPDATED",
+     "status": "Script modifié", "sourceName": "Exemple - Inventaire logiciels", "userId": 7}
+  ],
+  "/v2/queries/os-patches": [
+    {"id": "00000000-0000-4000-8000-0000000000a1", "name": "Mise à jour cumulative exemple", "severity": "CRITICAL",
+     "status": "MANUAL", "type": "SECURITY_UPDATES", "deviceId": 101, "timestamp": -3600, "kbNumber": "KB0000001"},
+    {"id": "00000000-0000-4000-8000-0000000000a2", "name": "Mise à jour cumulative exemple", "severity": "CRITICAL",
+     "status": "FAILED", "type": "SECURITY_UPDATES", "deviceId": 103, "timestamp": -3600, "kbNumber": "KB0000001"}
+  ],
+  "/v2/queries/software-patches": [
+    {"id": "00000000-0000-4000-8000-0000000000b1", "productIdentifier": "00000000-0000-4000-8000-0000000000c1",
+     "title": "Lecteur PDF exemple 24.1", "impact": "CRITICAL", "status": "PENDING", "type": "PATCH", "deviceId": 101,
+     "timestamp": -3600}
+  ],
+  "/v2/queries/antivirus-status": [
+    {"productName": "Antivirus exemple", "productState": "ON", "definitionStatus": "UP_TO_DATE", "version": "1.0",
+     "deviceId": 101, "timestamp": -3600},
+    {"productName": "Antivirus exemple", "productState": "OFF", "definitionStatus": "OUT_OF_DATE", "version": "1.0",
+     "deviceId": 103, "timestamp": -3600}
+  ],
+  "/v2/queries/antivirus-threats": [
+    {"name": "EICAR-Test-File", "productCode": "exemple", "status": "QUARANTINED", "type": "VIRUS", "threatId": 9001,
+     "category": "test", "level": "LOW", "detectionSource": "ON_ACCESS", "deviceId": 103, "timestamp": -1200}
+  ],
+  "/v2/queries/device-health": [
+    {"deviceId": 101, "healthStatus": "NEEDS_ATTENTION", "pendingOSPatchesCount": 1, "failedOSPatchesCount": 0,
+     "pendingSoftwarePatchesCount": 1, "activeThreatsCount": 0, "criticalVulnerabilityCount": 2,
+     "highVulnerabilityCount": 0, "avInstallStatus": "INSTALLED"}
+  ],
+  "/v2/queries/os-patch-installs": [
+    {"id": "00000000-0000-4000-8000-0000000000d1", "name": "Définitions exemple", "severity": "OPTIONAL",
+     "status": "INSTALLED", "type": "DEFINITION_UPDATES", "installedAt": -1000, "deviceId": 103, "timestamp": -1000,
+     "kbNumber": "KB0000002"}
+  ],
+  "/v2/queries/software-patch-installs": [],
+  "activites_recentes": [
+    {"host": "SRV-EXEMPLE01", "delta": -900, "id": 5001, "categorie": "script", "nom": "Exemple - Inventaire logiciels",
+     "utilisateur": "technicien.exemple"}
+  ],
+  "graylog": {
+    "winlogbeat_winlog_event_id": [["1", 3], ["7045", 1]],
+    "vuln_type:kev": [["srv-exemple01, pc-exemple03", "CVE-0000-00001", "Lecteur PDF exemple", 2]],
+    "edr_exemple": [["SRV-EXEMPLE01", 40]],
+    "event_source:(": [["SRV-EXEMPLE01", 1200], ["pc-exemple03.exemple.test", 300], ["SRV-INCONNU09", 50]]
+  }
+}

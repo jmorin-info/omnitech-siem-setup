@@ -94,7 +94,7 @@ echo "==> [6/8] Transparent Huge Pages policy (${THP_MODE:-preserve})"
 # MongoDB8 recommends THP enabled; OpenSearch shares the same host. This global
 # policy is explicit rather than silently applying the old MongoDB7 recommendation.
 case "${THP_MODE:-preserve}" in
-  preserve) echo "    Existing THP settings retained (see docs/INSTALLATION.md)." ;;
+  preserve) echo "    Existing THP settings retained (see docs/installation.md)." ;;
   enable|disable)
     THP_VALUE=always; THP_DEFRAG=defer+madvise
     [[ "$THP_MODE" == disable ]] && { THP_VALUE=never; THP_DEFRAG=never; }

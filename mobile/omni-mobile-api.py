@@ -178,6 +178,29 @@ def os_search(index: str, body: dict) -> dict:
     if result.get("error") or result.get("timed_out") or not isinstance(shards, dict) or shards.get("failed", 0):
         raise SearchBackendError(502)
     aggregations = body.get("aggs") or body.get("aggregations")
+    # Optional product integrations may have no index at all on a site. Treat
+    # only a fully empty, zero-shard response as an empty aggregation result;
+    # partial responses, shard failures and errors remain unavailable.
+    optional_indices = {"omni-aruba*", "omni-linux*", "omni-fortiems*"}
+    if (index in optional_indices and shards.get("total") == 0
+            and shards.get("successful") == 0 and shards.get("failed") == 0
+            and count == 0 and hits.get("hits") == [] and aggregations
+            and "aggregations" not in result):
+        def empty_aggregation(spec):
+            if "terms" in spec:
+                return {"buckets": [], "doc_count_error_upper_bound": 0, "sum_other_doc_count": 0}
+            if "cardinality" in spec:
+                return {"value": 0}
+            if "filter" in spec:
+                children = spec.get("aggs") or spec.get("aggregations") or {}
+                return {"doc_count": 0, **{key: empty_aggregation(value) for key, value in children.items()}}
+            if any(kind in spec for kind in ("max", "min", "avg")):
+                return {"value": None}
+            if "sum" in spec or "value_count" in spec:
+                return {"value": 0}
+            raise SearchBackendError(502)
+
+        result["aggregations"] = {key: empty_aggregation(value) for key, value in aggregations.items()}
     if aggregations and (not isinstance(result.get("aggregations"), dict)
                          or not set(aggregations).issubset(result["aggregations"])):
         raise SearchBackendError(502)
@@ -260,11 +283,60 @@ def verify_session(tok: str) -> str | None:
         raw = base64.urlsafe_b64decode(tok.encode()).decode()
         user, exp, sig = raw.rsplit("|", 2)
         good = hmac.new(SECRET, f"{user}|{exp}".encode(), hashlib.sha256).hexdigest()
-        if hmac.compare_digest(sig, good) and int(exp) > time.time():
+        if hmac.compare_digest(sig, good) and int(exp) > time.time() and sig not in _REVOKED:
             return user
     except Exception:
         pass
     return None
+
+
+# Déconnexion : le jeton est sans état, il resterait valable jusqu'à son expiration (12 h) ;
+# sa signature est donc mise en liste de révocation (fichier, pour survivre à un redémarrage).
+REVOKED_FILE = _setting("MOBILE_REVOKED_FILE", os.path.join(os.path.dirname(SUBS_FILE) or "/var/lib/omni-mobile",
+                                                            "revoked-sessions.json"))
+_REVOKED: dict = {}
+_REVOKED_LOCK = threading.Lock()
+
+
+def _revoked_prune(now=None):
+    now = now or time.time()
+    for k in [k for k, exp in _REVOKED.items() if exp <= now]:
+        _REVOKED.pop(k, None)
+
+
+def _revoked_load():
+    try:
+        with open(REVOKED_FILE) as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            _REVOKED.update({str(k): float(v) for k, v in data.items() if isinstance(v, (int, float))})
+    except (OSError, ValueError):
+        pass
+    _revoked_prune()
+
+
+def revoke_session(tok: str) -> bool:
+    try:
+        raw = base64.urlsafe_b64decode((tok or "").encode()).decode()
+        user, exp, sig = raw.rsplit("|", 2)
+        good = hmac.new(SECRET, f"{user}|{exp}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, good):
+            return False
+        with _REVOKED_LOCK:
+            _REVOKED[sig] = float(exp)
+            _revoked_prune()
+            os.makedirs(os.path.dirname(REVOKED_FILE) or ".", exist_ok=True)
+            tmp = REVOKED_FILE + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(_REVOKED, fh)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, REVOKED_FILE)
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+_revoked_load()
 
 
 def graylog_login(user: str, pwd: str) -> bool:
@@ -297,6 +369,139 @@ def save_subs(subs: list) -> None:
     with open(tmp, "w") as fh:
         json.dump(subs, fh)
     os.replace(tmp, SUBS_FILE)
+
+
+# ------------------------------------------------------- capacités du site (socle)
+# Catalogue du dépôt (integrations/sources.json) + configuration du site (clé « site » de
+# /etc/omni-siem/integrations.json) : la console masque les pages des sources absentes et
+# signale les données non configurées au lieu d'afficher un faux zéro. Sans clé « site »
+# (ou catalogue illisible), tout reste visible : comportement historique.
+SITE_CONFIG_FILE = _setting("SOC_SITE_CONFIG", "/etc/omni-siem/integrations.json")
+_SITE_CACHE = {"key": None, "data": None}
+_SITE_LOCK = threading.Lock()
+
+
+def _socle_module():
+    for root in (os.path.dirname(os.path.dirname(os.path.realpath(__file__))), OMNI_REPO_DIR):
+        if os.path.isfile(os.path.join(root, "omni_integrations", "socle.py")):
+            if root not in sys.path:
+                sys.path.insert(0, root)
+            import importlib
+            return importlib.import_module("omni_integrations.socle")
+    raise FileNotFoundError("omni_integrations/socle.py")
+
+
+def site_profile():
+    with _SITE_LOCK:
+        try:
+            socle = _socle_module()
+            mtime = os.path.getmtime(SITE_CONFIG_FILE) if os.path.exists(SITE_CONFIG_FILE) else 0
+            key = (SITE_CONFIG_FILE, mtime, os.path.getmtime(socle.SOURCES_FILE))
+            if _SITE_CACHE["key"] == key:
+                return _SITE_CACHE["data"]
+            capabilities = socle.load_capabilities()
+            data = {"caps": capabilities, "profile": socle.load_site_profile(SITE_CONFIG_FILE, capabilities), "error": None}
+        except Exception as exc:   # configuration invalide : historique, erreur affichée dans /m/api/site
+            key, data = None, {"caps": None, "profile": None, "error": f"configuration du site illisible ({type(exc).__name__})"}
+        _SITE_CACHE.update(key=key, data=data)
+        return data
+
+
+def site_enabled(*capabilities):
+    profile = site_profile()["profile"]
+    return profile is None or profile["legacy"] or bool(set(capabilities) & profile["enabled"])
+
+
+def _alerts_seen(days=30):
+    """Des événements d'alerte Graylog existent-ils ? (une définition ajoutée sans mise à jour du site)"""
+    try:
+        res = os_search("gl-events*", {"size": 0, "track_total_hits": True,
+                                       "query": {"range": {"timestamp": {"gte": f"now-{int(days)}d"}}}})
+        return res["hits"]["total"]["value"] > 0
+    except SearchBackendError:
+        return False
+
+
+def get_site():
+    data = site_profile()
+    caps, profile = data["caps"] or {}, data["profile"]
+    detections = site_enabled("detections") or _alerts_seen()
+    pages = {}
+    for page, spec in caps.get("console_pages", {}).items():
+        visible = not spec.get("requires_any") or site_enabled(*spec["requires_any"])
+        needs = spec.get("notice_unless_any", [])
+        configured = site_enabled(*needs) or ("detections" in needs and detections)
+        pages[page] = {"visible": visible, "notice": None if (not needs or configured) else spec.get("notice")}
+    location = (profile or {}).get("location") or None
+    return {"legacy": profile is None or profile["legacy"], "error": data["error"],
+            "sources": [{"id": key, "title": caps["sources"][key]["title"]} for key in (profile or {}).get("sources", [])],
+            "features": (profile or {}).get("features", []), "pages": pages,
+            "detections": {"configured": bool(detections)},
+            "kpis_unavailable": [k for k, needs in caps.get("kpis", {}).items() if not site_enabled(*needs)],
+            "location": location}
+
+
+def _site_expected_sources():
+    """Seuils de fraîcheur : SOC_EXPECTED_SOURCES, complété par les sources que le site active."""
+    expected = dict(EXPECTED_SOURCES)
+    data = site_profile()
+    if data["profile"] and not data["profile"]["legacy"]:
+        for key in data["profile"]["sources"]:
+            spec = data["caps"]["sources"][key]
+            for value in spec.get("event_source", []):
+                expected.setdefault(value, int(spec.get("expected_minutes", 1440)))
+    return expected
+
+
+def _graylog_input_states():
+    """Titre et état des entrées Graylog ({} si le jeton Graylog n'est pas configuré ou l'API injoignable).
+    Une entrée absente de /system/inputstates n'est démarrée sur aucun nœud : elle est arrêtée."""
+    try:
+        inputs = (_graylog("GET", "/system/inputs", timeout=8) or {}).get("inputs") or []
+        running = {((s.get("message_input") or {}).get("id") or s.get("id")): str(s.get("state") or "").upper()
+                   for s in ((_graylog("GET", "/system/inputstates", timeout=8) or {}).get("states") or [])}
+    except Exception:
+        return {}
+    out = {}
+    for i in inputs:
+        iid = i.get("id")
+        if iid:
+            st = running.get(iid, "")
+            out[iid] = {"title": str(i.get("title") or "")[:80],
+                        "state": "running" if st in ("RUNNING", "STARTING") else ("failed" if st == "FAILED" else "stopped")}
+    return out
+
+
+def get_inputs_collect():
+    """Toutes les données reçues, par entrée Graylog : volume, dernier message, émetteurs, champs.
+    Couvre aussi les messages non normalisés (sans event_source) et les entrées arrêtées."""
+    res = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-7d"}}},
+        "aggs": {"inp": {"terms": {"field": "gl2_source_input", "size": 40},
+                         "aggs": {"last": {"max": {"field": "timestamp"}},
+                                  "d1": {"filter": {"range": {"timestamp": {"gte": "now-24h"}}}},
+                                  "src": {"terms": {"field": "source", "size": 5}},
+                                  "es": {"terms": {"field": "event_source", "size": 4}},
+                                  "raw": {"filter": {"bool": {"must_not": [{"exists": {"field": "event_source"}}]}}},
+                                  "doc": {"top_hits": {"size": 1, "sort": [{"timestamp": {"order": "desc"}}]}}}}}})
+    labels = (site_profile()["profile"] or {}).get("inputs", {})
+    states = _graylog_input_states()
+    hidden = {"message", "full_message", "timestamp", "streams", "source"}
+    out = []
+    for b in res.get("aggregations", {}).get("inp", {}).get("buckets", []):
+        hit = ((((b.get("doc") or {}).get("hits") or {}).get("hits")) or [{}])[0].get("_source", {})
+        fields = sorted(k for k in hit if k not in hidden and not k.startswith("gl2_"))
+        st = states.get(b["key"], {})
+        out.append({"id": b["key"], "label": labels.get(b["key"], "") or st.get("title", ""),
+                    # running / stopped (arrêtée volontairement : pas une panne de collecte) / deleted / "" (inconnu)
+                    "state": st.get("state", "deleted" if states else ""),
+                    "n_7d": b["doc_count"],
+                    "n_24h": (b.get("d1") or {}).get("doc_count", 0),
+                    "last": (b.get("last") or {}).get("value_as_string"),
+                    "unnormalized_7d": (b.get("raw") or {}).get("doc_count", 0),
+                    "sources": [{"k": _rd(x["key"]), "n": x["doc_count"]} for x in b.get("src", {}).get("buckets", [])],
+                    "event_sources": [x["key"] for x in b.get("es", {}).get("buckets", [])],
+                    "fields": fields[:24], "fields_total": len(fields)})
+    return out
 
 
 # ----------------------------------------------------------------------- requêtes
@@ -538,13 +743,22 @@ def get_alerts(limit: int = 50) -> list:
     return out
 
 
-def get_incidents(limit: int = 30) -> list:
+def _split_list(value) -> list:
+    """Liste de textes à partir d'un champ qui est une liste ou une chaîne séparée par des virgules."""
+    items = value if isinstance(value, list) else re.split(r"[,;]", str(value or ""))
+    out = []
+    for item in items:
+        text = str(item).strip()
+        if text and text.lower() not in ("none", "null", "-") and text not in out:
+            out.append(text)
+    return out
+def get_incidents(limit: int = 30, days: int = 7) -> list:
     res = os_search("omni-*", {
         "size": limit, "sort": [{"timestamp": {"order": "desc"}}],
         "query": {"bool": {"must": [{"term": {"event_source": "xdr_incident"}}],
-                           "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
+                           "filter": [{"range": {"timestamp": {"gte": f"now-{int(days)}d"}}}]}},
         "_source": ["timestamp", "short_message", "full_message", "severity",
-                    "rule_id", "entities", "mitre", "remediation"],
+                    "rule_id", "entities", "mitre", "remediation", "signals", "tactic", "level"],
     })
     out = []
     for h in res.get("hits", {}).get("hits", []):
@@ -560,11 +774,17 @@ def get_incidents(limit: int = 30) -> list:
             # On scinde et pseudonymise CHAQUE entité pour peupler _RD_MAP par nom :
             # sinon _rd() traite le bloc entier et les hôtes/comptes restent en clair
             # dans la narrative (full_message) au passage _walk_redact. (fuite redaction)
-            "entities": ([_rd(e) for e in s["entities"]] if isinstance(s.get("entities"), list)
-                         else [_rd(e) for e in str(s.get("entities") or "").split(",") if e]),
+            # (« None » / « null » : valeur vide sérialisée par oms-xdr, jamais une entité)
+            "entities": [_rd(e) for e in (s["entities"] if isinstance(s.get("entities"), list)
+                                          else str(s.get("entities") or "").split(","))
+                         if e and str(e).strip().lower() not in ("none", "null", "-")],
             "mitre": s.get("mitre"),
             "narrative": s.get("full_message"),
             "remediation": s.get("remediation"),
+            # 21/12/2026 (refonte console) : signaux qui ont déclenché la règle, tactiques et niveau
+            "signals": _split_list(s.get("signals")),
+            "tactics": _split_list(s.get("tactic")),
+            "level": s.get("level"),
         })
     return out
 
@@ -576,37 +796,195 @@ def _count(query: dict) -> int:
 
 
 def get_kpis() -> dict:
+    caps = site_profile()["caps"] or {}
+    kpis = _kpis_raw()
+    # Fonction absente du site : null (« non configuré »), jamais un zéro mesuré.
+    for key, needs in caps.get("kpis", {}).items():
+        if key in kpis and not site_enabled(*needs):
+            kpis[key] = None
+    return kpis
+
+
+# Détection posée par un pipeline : alert_tag (historique) ou v5_tag (détections du socle par site).
+DETECTED = {"bool": {"minimum_should_match": 1, "should": [{"exists": {"field": "alert_tag"}},
+                                                          {"exists": {"field": "v5_tag"}}]}}
+
+
+def _count_many(queries):
+    """Comptages indépendants lancés en parallèle ; ordre conservé, première erreur propagée."""
+    if len(queries) < 2:
+        return [_count(q) for q in queries]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(queries)) as ex:
+        futures = [ex.submit(_count, q) for q in queries]
+        return [f.result() for f in futures]
+def _kpis_raw() -> dict:
     last24 = {"range": {"timestamp": {"gte": "now-24h"}}}
-    return {
-        "alertes_24h": _count({"bool": {"must": [{"exists": {"field": "alert_tag"}}], "filter": [last24]}}),
-        "incidents_critiques_7j": _count({"bool": {"must": [
+    names = ("alertes_24h", "correspondances_ti_24h", "incidents_critiques_7j", "hotes_risque_ueba", "kev_exposees")
+    queries = [
+        {"bool": {"must": [DETECTED], "filter": [last24]}},
+        {"bool": {"must": [{"exists": {"field": "ti_source"}}], "filter": [last24]}},
+        {"bool": {"must": [
             {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}],
-            "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}}),
-        "hotes_risque_ueba": _count({"bool": {"must": [{"term": {"event_source": "ueba_score"}},
-            {"range": {"ueba_score": {"gte": 80}}}], "filter": [last24]}}),
-        "kev_exposees": _count({"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [last24]}}),
-    }
+            "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
+        {"bool": {"must": [{"term": {"event_source": "ueba_score"}},
+            {"range": {"ueba_score": {"gte": 80}}}], "filter": [last24]}},
+        {"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [last24]}},
+    ]
+    return dict(zip(names, _count_many(queries)))
 
 
-def get_timeseries():
+# 21/12/2026 (refonte console, lot 6) : chaque chiffre de l'accueil dit ce qu'il compte.
+# `_kpis_raw` ci-dessus garde ses cinq compteurs de DOCUMENTS (rapport, application /m/, tests) ; les tuiles de l'accueil
+# lisent `get_overview_stats`, qui compte des OBJETS distincts (situations, entités, postes) avec leur période.
+TI_TAG = "threat_intel"                      # une seule définition du renseignement sur la menace : la balise alert_tag
+UEBA_THRESHOLD = 80
+OVERVIEW_SCOPES = ("all", "behavior", "ti")  # toutes les détections, comportement (hors renseignement), renseignement seul
+
+
+def _scope_clauses(scope):
+    """(must, must_not) restreignant une requête de détections à la portée demandée."""
+    ti = {"term": {"alert_tag": TI_TAG}}
+    if scope == "behavior":
+        return [], [ti]
+    if scope == "ti":
+        return [ti], []
+    return [], []
+
+
+def _search_many(bodies):
+    """Recherches indépendantes lancées en parallèle (comme _count_many) ; ordre conservé, première erreur propagée."""
+    if len(bodies) < 2:
+        return [os_search("omni-*", b) for b in bodies]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(bodies)) as ex:
+        futures = [ex.submit(os_search, "omni-*", b) for b in bodies]
+        return [f.result() for f in futures]
+
+
+def _overview_counts(gte="now-24h", lt=None):
+    """Objets distincts d'une fenêtre : détections (dont renseignement), entités UEBA >= seuil, postes KEV."""
+    rng = {"gte": gte}
+    if lt:
+        rng["lt"] = lt
+    window = {"range": {"timestamp": rng}}
+    det, ueba, kev = _search_many([
+        {"size": 0, "track_total_hits": True,
+         "query": {"bool": {"must": [DETECTED], "filter": [window]}},
+         "aggs": {"ti": {"filter": {"term": {"alert_tag": TI_TAG}}}}},
+        {"size": 0, "track_total_hits": True,
+         "query": {"bool": {"must": [{"term": {"event_source": "ueba_score"}},
+                                     {"range": {"ueba_score": {"gte": UEBA_THRESHOLD}}}], "filter": [window]}},
+         "aggs": {"e": {"cardinality": {"field": "ueba_entity"}}}},
+        {"size": 0, "track_total_hits": True,
+         "query": {"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [window]}},
+         "aggs": {"h": {"cardinality": {"field": "host"}}}}])
+
+    def total(res):
+        return res.get("hits", {}).get("total", {}).get("value", 0)
+
+    def agg(res, name, key="value"):
+        return int((res.get("aggregations", {}).get(name, {}) or {}).get(key, 0) or 0)
+    d_total, d_ti = total(det), agg(det, "ti", "doc_count")
+    return {"detections": d_total, "ti": d_ti, "behavior": max(0, d_total - d_ti),
+            "ueba_entities": agg(ueba, "e"), "ueba_documents": total(ueba),
+            "kev_hosts": agg(kev, "h"), "kev_findings": total(kev)}
+
+
+def _critical_situations(days=7):
+    """Situations critiques DISTINCTES : oms-xdr réémet un incident à chaque fenêtre tant que la situation dure,
+    donc plusieurs documents = une situation (même clé de regroupement que la file d'incidents)."""
+    incs = _case_incidents(CASE_MAX, days)
+    st = load_cases()
+    groups = {}
+    for inc in incs:
+        g = groups.setdefault(_case_key(inc), {"sev": 0, "open": False, "docs": 0})
+        g["docs"] += 1
+        g["sev"] = max(g["sev"], sev_rank(inc.get("severity")))
+        if (st.get(inc.get("id") or "", {}).get("status") or "new") not in ("closed", "resolved"):
+            g["open"] = True
+    crit = [g for g in groups.values() if g["sev"] >= 4]
+    return {"critical": len(crit), "critical_open": sum(1 for g in crit if g["open"]),
+            "documents": sum(g["docs"] for g in crit), "window_days": days, "truncated": len(incs) >= CASE_MAX}
+
+
+def get_overview_stats() -> dict:
+    caps = (site_profile()["caps"] or {}).get("kpis", {})
+
+    def on(key):
+        needs = caps.get(key)
+        return needs is None or site_enabled(*needs)
+    cur = _overview_counts("now-24h")
+    out = {"windows": {"detections_hours": 24, "ueba_hours": 24, "kev_hours": 24, "situations_days": 7},
+           "detections": {"total": cur["detections"], "behavior": cur["behavior"], "threat_intel": cur["ti"]},
+           "ti": {"matches": cur["ti"]} if on("correspondances_ti_24h") else None,
+           "ueba": ({"entities": cur["ueba_entities"], "documents": cur["ueba_documents"], "threshold": UEBA_THRESHOLD}
+                    if on("hotes_risque_ueba") else None),
+           "kev": ({"hosts": cur["kev_hosts"], "findings": cur["kev_findings"]} if on("kev_exposees") else None),
+           "situations": None}
+    if on("incidents_critiques_7j"):
+        try:
+            out["situations"] = _critical_situations(7)
+        except SearchBackendError:
+            raise
+        except Exception:
+            out["situations"] = None
+    return out
+
+
+def _iso_utc(ms):
+    import datetime as _dt
+    try:
+        return _dt.datetime.fromtimestamp(int(ms) / 1000, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def get_timeseries(scope="all"):
+    """Détections par heure sur 24 h. Instants renvoyés en ISO 8601 avec Z (UTC) : le navigateur les convertit
+    à l'heure locale (l'ancien format sans fuseau était lu comme une heure locale, avec une heure de décalage)."""
+    must, must_not = _scope_clauses(scope if scope in OVERVIEW_SCOPES else "all")
     res = os_search("omni-*", {"size": 0,
-        "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}}],
+        "query": {"bool": {"must": [DETECTED] + must, "must_not": must_not,
                            "filter": [{"range": {"timestamp": {"gte": "now-24h"}}}]}},
         "aggs": {"h": {"date_histogram": {"field": "timestamp", "fixed_interval": "1h"}}}})
-    return [{"t": b.get("key_as_string"), "n": b.get("doc_count")}
+    return [{"t": _iso_utc(b.get("key")) or b.get("key_as_string"), "n": b.get("doc_count")}
             for b in res.get("aggregations", {}).get("h", {}).get("buckets", [])]
 
 
-def get_terms(field, gte="now-7d", size=8, tagged=True):
+def get_terms(field, gte="now-7d", size=8, tagged=True, scope="all"):
     # tagged=False : compte TOUTE l'activite (pas seulement les detections) -> rend les
     # sources benignes (aruba/linux/dns : ports/STP/CADownload) visibles dans top-sources.
-    must = [{"exists": {"field": "alert_tag"}}] if tagged else []
+    must = [DETECTED] if tagged else []
+    extra, must_not = _scope_clauses(scope if scope in OVERVIEW_SCOPES else "all") if tagged else ([], [])
     res = os_search("omni-*", {"size": 0,
-        "query": {"bool": {"must": must,
+        "query": {"bool": {"must": must + extra, "must_not": must_not,
                            "filter": [{"range": {"timestamp": {"gte": gte}}}]}},
         "aggs": {"t": {"terms": {"field": field, "size": size}}}})
     return [{"k": b.get("key"), "n": b.get("doc_count")}
             for b in res.get("aggregations", {}).get("t", {}).get("buckets", [])]
+
+
+def get_distinct(field, gte="now-7d", tagged=True, scope="all"):
+    """Nombre de valeurs distinctes (approché) : le « M » de « top N sur M »."""
+    must = [DETECTED] if tagged else []
+    extra, must_not = _scope_clauses(scope if scope in OVERVIEW_SCOPES else "all") if tagged else ([], [])
+    res = os_search("omni-*", {"size": 0,
+        "query": {"bool": {"must": must + extra, "must_not": must_not,
+                           "filter": [{"range": {"timestamp": {"gte": gte}}}]}},
+        "aggs": {"c": {"cardinality": {"field": field}}}})
+    return int(((res.get("aggregations", {}) or {}).get("c", {}) or {}).get("value", 0) or 0)
+
+
+def get_top_detections(scope="all", top=8, gte="now-7d"):
+    """Détections les plus fréquentes (balise alert_tag + balise du socle v5_tag, fusionnées) avec le nombre total
+    de détections distinctes : « top 8 sur M »."""
+    merged = {}
+    for row in get_terms("alert_tag", gte, 60, True, scope) + get_terms("v5_tag", gte, 60, True, scope):
+        merged[row["k"]] = merged.get(row["k"], 0) + row["n"]
+    ranked = sorted(merged.items(), key=lambda kv: -kv[1])
+    return {"data": [{"k": k, "n": n} for k, n in ranked[:top]], "total": len(ranked), "shown": min(top, len(ranked)),
+            "window_days": 7, "scope": scope}
 
 
 def get_attack_matrix():
@@ -620,16 +998,31 @@ def get_attack_matrix():
                     rows.append((r[1], r[2], r[3], r[4] if len(r) > 4 else ""))
     except Exception:
         pass
-    res = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-7d"}}},
-        "aggs": {"t": {"terms": {"field": "mitre_technique", "size": 300}}}})
+    # 21/12/2026 : la matrice compte les DÉTECTIONS (documents portant alert_tag ou v5_tag), la même définition que la
+    # page Détections vers laquelle chaque cellule renvoie (7 j) ; avant, tout document portant une technique était compté
+    # et une cellule pouvait annoncer plus que la liste ne montre. `last` = dernière occurrence de la technique.
+    res = os_search("omni-*", {"size": 0,
+        "query": {"bool": {"must": [DETECTED], "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
+        "aggs": {"t": {"terms": {"field": "mitre_technique", "size": 300}, "aggs": {"last": {"max": {"field": "timestamp"}}}},
+                 "v5": {"terms": {"field": "v5_mitre", "size": 300}, "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
     counts = {b.get("key"): b.get("doc_count") for b in res.get("aggregations", {}).get("t", {}).get("buckets", [])}
+    lasts = {b.get("key"): (b.get("last", {}) or {}).get("value") for b in res.get("aggregations", {}).get("t", {}).get("buckets", [])}
+    known = {r[0] for r in rows}
+    for b in res.get("aggregations", {}).get("v5", {}).get("buckets", []):
+        # Détections du socle (v5_mitre) : sous-technique comptée sur sa technique si elle n'est pas au référentiel.
+        tech = b.get("key") or ""
+        tech = tech if tech in known else tech.split(".")[0]
+        counts[tech] = counts.get(tech, 0) + b.get("doc_count", 0)
+        seen = (b.get("last", {}) or {}).get("value")
+        if seen and seen > (lasts.get(tech) or 0):
+            lasts[tech] = seen
     _SR = {"critique": 4, "critical": 4, "eleve": 3, "élevé": 3, "high": 3,
            "moyen": 2, "medium": 2, "faible": 1, "low": 1}
     tac = {}
     for tech, name, tactic, sev in rows:
         d = tac.setdefault(tactic, {})
         if tech not in d:
-            d[tech] = {"id": tech, "name": name, "count": counts.get(tech, 0), "sev": sev}
+            d[tech] = {"id": tech, "name": name, "count": counts.get(tech, 0), "sev": sev, "last": _iso_utc(lasts.get(tech))}
         elif _SR.get((sev or "").lower(), 0) > _SR.get((d[tech]["sev"] or "").lower(), 0):
             d[tech]["sev"] = sev          # technique mappée par N tags -> garder la sévérité MAX
     ORDER = ["Reconnaissance", "Resource Development", "Initial Access", "Execution", "Persistence",
@@ -702,7 +1095,9 @@ def save_cases(c):
 
 
 def get_cases():
-    incs = get_incidents(50)
+    import copy as _copy
+    # lecture OpenSearch partagée (cache 30 s) ; copie car les dossiers sont annotés ci-dessous
+    incs = _copy.deepcopy(_case_incidents(50, 7))
     st = load_cases()
     for i in incs:
         c = st.get(i.get("id") or "", {})
@@ -715,49 +1110,269 @@ def get_cases():
     return incs
 
 
+CASE_ACTIONS = ("status", "assign", "disposition", "note", "take")
+CASE_BULK_MAX = 500
+_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
+
+
+def _case_apply(c, act, val, who, note, now_local, now_tz):
+    """Applique une action à un dossier (dictionnaire de cases.json). Renvoie les actions historisées."""
+    logged = []
+    if act == "status":
+        c["status"] = val if val in ("new", "in_progress", "closed") else "new"
+        logged.append("status")
+    elif act == "assign":
+        c["assignée"] = str(val)[:120]
+        logged.append("assign")
+    elif act == "take":
+        # Prise en charge : assigné à l'analyste et passé « en cours » (sauf dossier déjà clos).
+        c["assignée"] = str(who or "?")[:120]
+        logged.append("assign")
+        if c.get("status") != "closed":
+            c["status"] = "in_progress"
+            logged.append("status")
+    elif act == "disposition":
+        # Qualification analyste -> label du modèle ML de réduction de FP (oms-ml).
+        if val in ("true_positive", "false_positive"):
+            c["disposition"] = val
+            c["disposition_by"] = who or "?"
+            if c.get("status") != "closed":
+                c["status"] = "closed"
+        else:
+            c.pop("disposition", None)
+        logged.append("disposition")
+    text = str(val if act == "note" else (note or "")).strip()
+    if text:
+        c.setdefault("notes", []).append({"by": who or "?", "ts": now_local, "text": text[:1000]})
+    # Indicateurs SOC (MTTR) : historique daté (avec décalage horaire) des changements de statut,
+    # d'assignation et de qualification, et horodatage de la dernière clôture. Ajout seul.
+    for a in logged:
+        value = {"status": c.get("status", ""), "assign": c.get("assignée", ""),
+                 "disposition": c.get("disposition", "")}[a]
+        c.setdefault("history", []).append({"ts": now_tz, "by": who or "?", "action": a, "value": value})
+    if logged:
+        del c["history"][:-50]
+        if c.get("status") == "closed":
+            c.setdefault("closed_ts", now_tz)
+        else:
+            c.pop("closed_ts", None)
+    return logged
+
+
 def update_case(b, who):
-    cid = b.get("id")
-    if not cid:
-        return {"ok": False}
+    """Suivi d'un incident (« id ») ou d'un groupe d'incidents (« ids », 500 au plus) en une seule
+    écriture. Actions : status, assign, take (prise en charge), disposition, note ; « note »
+    facultative jointe à toute action (motif d'une qualification)."""
     import datetime as _dt
+    ids = b.get("ids")
+    if ids is not None:
+        if not isinstance(ids, list) or not ids or len(ids) > CASE_BULK_MAX:
+            return {"ok": False, "error": f"liste d'incidents attendue (1 à {CASE_BULK_MAX})"}
+        ids = list(dict.fromkeys(str(i) for i in ids if isinstance(i, str) and _CASE_ID_RE.match(i)))
+    else:
+        cid = b.get("id")
+        ids = [str(cid)] if cid and isinstance(cid, str) and _CASE_ID_RE.match(cid) else []
+    if not ids:
+        return {"ok": False}
     act = b.get("action"); val = b.get("value", "")
+    if act not in CASE_ACTIONS:
+        return {"ok": False, "error": "action inconnue"}
+    note = b.get("note") if isinstance(b.get("note"), str) else ""
+    now_local = _dt.datetime.now().isoformat(timespec="seconds")
+    now_tz = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
     with _CASES_LOCK:                       # verrou : cycle lecture-modif-ecriture atomique
         st = load_cases()
-        c = st.setdefault(cid, {"status": "new", "assignée": "", "notes": []})
-        if act == "status":
-            c["status"] = val if val in ("new", "in_progress", "closed") else "new"
-        elif act == "assign":
-            c["assignée"] = str(val)[:120]
-        elif act == "disposition":
-            # Qualification analyste -> label du modèle ML de réduction de FP (oms-ml).
-            if val in ("true_positive", "false_positive"):
-                c["disposition"] = val
-                c["disposition_by"] = who or "?"
-                if c.get("status") != "closed":
-                    c["status"] = "closed"
-            else:
-                c.pop("disposition", None)
-        elif act == "note":
-            txt = str(val).strip()
-            if txt:
-                c.setdefault("notes", []).append(
-                    {"by": who or "?", "ts": _dt.datetime.now().isoformat(timespec="seconds"), "text": txt[:1000]})
-        # Indicateurs SOC (MTTR) : historique daté (avec décalage horaire) des changements de statut,
-        # d'assignation et de qualification, et horodatage de la dernière clôture. Ajout seul.
-        if act in ("status", "assign", "disposition"):
-            now = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
-            value = {"status": c.get("status", ""), "assign": c.get("assignée", ""),
-                     "disposition": c.get("disposition", "")}[act]
-            c.setdefault("history", []).append({"ts": now, "by": who or "?", "action": act, "value": value})
-            del c["history"][:-50]
-            if c.get("status") == "closed":
-                c.setdefault("closed_ts", now)
-            else:
-                c.pop("closed_ts", None)
+        c = {}
+        for cid in ids:
+            c = st.setdefault(cid, {"status": "new", "assignée": "", "notes": []})
+            _case_apply(c, act, val, who, note, now_local, now_tz)
         save_cases(st)
-    return {"ok": True, "case": c}
+    return {"ok": True, "case": c, "updated": len(ids)}
 
 
+# --- File d'incidents regroupée : un groupe = même règle de corrélation + mêmes entités.
+#     oms-xdr réémet un incident à chaque fenêtre tant que la situation dure : sans regroupement,
+#     la file se remplit de doublons et les incidents plus anciens disparaissent de la vue.
+CASE_WINDOW_DAYS = max(1, min(int(CONF.get("SOC_CASE_WINDOW_DAYS", "14") or 14), 60))
+CASE_MAX = max(50, min(int(CONF.get("SOC_CASE_MAX", "500") or 500), 2000))
+_SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+
+def sev_rank(value):
+    s = str(value or "").lower()
+    if "crit" in s:
+        return 4
+    if "high" in s or "elev" in s or "élev" in s:
+        return 3
+    if "med" in s or "moy" in s:
+        return 2
+    return 1
+
+
+def _case_key(inc):
+    ents = sorted({str(e).strip().lower() for e in (inc.get("entities") or [])
+                   if str(e).strip() and str(e).strip().lower() not in ("none", "null", "-")})
+    return str(inc.get("rule") or inc.get("title") or "?") + "|" + ",".join(ents)
+
+
+def get_case_groups(days=None):
+    days = CASE_WINDOW_DAYS if days is None else max(1, min(int(days), 60))
+    incs = _case_incidents(CASE_MAX, days)
+    st = load_cases()
+    groups, order = {}, []
+    for inc in incs:                       # tri du plus récent au plus ancien
+        c = st.get(inc.get("id") or "", {})
+        member = {"id": inc.get("id"), "ts": inc.get("ts"), "severity": inc.get("severity"),
+                  "status": c.get("status", "new"), "disposition": c.get("disposition", ""),
+                  "assignee": c.get("assignée", "")}
+        key = _case_key(inc)
+        g = groups.get(key)
+        if g is None:
+            ents = [e for e in (inc.get("entities") or []) if str(e).strip().lower() not in ("none", "null", "-", "")]
+            g = groups[key] = {"key": key, "id": inc.get("id"), "title": inc.get("title"), "rule": inc.get("rule"),
+                               "severity": inc.get("severity"), "entities": ents, "mitre": inc.get("mitre"),
+                               "narrative": inc.get("narrative"), "remediation": inc.get("remediation"),
+                               "last_ts": inc.get("ts"), "first_ts": inc.get("ts"), "members": [], "notes": [],
+                               "signals": [], "tactics": []}
+            order.append(key)
+        g["members"].append(member)
+        g["first_ts"] = inc.get("ts")
+        for field in ("signals", "tactics"):
+            for value in inc.get(field) or []:
+                if value not in g[field]:
+                    g[field].append(value)
+        if sev_rank(inc.get("severity")) > sev_rank(g["severity"]):
+            g["severity"] = inc.get("severity")
+        g["notes"].extend(c.get("notes", []))
+    out = []
+    for key in order:
+        g = groups[key]
+        m = g["members"]
+        opened = [x for x in m if x["status"] not in ("closed", "resolved")]
+        g["count"], g["open"] = len(m), len(opened)
+        g["status"] = ("closed" if not opened else
+                       "in_progress" if any(x["status"] == "in_progress" for x in opened) else "new")
+        g["assignee"] = next((x["assignee"] for x in opened + m if x["assignee"]), "")
+        disp = {}
+        for x in m:
+            if x["disposition"]:
+                disp[x["disposition"]] = disp.get(x["disposition"], 0) + 1
+        g["dispositions"] = disp
+        g["disposition"] = (next(iter(disp)) if len(disp) == 1 and sum(disp.values()) == len(m)
+                            else "mixed" if disp else "")
+        g["notes"] = sorted(g["notes"], key=lambda n: str(n.get("ts", "")))[-30:]
+        g["open_ids"] = [x["id"] for x in opened]
+        g["members"] = m[:200]
+        out.append(g)
+    # ouverts d'abord, puis sévérité décroissante, puis plus récent d'abord (tri stable)
+    out.sort(key=lambda g: str(g["last_ts"] or ""), reverse=True)
+    out.sort(key=lambda g: (g["open"] == 0, -sev_rank(g["severity"])))
+    opened_groups = [g for g in out if g["open"]]
+    return {"window_days": days, "limit": CASE_MAX, "truncated": len(incs) >= CASE_MAX,
+            "incidents": len(incs), "open_incidents": sum(g["open"] for g in out),
+            "groups": out, "open_groups": len(opened_groups),
+            "hot_groups": sum(1 for g in opened_groups if sev_rank(g["severity"]) >= 3)}
+
+
+# --- Détail d'un groupe (21/12/2026, refonte console) : événements bruts de la fenêtre de l'incident,
+#     historique des décisions. Lecture seule ; une requête OpenSearch bornée (40 lignes, 7 jours au plus).
+CASE_DETAIL_PAD_S = 15 * 60
+CASE_DETAIL_MAX_EVENTS = 40
+CASE_DETAIL_MAX_SPAN_S = 7 * 86400
+def _parse_case_ts(value):
+    """Horodatage OpenSearch / Graylog (UTC, « 2026-12-21 13:24:33.451 ») en datetime naïf UTC, ou None."""
+    import datetime as _dt
+    text = re.sub(r"(Z|[+-]\d\d:?\d\d)$", "", str(value or "").strip().replace("T", " "))
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return _dt.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+def _case_event_filter(entities):
+    """Clauses « l'événement concerne une des entités du groupe » (compte, poste, adresse IP)."""
+    import ipaddress as _ipa
+    values, addresses = [], []
+    for entity in entities or []:
+        text = str(entity or "").strip()
+        if not text or text.lower() in ("none", "null", "-"):
+            continue
+        try:
+            addresses.append(str(_ipa.ip_address(text)))
+            continue
+        except ValueError:
+            pass
+        for variant in (text, text.lower(), text.split("\\")[-1], text.split("\\")[-1].lower()):
+            if variant and variant not in values:
+                values.append(variant)
+    values, addresses = values[:12], addresses[:6]
+    should = [{"terms": {field: values}} for field in ("user", "host", "upn", "identity_human")] if values else []
+    should += [{"match_phrase": {"source": value}} for value in values[:4]]
+    if addresses:
+        should.append({"terms": {"src_ip": addresses}})
+    return should
+def get_case_detail(cid, days=None):
+    """Événements bruts, fenêtre exacte et historique des décisions du groupe qui contient l'incident « cid »."""
+    import datetime as _dt
+    days = CASE_WINDOW_DAYS if days is None else max(1, min(int(days), 60))
+    cid = str(cid or "")
+    if not _CASE_ID_RE.match(cid):
+        return {"found": False}
+    incs = _case_incidents(CASE_MAX, days)
+    inc = next((i for i in incs if i.get("id") == cid), None)
+    if inc is None:
+        return {"found": False}
+    key = _case_key(inc)
+    members = [i for i in incs if _case_key(i) == key]
+    stamps = [t for t in (_parse_case_ts(i.get("ts")) for i in members) if t]
+    now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None, microsecond=0)
+    first, last = (min(stamps), max(stamps)) if stamps else (now, now)
+    pad = _dt.timedelta(seconds=CASE_DETAIL_PAD_S)
+    start, end = first - pad, last + pad
+    clamped = (end - start).total_seconds() > CASE_DETAIL_MAX_SPAN_S
+    if clamped:
+        start = end - _dt.timedelta(seconds=CASE_DETAIL_MAX_SPAN_S)
+    entities = [_RD_REV.get(e, e) for e in (inc.get("entities") or [])]
+    should = _case_event_filter(entities)
+    events, total = [], 0
+    if should:
+        res = os_search("omni-*", {"size": CASE_DETAIL_MAX_EVENTS, "track_total_hits": True,
+            "sort": [{"timestamp": {"order": "desc"}}],
+            "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}},
+                                        {"bool": {"minimum_should_match": 1, "should": should}}],
+                               "filter": [{"range": {"timestamp": {
+                                   "gte": start.strftime("%Y-%m-%d %H:%M:%S.000"),
+                                   "lte": end.strftime("%Y-%m-%d %H:%M:%S.000"),
+                                   "format": "yyyy-MM-dd HH:mm:ss.SSS"}}}]}},
+            "_source": ["timestamp", "alert_tag", "mitre_technique", "mitre_tactic", "event_source", "risk_severity",
+                        "risk_score", "user", "host", "src_ip", "event_id", "command_line", "process_path",
+                        "file_path", "short_message", "message"]})
+        total = res.get("hits", {}).get("total", {})
+        total = total.get("value", 0) if isinstance(total, dict) else (total or 0)
+        for h in reversed(res.get("hits", {}).get("hits", [])):          # du plus ancien au plus récent
+            s = h.get("_source", {})
+            events.append({"ts": s.get("timestamp"), "tag": s.get("alert_tag"), "tech": s.get("mitre_technique"),
+                           "tactic": s.get("mitre_tactic"), "source": s.get("event_source"),
+                           "sev": s.get("risk_severity"), "score": s.get("risk_score"),
+                           "user": _rd(s.get("user") or ""), "host": _rd(s.get("host") or ""),
+                           "ip": _rd(s.get("src_ip") or ""), "event_id": s.get("event_id"),
+                           "command": str(s.get("command_line") or "")[:400],
+                           "process": str(s.get("process_path") or "")[:300],
+                           "file": str(s.get("file_path") or "")[:300],
+                           "msg": str(s.get("message") or s.get("short_message") or "")[:600]})
+    state = load_cases()
+    seen = {}
+    for member in members:
+        for entry in (state.get(member.get("id") or "") or {}).get("history", []):
+            ident = (entry.get("ts"), entry.get("by"), entry.get("action"), entry.get("value"))
+            seen[ident] = seen.get(ident, 0) + 1
+    history = [{"ts": k[0], "by": k[1], "action": k[2], "value": k[3], "n": n}
+               for k, n in sorted(seen.items(), key=lambda kv: str(kv[0][0]))][-40:]
+    return {"found": True, "id": cid, "incidents": len(members),
+            "window": {"from": start.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "to": end.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                       "pad_s": CASE_DETAIL_PAD_S, "clamped": clamped},
+            "signals": inc.get("signals") or [], "tactics": inc.get("tactics") or [], "level": inc.get("level"),
+            "events": events, "events_total": total, "events_max": CASE_DETAIL_MAX_EVENTS, "history": history}
 # --- Boucle faux positifs : l'analyste marque une alerte FP -> le triage eteint le
 #     mail futur pour (entite [+ titre]). Scope + TTL cote service ; JAMAIS un CRITICAL.
 def triage_fp_add(entity, title_sub, by, tag=""):
@@ -843,12 +1458,21 @@ def get_watchlist():
     """Entités sous surveillance, triées par date d'ajout, avec leur risque fusionné réévalué."""
     w = load_watch()
     out = []
-    for key, e in sorted(w.items(), key=lambda kv: kv[1].get("ts", ""), reverse=True):
-        ent = e.get("entity", key)
+    items = sorted(w.items(), key=lambda kv: kv[1].get("ts", ""), reverse=True)
+    def _risk_of(ent):
         try:
-            r = (get_entity(ent) or {}).get("risk", {}) or {}
+            return (get_entity(ent) or {}).get("risk", {}) or {}
         except Exception:
-            r = {}
+            return {}
+    # les vues entité sont indépendantes (et mises en cache 30 s) : lues en parallèle, ordre conservé
+    if len(items) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(6, len(items))) as ex:
+            risks = list(ex.map(_risk_of, [e.get("entity", k) for k, e in items]))
+    else:
+        risks = [_risk_of(e.get("entity", k)) for k, e in items]
+    for (key, e), r in zip(items, risks):
+        ent = e.get("entity", key)
         out.append({"entity": _rd(ent), "by": _rd(e.get("by", "")), "ts": e.get("ts", ""),
                     "note": _rd(e.get("note", "")),
                     "risk": {"score": r.get("score"), "label": r.get("label")}})
@@ -957,23 +1581,58 @@ _ID_SUFFIX = re.compile(r"[-_.](adm|admin)$", re.I)
 
 
 def _identity_key(name):
-    # A naming resemblance is not an identity proof. Preserve domain/UPN/admin scope.
-    return str(name or "").strip().lower()
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    if "\\" in s:
+        s = s.rsplit("\\", 1)[-1]
+    if "@" in s:
+        s = s.split("@", 1)[0]
+    s = s.strip().lower()
+    if not s or s.endswith("$"):          # compte machine -> identité = lui-même
+        return s
+    s = _ID_PREFIX.sub("", s)
+    s = _ID_SUFFIX.sub("", s)
+    return s
 
 
 def _linked_accounts(name, days=14):
+    """Comptes réels partageant l'identité logique de `name` (variantes domaine/admin)."""
     real = _RD_REV.get(name, name)
-    return [real] if real else []
+    key = _identity_key(real)
+    if not key or key.endswith("$") or len(key) < 3:
+        return [real] if real else []
+    try:
+        res = os_search("omni-*", {"size": 0,
+            "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": f"now-{days}d"}}}],
+                               "must": [{"wildcard": {"user": {"value": f"*{key}*", "case_insensitive": True}}}]}},
+            "aggs": {"u": {"terms": {"field": "user", "size": 50}}}})
+        out = [b["key"] for b in res.get("aggregations", {}).get("u", {}).get("buckets", [])
+               if b.get("key") and _identity_key(b["key"]) == key]
+    except SearchBackendError:
+        raise
+    except Exception:
+        out = []
+    if real and real not in out:
+        out.append(real)
+    return out or [real]
 
 
-def _entity_filter(name, kind="user"):
+def _entity_filter(name, kind="user", linked=None, timeline=False):
+    """Documents of one entity. Users keep the unified-identity view (linked accounts);
+    hosts and addresses match their own typed fields only."""
     kind = kind if kind in ("user", "host", "ip") else "user"
-    fields = {"user": ("user", "upn", "identity"), "host": ("host", "source"),
+    if kind == "user":
+        key = _identity_key(name)
+        extra = [{"match_phrase": {"upn": key or name}}, {"term": {"source": name}}]
+        if not timeline:
+            extra.insert(1, {"term": {"identity": name}})
+        return {"bool": {"minimum_should_match": 1,
+                         "should": [{"term": {"user": u}} for u in (linked or [name])] + extra}}
+    fields = {"host": ("host", "source"),
               "ip": ("src_ip", "dest_ip", "dst_ip", "aruba_client_ip", "remip")}[kind]
     return {"bool": {"minimum_should_match": 1,
                      "should": [{"term": {field: name}} for field in fields]}}
-
-
 def get_entity(name, size=20, frm=0, kind="user"):
     if not name:
         return {"name": "", "total": 0, "techniques": [], "tactics": [], "events": [], "linked": [],
@@ -982,8 +1641,9 @@ def get_entity(name, size=20, frm=0, kind="user"):
     name = _RD_REV.get(name, name)   # mode rédigé : pseudo -> réel pour la requête
     size = max(1, min(int(size), 200))
     frm = max(0, int(frm))
-    linked = _linked_accounts(name, 7)
-    q = {"bool": {"must": [_entity_filter(name, kind), {"exists": {"field": "alert_tag"}}],
+    linked = _linked_accounts(name, 7)   # vue UNIFIÉE : tous les comptes de la personne
+    ent = {"terms": {"user": linked}} if kind == "user" else _entity_filter(name, kind)
+    q = {"bool": {"must": [ent, {"exists": {"field": "alert_tag"}}],
                   "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}}
     res = os_search("omni-*", {"size": size, "from": frm, "track_total_hits": True,
         "sort": [{"timestamp": {"order": "desc"}}], "query": q,
@@ -1054,6 +1714,27 @@ def get_entity_network(name, days=14):
             "events": events}
 
 
+_IPV4_PREFIX = re.compile(r"^(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?\.?$")
+
+
+def ip_search_term(q):
+    """Valeur de requête « term » valable sur un champ de type ip : adresse exacte, ou préfixe
+    d'octets IPv4 converti en CIDR (« 10.33 » -> 10.33.0.0/16). Aucune autre saisie : None."""
+    import ipaddress
+    q = (q or "").strip()
+    try:
+        return str(ipaddress.ip_address(q))
+    except ValueError:
+        pass
+    m = _IPV4_PREFIX.match(q)
+    if not m:
+        return None
+    octets = [g for g in m.groups() if g is not None]
+    if any(int(o) > 255 for o in octets):
+        return None
+    return ".".join(octets + ["0"] * (4 - len(octets))) + "/" + str(8 * len(octets))
+
+
 def get_entity_search(q, size=8):
     """Recherche d'entités par sous-chaîne (insensible à la casse) — pour la palette.
 
@@ -1065,13 +1746,20 @@ def get_entity_search(q, size=8):
         return []
     wc_u = {"wildcard": {"user": {"value": f"*{q}*", "case_insensitive": True}}}
     wc_h = {"wildcard": {"source": {"value": f"*{q}*", "case_insensitive": True}}}
-    wc_i = {"wildcard": {"src_ip": {"value": f"*{q}*", "case_insensitive": True}}}
+    should = [wc_u, wc_h]
+    aggs = {"u": {"filter": wc_u, "aggs": {"t": {"terms": {"field": "user", "size": size}}}},
+            "h": {"filter": wc_h, "aggs": {"t": {"terms": {"field": "source", "size": size}}}}}
+    # src_ip est de type « ip » dans la plupart des indices : un joker y fait échouer les shards
+    # (recherche entière en erreur). Adresse exacte ou préfixe d'octets seulement, en CIDR.
+    ip_term = ip_search_term(q)
+    if ip_term:
+        t_i = {"term": {"src_ip": ip_term}}
+        should.append(t_i)
+        aggs["i"] = {"filter": t_i, "aggs": {"t": {"terms": {"field": "src_ip", "size": size}}}}
     res = os_search("omni-*", {"size": 0,
         "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": "now-7d"}}}],
-                           "minimum_should_match": 1, "should": [wc_u, wc_h, wc_i]}},
-        "aggs": {"u": {"filter": wc_u, "aggs": {"t": {"terms": {"field": "user", "size": size}}}},
-                 "h": {"filter": wc_h, "aggs": {"t": {"terms": {"field": "source", "size": size}}}},
-                 "i": {"filter": wc_i, "aggs": {"t": {"terms": {"field": "src_ip", "size": size}}}}}})
+                           "minimum_should_match": 1, "should": should}},
+        "aggs": aggs})
     ag = res.get("aggregations", {})
     out, seen = [], set()
     for b in ag.get("u", {}).get("t", {}).get("buckets", []):
@@ -1144,7 +1832,7 @@ def get_investigation(name, days=14, kind="user"):
     # vue UNIFIÉE : on agrège sur TOUS les comptes de la personne (DOMAINE\X, ADM-X…)
     linked = _linked_accounts(name, days)
     key = _identity_key(name)
-    ent = _entity_filter(name, kind)
+    ent = _entity_filter(name, kind, linked)
 
     # --- A. Authentification M365 (sign-in) : géo, codes, IP, chronologie -------
     auth = {}
@@ -1187,7 +1875,7 @@ def get_investigation(name, days=14, kind="user"):
     w = os_search("omni-*", {"size": 0, "track_total_hits": True,
         "query": {"bool": {"must": [{"term": {"event_source": "windows_security"}},
                                     {"terms": {"event_id": ["4624", "4625"]}},
-                                    ent],
+                                    ent if kind != "user" else {"term": {"source": name}}],
                            "filter": [{"range": {"timestamp": {"gte": gte}}}]}},
         "aggs": {
             "ok": {"filter": {"term": {"event_id": "4624"}}},
@@ -1248,7 +1936,7 @@ def get_entity_timeline(name, days=14, limit=60, kind="user"):
     limit = max(10, min(int(limit), 200))
     linked = _linked_accounts(name, days)
     key = _identity_key(name)
-    ent = _entity_filter(name, kind)
+    ent = _entity_filter(name, kind, linked, timeline=True)
     sig = {"bool": {"minimum_should_match": 1, "should": [
         {"exists": {"field": "alert_tag"}},                 # détections
         {"terms": {"event_id": ["4624", "4625"]}},           # succès et échecs Windows
@@ -1369,38 +2057,79 @@ def get_guidance():
     return {tag: {**g, **mit.get(tag, {})} for tag, g in _GUIDANCE["data"].items()}
 
 
-def get_detections(tactic="", source="", tag="", technique=""):
-    must = [{"exists": {"field": "alert_tag"}}]
+DETECTION_PAGE_MAX = 100        # lignes par page de la liste des détections
+DETECTION_FIELDS = ("source", "host", "client_ip", "src_ip", "dest_ip", "action", "rule_id", "process_name")
+
+
+def _bounded_int(value, default, low, high):
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def get_detections(tactic="", source="", tag="", technique="", days=1, offset=0, size=60, q="", kind="all", sort="recent"):
+    """Liste des détections. 21/12/2026 : fenêtre (1 à 7 jours), pagination, recherche et tri côté serveur, TOTAL réel
+    (`total`), séparation comportement / renseignement (`kind`), identifiants de document pour le lien Graylog précis.
+    Les quatre premiers arguments gardent leur ordre (tools/omni-console-check.py les passe en position)."""
+    def either(a, b, value):
+        return {"bool": {"minimum_should_match": 1, "should": [{"term": {a: value}}, {"term": {b: value}}]}}
+    days = _bounded_int(days, 1, 1, 7)
+    offset = _bounded_int(offset, 0, 0, 900)
+    size = _bounded_int(size, 60, 1, DETECTION_PAGE_MAX)
+    kind = kind if kind in OVERVIEW_SCOPES else "all"
+    q = (q or "").strip()[:120]
+    must = [DETECTED]
+    extra, must_not = _scope_clauses(kind)
+    must += extra
     if tactic:
         must.append({"term": {"mitre_tactic": tactic}})
     if source:
         must.append({"term": {"event_source": source}})
     if tag:
-        must.append({"term": {"alert_tag": tag}})
+        must.append(either("alert_tag", "v5_tag", tag))
     if technique:
-        must.append({"term": {"mitre_technique": technique}})
-    res = os_search("omni-*", {"size": 60, "sort": [{"timestamp": {"order": "desc"}}],
-        "track_total_hits": True,
-        "query": {"bool": {"must": must, "filter": [{"range": {"timestamp": {"gte": "now-24h"}}}]}},
+        must.append(either("mitre_technique", "v5_mitre", technique))
+    if q:
+        must.append({"simple_query_string": {"query": q, "default_operator": "and", "lenient": True,
+            "fields": ["alert_tag", "v5_tag", "mitre_technique", "v5_mitre", "user", "key", "v5_entite",
+                       "short_message", "message", "v5_detail", "source"]}})
+    order = [{"timestamp": {"order": "desc"}}]
+    if sort == "score":
+        order = [{"risk_score": {"order": "desc", "missing": "_last", "unmapped_type": "float"}}, {"timestamp": {"order": "desc"}}]
+    res = os_search("omni-*", {"size": size, "from": offset, "sort": order, "track_total_hits": True,
+        "query": {"bool": {"must": must, "must_not": must_not, "filter": [{"range": {"timestamp": {"gte": f"now-{days}d"}}}]}},
         "_source": ["timestamp", "alert_tag", "mitre_technique", "mitre_tactic", "event_source",
-                    "user", "key", "host", "source", "src_ip", "dest_ip", "short_message", "message", "priority", "risk_severity", "risk_score"],
+                    "user", "key", "short_message", "message", "priority", "risk_severity", "risk_score",
+                    "v5_tag", "v5_severite", "v5_mitre", "v5_entite", "v5_detail", "host", "source", "src_ip", "dest_ip"] + list(DETECTION_FIELDS),
         "aggs": {"tac": {"terms": {"field": "mitre_tactic", "size": 14}},
-                 "src": {"terms": {"field": "event_source", "size": 15}}}})
+                 "src": {"terms": {"field": "event_source", "size": 15}},
+                 "ti": {"filter": {"term": {"alert_tag": TI_TAG}}}}})
+    try:
+        tactic_of = _tech_tactic_map()
+    except Exception:
+        tactic_of = {}
     items = []
     for h in res.get("hits", {}).get("hits", []):
         s = h.get("_source", {})
-        items.append({"ref": evidence_ref(h), "entities": evidence_entities(s),
+        tech = s.get("mitre_technique") or s.get("v5_mitre")
+        # champs de contexte présents sur ce document (aucune valeur vide), noms pseudonymisés comme les entités
+        fields = {k: _rd(str(s[k])[:200]) for k in DETECTION_FIELDS if s.get(k) not in (None, "", [])}
+        msg = s.get("v5_detail") or s.get("short_message") or s.get("message")
+        items.append({"id": h.get("_id"), "index": h.get("_index"),
+                      "ref": evidence_ref(h), "entities": evidence_entities(s),
                       "entity_kind": "user" if s.get("user") or s.get("key") else "host" if s.get("host") or s.get("source") else "ip",
-                      "ts": s.get("timestamp"), "tag": s.get("alert_tag"), "tech": s.get("mitre_technique"),
-                      "tactic": s.get("mitre_tactic"), "source": s.get("event_source"),
-                      "entity": _rd(s.get("user") or s.get("key") or s.get("host") or s.get("source") or s.get("src_ip")), "priority": s.get("priority"),
-                      "sev": s.get("risk_severity"), "score": s.get("risk_score"),
-                      "msg": s.get("short_message") or s.get("message")})
+                      "ts": s.get("timestamp"), "tag": s.get("alert_tag") or s.get("v5_tag"), "tech": tech,
+                      "tactic": s.get("mitre_tactic") or tactic_of.get(tech) or tactic_of.get((tech or "").split(".")[0]),
+                      "source": s.get("event_source"),
+                      "entity": _rd(s.get("user") or s.get("v5_entite") or s.get("key")), "priority": s.get("priority"),
+                      "sev": s.get("risk_severity") or s.get("v5_severite"), "score": s.get("risk_score"),
+                      "msg": (str(msg)[:2000] if msg else msg), "fields": fields})
     ag = res.get("aggregations", {})
-    total = res.get("hits", {}).get("total", {})
-    exact = total.get("value") if isinstance(total, dict) and total.get("relation", "eq") == "eq" else None
-    return {"items": items, "total": exact, "returned": len(items), "limit": 60, "window_hours": 24,
-            "truncated": exact is None or exact > len(items),
+    total = res.get("hits", {}).get("total", {}).get("value", len(items))
+    return {"items": items, "total": total, "offset": offset, "size": size, "window_days": days, "kind": kind,
+            "sort": "score" if sort == "score" else "recent", "query": q,
+            "threat_intel_total": (ag.get("ti", {}) or {}).get("doc_count", 0),
             "tactics": [b["key"] for b in ag.get("tac", {}).get("buckets", [])],
             "sources": [b["key"] for b in ag.get("src", {}).get("buckets", [])]}
 
@@ -1442,37 +2171,45 @@ def get_leaks_v2():
     return {"items": items, "sources": counts, "cats": cats, "total": len(items)}
 
 
-def _trend(cur: int, prev: int) -> dict:
-    # delta en % vs fenetre précédente ; dir = sens (up/down/flat), bad = defavorable.
+def _trend(cur: int, prev: int, window: str = "") -> dict:
+    # delta en % vs fenetre précédente ; dir = sens (up/down/flat/new), bad = defavorable.
+    # 21/12/2026 : une base à zéro n'est plus « +100 % » (arbitraire) mais « new » ; `window` dit la fenêtre comparée.
     if prev <= 0:
-        pct = 100 if cur > 0 else 0
+        pct = 0
     else:
         pct = int(round((cur - prev) * 100.0 / prev))
-    if cur > prev:
+    if prev <= 0 and cur > 0:
+        d = "new"
+    elif cur > prev:
         d = "up"
     elif cur < prev:
         d = "down"
     else:
         d = "flat"
-    return {"cur": cur, "prev": prev, "pct": abs(pct), "dir": d, "bad": cur > prev}
+    return {"cur": cur, "prev": prev, "pct": abs(pct), "dir": d, "bad": cur > prev, "window": window}
 
 
 def get_kpi_trend() -> dict:
-    prev24 = {"range": {"timestamp": {"gte": "now-48h", "lt": "now-24h"}}}
+    """Tendances : chaque indicateur est comparé à la période précédente de MÊME durée avec la MÊME définition
+    (avant, la période précédente ignorait les détections du socle v5_tag que la période courante comptait)."""
     prev7d = {"range": {"timestamp": {"gte": "now-14d", "lt": "now-7d"}}}
     cur = get_kpis()
-    prev_alertes = _count({"bool": {"must": [{"exists": {"field": "alert_tag"}}], "filter": [prev24]}})
+    now24 = _overview_counts("now-24h")
+    old24 = _overview_counts("now-48h", "now-24h")
     prev_inc = _count({"bool": {"must": [
-        {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}],
-        "filter": [prev7d]}})
-    prev_ueba = _count({"bool": {"must": [{"term": {"event_source": "ueba_score"}},
-        {"range": {"ueba_score": {"gte": 80}}}], "filter": [prev24]}})
-    prev_kev = _count({"bool": {"must": [{"term": {"alert_tag": "vuln_kev"}}], "filter": [prev24]}})
+        {"term": {"event_source": "xdr_incident"}}, {"term": {"severity": "critical"}}], "filter": [prev7d]}})
+    w24 = "24 h"
     return {
-        "alertes_24h": _trend(cur["alertes_24h"], prev_alertes),
-        "incidents_critiques_7j": _trend(cur["incidents_critiques_7j"], prev_inc),
-        "hotes_risque_ueba": _trend(cur["hotes_risque_ueba"], prev_ueba),
-        "kev_exposees": _trend(cur["kev_exposees"], prev_kev),
+        # clés historiques (documents), lues par l'application /m/ et le rapport ; `or 0` : fonction non configurée = null
+        "alertes_24h": _trend(cur["alertes_24h"] or 0, old24["detections"], w24),
+        "incidents_critiques_7j": _trend(cur["incidents_critiques_7j"] or 0, prev_inc, "7 j"),
+        "hotes_risque_ueba": _trend(cur["hotes_risque_ueba"] or 0, old24["ueba_documents"], w24),
+        "kev_exposees": _trend(cur["kev_exposees"] or 0, old24["kev_findings"], w24),
+        # indicateurs de l'accueil (objets distincts) : clés explicites, une par tuile
+        "detections_comportement_24h": _trend(now24["behavior"], old24["behavior"], w24),
+        "correspondances_ti_24h": _trend(now24["ti"], old24["ti"], w24),
+        "entites_risque_24h": _trend(now24["ueba_entities"], old24["ueba_entities"], w24),
+        "postes_kev_24h": _trend(now24["kev_hosts"], old24["kev_hosts"], w24),
     }
 
 
@@ -1505,7 +2242,25 @@ _MENACE = {"bool": {"minimum_should_match": 1, "should": [
     {"term": {"event_action": "echec_connexion"}},
     {"bool": {"filter": [{"term": {"event_source": "bunkerweb"}}, {"range": {"http_status": {"gte": 400, "lt": 500}}}]}},
     {"bool": {"filter": [{"term": {"event_source": "fortigate"}}, {"terms": {"action": ["deny", "blocked", "dropped", "drop"]}}]}},
+    {"bool": {"filter": [{"term": {"event_source": "watchguard"}}, {"terms": {"event_action": ["deny", "drop", "block"]}}]}},
 ]}}
+
+
+def _site_geo():
+    """Point d'arrivée des flux de la carte : site.location, sinon nom de la console."""
+    location = (site_profile()["profile"] or {}).get("location")
+    if location:
+        return {"lat": location["lat"], "lng": location["lng"], "label": location.get("label") or _site_name()}
+    if site_profile()["profile"] and not site_profile()["profile"]["legacy"]:
+        return {"lat": 46.6, "lng": 2.4, "label": _site_name()}
+    return OMS_GEO
+
+
+def _site_name():
+    try:
+        return appearance_public().get("name") or APPEARANCE_NAME_DEFAULT
+    except Exception:
+        return APPEARANCE_NAME_DEFAULT
 
 
 def get_geo_flows(hours=3, top=150):
@@ -1513,11 +2268,15 @@ def get_geo_flows(hours=3, top=150):
     Agrege par coordonnee (src_ip_geolocation, top N), separe menace/trafic, +
     detail des derniers evenements de menace + top pays attaquants. Donnees REELLES
     (GeoIP DB-IP sur les IP publiques : fortigate/m365/bunkerweb)."""
-    since = f"now-{int(hours)}h"
-    res = os_search("omni-*", {"size": 0,
+    if type(hours) is not int or hours not in (3, 12, 24, 48, 72):
+        raise ValueError("unsupported map time window")
+    end_ms = int(time.time() * 1000)
+    window = {"gte": end_ms - hours * 3600000, "lte": end_ms, "format": "epoch_millis"}
+    res = os_search("omni-*", {"size": 0, "track_total_hits": True,
         "query": {"bool": {"filter": [{"exists": {"field": "src_ip_geolocation"}},
-                                       {"range": {"timestamp": {"gte": since}}}]}},
-        "aggs": {"loc": {"terms": {"field": "src_ip_geolocation", "size": int(top)},
+                                       {"range": {"timestamp": window}}]}},
+        "aggs": {"threat_total": {"filter": _MENACE},
+                 "loc": {"terms": {"field": "src_ip_geolocation", "size": int(top)},
                          "aggs": {"men": {"filter": _MENACE},
                                   "cc": {"terms": {"field": "src_ip_country_code", "size": 1}},
                                   "src": {"terms": {"field": "event_source", "size": 1}}}}}})
@@ -1536,7 +2295,7 @@ def get_geo_flows(hours=3, top=150):
     # detail des derniers evenements de MENACE (geolocalises)
     rd = os_search("omni-*", {"size": 16, "sort": [{"timestamp": {"order": "desc"}}],
         "query": {"bool": {"filter": [{"exists": {"field": "src_ip_geolocation"}},
-                                      {"range": {"timestamp": {"gte": since}}}], "must": [_MENACE]}},
+                                      {"range": {"timestamp": window}}], "must": [_MENACE]}},
         "_source": ["timestamp", "src_ip", "src_ip_country_code", "src_ip_city_name", "user",
                     "event_source", "event_action", "alert_tag", "http_status", "src_ip_geolocation"]})
     recent = []
@@ -1553,19 +2312,40 @@ def get_geo_flows(hours=3, top=150):
                        "lat": la, "lng": lo})
     # top pays attaquants (menace)
     tc = os_search("omni-*", {"size": 0,
-        "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": since}}}], "must": [_MENACE]}},
+        "query": {"bool": {"filter": [{"exists": {"field": "src_ip_geolocation"}},
+                                      {"range": {"timestamp": window}}], "must": [_MENACE]}},
         "aggs": {"c": {"terms": {"field": "src_ip_country_code", "size": 12}}}})
     topc = [{"cc": b["key"], "n": b["doc_count"]}
             for b in tc.get("aggregations", {}).get("c", {}).get("buckets", [])
             if b.get("key") not in (None, "", "Reserved", "Private", "-")]
-    return {"oms": OMS_GEO, "hours": int(hours), "arcs": arcs, "recent": recent,
+    return {"oms": _site_geo(), "hours": hours, "window": window, "arcs": arcs, "recent": recent,
             "top_countries": topc,
-            "totals": {"arcs": len(arcs), "menace": sum(a["threat"] for a in arcs),
-                       "flux": sum(a["n"] for a in arcs)}}
+            "coverage": {"locations_limit": int(top), "recent_limit": 16,
+                         "omitted_flows": res["aggregations"]["loc"].get("sum_other_doc_count", 0)},
+            "totals": {"arcs": len(arcs), "menace": res["aggregations"]["threat_total"]["doc_count"],
+                       "flux": res["hits"]["total"]["value"]}}
 
 
 def get_geo_threats():
     out = {"countries": []}
+    caps = site_profile()["caps"] or {}
+    # Pare-feu du site autres que FortiGate (WatchGuard…) : pays d'origine des blocages.
+    for key, spec in caps.get("sources", {}).items():
+        if key == "fortigate" or not spec.get("firewall") or not site_enabled(key) or not spec.get("country_field"):
+            continue
+        field = spec["country_field"]
+        res = os_search("omni-*", {"size": 0,
+            "query": {"bool": {"filter": [{"terms": {"event_source": spec.get("event_source", [key])}},
+                                          {"terms": {"event_action": ["deny", "drop", "block"]}},
+                                          {"range": {"timestamp": {"gte": "now-7d"}}}]}},
+            "aggs": {"c": {"terms": {"field": field, "size": 14}}}})
+        cc = [{"k": b["key"], "n": b["doc_count"]}
+              for b in res.get("aggregations", {}).get("c", {}).get("buckets", [])
+              if b.get("key") and b["key"] not in ("Reserved", "Private", "-", "")]
+        if cc:
+            return {"countries": cc, "field": field, "source": key}
+    if not site_enabled("fortigate"):
+        return out
     for field in ("src_ip_country_code", "srcip_country_code", "src_country"):
         res = os_search("omni-fortigate*", {"size": 0,
             "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
@@ -1619,7 +2399,10 @@ def get_risk():
     res = os_search("omni-*", {"size": 0,
         "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}}, {"exists": {"field": "user"}}],
                            "filter": [{"range": {"timestamp": {"gte": "now-7d"}}}]}},
-        "aggs": {"u": {"terms": {"field": "user", "size": 18},
+        # 21/12/2026 : le risque est calculé sur 100 entités (et non 18 par volume) avant de garder les 8 plus à risque ;
+        # `n_users` dit sur combien d'entités porte le classement (« top 8 sur N »).
+        "aggs": {"n_users": {"cardinality": {"field": "user"}},
+                 "u": {"terms": {"field": "user", "size": 100},
                        "aggs": {"t": {"cardinality": {"field": "mitre_technique"}},
                                 "sev": {"terms": {"field": "risk_severity", "size": 6}},
                                 "sev_recent": {"filter": {"range": {"timestamp": {"gte": "now-72h"}}},
@@ -1631,7 +2414,7 @@ def get_risk():
     def _smap(src, sf, kf):
         r = os_search("omni-*", {"size": 0,
             "query": {"bool": {"filter": [{"term": {"event_source": src}}, {"range": {"timestamp": {"gte": "now-7d"}}}]}},
-            "aggs": {"e": {"terms": {"field": kf, "size": 80}, "aggs": {"s": {"max": {"field": sf}}}}}})
+            "aggs": {"e": {"terms": {"field": kf, "size": 300}, "aggs": {"s": {"max": {"field": sf}}}}}})
         m = {}
         for b in r.get("aggregations", {}).get("e", {}).get("buckets", []):
             kk, vv = _bare(b.get("key")), (b.get("s", {}) or {}).get("value")
@@ -1652,9 +2435,17 @@ def get_risk():
     ents = ents[:8]
     ml_top = _top_ml()
     ueba_top = _top_ueba()
-    crit = k.get("incidents_critiques_7j", 0)
-    ueba = k.get("hotes_risque_ueba", 0)
-    kev = k.get("kev_exposees", 0)
+    crit_docs = k.get("incidents_critiques_7j") or 0   # null = fonction non configurée sur le site
+    crit = crit_docs
+    if k.get("incidents_critiques_7j") is not None:
+        # 21/12/2026 : le niveau de menace s'appuie sur les SITUATIONS critiques ouvertes (regroupées comme la file
+        # d'incidents), pas sur les documents que oms-xdr réémet tant que la situation dure.
+        try:
+            crit = _critical_situations(7)["critical_open"]
+        except Exception:
+            crit = crit_docs
+    ueba = k.get("hotes_risque_ueba") or 0
+    kev = k.get("kev_exposees") or 0
     ml_hi = sum(1 for m in ml_top if m["score"] >= 70)   # entités très anormales (ML)
     if crit >= 3:
         lvl = "CRITIQUE"
@@ -1664,8 +2455,10 @@ def get_risk():
         lvl = "SURVEILLE"
     else:
         lvl = "NOMINAL"
-    return {"threat_level": lvl, "critical_incidents": crit, "ueba": ueba, "kev": kev,
-            "top_entities": ents, "ml_top": ml_top, "ueba_top": ueba_top, "ml_high": ml_hi}
+    return {"threat_level": lvl, "critical_incidents": crit, "critical_documents": crit_docs, "ueba": ueba, "kev": kev,
+            "top_entities": ents, "ml_top": ml_top, "ueba_top": ueba_top, "ml_high": ml_hi,
+            "entities_total": int(((res.get("aggregations", {}) or {}).get("n_users", {}) or {}).get("value", 0) or 0),
+            "windows": {"entities_days": 7, "ml_minutes": 180, "ueba_hours": 24}}
 
 
 def get_health():
@@ -1674,11 +2467,20 @@ def get_health():
         ch = json.load(urllib.request.urlopen(OS_URL + "/_cluster/health", timeout=10))
     except Exception:
         ch = {}
-    res = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-24h"}}},
-        "aggs": {"src": {"terms": {"field": "event_source", "size": 30},
+    # 21/12/2026 (refonte console, constat D08) : la liste n'est plus coupée à 30 types de journaux (la tuile
+    # affichait 30 pour 42 types actifs) ; le nombre de types vient d'une cardinalité, et les messages sans
+    # type de source sont comptés à part (events_untyped) au lieu de disparaître du total.
+    res = os_search("omni-*", {"size": 0, "track_total_hits": True, "query": {"range": {"timestamp": {"gte": "now-24h"}}},
+        "aggs": {"src": {"terms": {"field": "event_source", "size": 150},
                          "aggs": {"last": {"max": {"field": "timestamp"}}}},
+                 "nsrc": {"cardinality": {"field": "event_source"}},
                  "tot": {"value_count": {"field": "event_source"}}}})
     ag = res.get("aggregations", {})
+    try:
+        all_docs = int(((res.get("hits") or {}).get("total") or {}).get("value") or 0)
+    except (TypeError, ValueError):
+        all_docs = 0
+    typed_docs = int((ag.get("tot", {}) or {}).get("value", 0) or 0)
     sources = [{"k": b["key"], "n": b["doc_count"], "last": (b.get("last", {}) or {}).get("value_as_string")}
                for b in ag.get("src", {}).get("buckets", [])]
 
@@ -1706,33 +2508,64 @@ def get_health():
         "query": {"bool": {"filter": [{"term": {"alert_tag": "host_go_dark"}},
                                       {"range": {"timestamp": {"gte": "now-26h"}}}]}},
         "aggs": {"h": {"terms": {"field": "dark_host", "size": 40},
-                       "aggs": {"hrs": {"max": {"field": "hours_silent"}}}}}})
-    dark = [{"host": _rd(b["key"]), "hours": round((b.get("hrs", {}) or {}).get("value", 0) or 0, 1)}
+                       "aggs": {"hrs": {"max": {"field": "hours_silent"}},
+                                "seen": {"max": {"field": "timestamp"}}}}}})
+    def _dark_last_event(bucket):
+        # 21/12/2026 (constat D13) : date du dernier événement reçu = instant du dernier signalement moins la durée de silence.
+        seen = (bucket.get("seen", {}) or {}).get("value")
+        hrs = (bucket.get("hrs", {}) or {}).get("value")
+        if not seen or hrs is None:
+            return None
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seen / 1000.0 - float(hrs) * 3600.0))
+    dark = [{"host": _rd(b["key"]), "hours": round((b.get("hrs", {}) or {}).get("value", 0) or 0, 1),
+             "last_event": _dark_last_event(b)}
             for b in dres.get("aggregations", {}).get("h", {}).get("buckets", []) if b.get("key")]
     dark.sort(key=lambda d: -d["hours"])
     # Référentiel des sources ATTENDUES : detecte une integration entiere qui decroche
     # (ok/stale/missing), distinct du go-dark par hote. Seuil de fraicheur par source (min).
-    ires = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-30d"}}},
-        "aggs": {"src": {"terms": {"field": "event_source", "size": 50},
-                         "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+    # Les sources vues sur 24 h sont connues par l'agrégation ci-dessus (même maximum) ; seules
+    # les autres sont cherchées sur 30 jours, filtrées par nom. L'ancienne agrégation de 30 jours
+    # sur tout omni-* coûtait ~10 s à chaque appel et faisait tourner la console à chaque actualisation.
+    expected = _site_expected_sources()
     seen_last = {b["key"]: (b.get("last", {}) or {}).get("value")
-                 for b in ires.get("aggregations", {}).get("src", {}).get("buckets", [])}
+                 for b in ag.get("src", {}).get("buckets", [])}
+    absent = sorted(s for s in expected if not seen_last.get(s))
+    if absent:
+        ires = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [
+            {"range": {"timestamp": {"gte": "now-30d"}}}, {"terms": {"event_source": absent}}]}},
+            "aggs": {"src": {"terms": {"field": "event_source", "size": len(absent)},
+                             "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+        for b in ires.get("aggregations", {}).get("src", {}).get("buckets", []):
+            seen_last[b["key"]] = (b.get("last", {}) or {}).get("value")
+    # 21/12/2026 : les événements DLP sont dans leur propre index (dlp_*), pas dans omni-* : sans cette
+    # lecture la source « dlp » restait « absent · jamais » alors que la page DLP la voit arriver.
+    if "dlp" in expected and not seen_last.get("dlp"):
+        try:
+            dres2 = os_search(DLP_INDEX, {"size": 0, "query": {"term": {"event_source": "dlp"}},
+                                          "aggs": {"last": {"max": {"field": "timestamp"}}}})
+            v = ((dres2.get("aggregations") or {}).get("last") or {}).get("value")
+            if v:
+                seen_last["dlp"] = v
+        except Exception:
+            pass
     now_ms = time.time() * 1000
     integrations = []
-    for src, thr in EXPECTED_SOURCES.items():
+    for src, thr in expected.items():
         last = seen_last.get(src)
         if not last:
             integrations.append({"k": src, "status": "missing", "age_min": None, "threshold_min": thr})
         else:
-            age = round((now_ms - last) / 60000.0)
+            age = max(0, round((now_ms - last) / 60000.0))   # jamais négatif (horloges légèrement décalées)
             integrations.append({"k": src, "status": ("ok" if age <= thr else "stale"),
                                  "age_min": age, "threshold_min": thr})
     order = {"missing": 0, "stale": 1, "ok": 2}
     integrations.sort(key=lambda i: (order.get(i["status"], 3), i["k"]))
     return {"cluster": ch.get("status", "?"), "nodes": ch.get("number_of_nodes"),
             "shards": ch.get("active_shards"), "events_24h": ag.get("tot", {}).get("value", 0),
+            "events_untyped": max(0, all_docs - typed_docs),
+            "sources_total": int((ag.get("nsrc", {}) or {}).get("value", len(sources)) or len(sources)),
             "sources": sources, "robots": robots, "sla": sla, "dark_hosts": dark,
-            "integrations": integrations, "maintenance": maint}
+            "integrations": integrations, "maintenance": maint, "inputs": get_inputs_collect()}
 
 
 def get_leaks():
@@ -1873,12 +2706,15 @@ def get_network(days=7):
 
     def _summary(filt_term, index="omni-*"):
         flt = [filt_term, {"range": {"timestamp": {"gte": since}}}]
-        r = os_search(index, {"size": 0, "query": {"bool": {"filter": flt}},
+        # 21/12/2026 : total exact (sans plafond de 10 000) et nombre d'hôtes distincts (« top 10 sur M »)
+        r = os_search(index, {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": flt}},
             "aggs": {"hosts": {"terms": {"field": "source", "size": 10}},
+                     "hosts_n": {"cardinality": {"field": "source"}},
                      "tags": {"filter": {"exists": {"field": "alert_tag"}},
                               "aggs": {"t": {"terms": {"field": "alert_tag", "size": 12}}}}}})
         ag = r.get("aggregations", {})
         return {"total": r.get("hits", {}).get("total", {}).get("value", 0),
+                "hosts_total": (ag.get("hosts_n") or {}).get("value"),
                 "hosts": [{"k": _rd(b["key"]), "n": b["doc_count"]} for b in ag.get("hosts", {}).get("buckets", [])],
                 "tags": [{"k": b["key"], "n": b["doc_count"]} for b in ag.get("tags", {}).get("t", {}).get("buckets", [])]}
 
@@ -1906,7 +2742,7 @@ def get_network(days=7):
         "aggs": {"sw": {"cardinality": {"field": "source"}}}})
     aruba["switches_seen"] = swc.get("aggregations", {}).get("sw", {}).get("value", 0)
 
-    return {"days": int(days), "aruba": aruba,
+    return {"days": int(days), "total_exact": True, "aruba": aruba,
             "linux": _summary({"term": {"event_source": "linux"}}),
             "dns": _summary({"term": {"event_category": "dns"}})}
 
@@ -2043,11 +2879,13 @@ def _tail_jsonl(path, n=300):
         pass
     return out
 
-def origin_ok(headers):
-    """Defense en profondeur CSRF (le cookie est deja SameSite=Strict) : Origin/Referer du meme hote."""
+def origin_ok(headers, strict=False):
+    """Defense en profondeur CSRF (le cookie est deja SameSite=Strict) : Origin/Referer du meme hote.
+    strict=True (ecritures des analystes) : un en-tete Origin ou Referer est exige ; les navigateurs
+    l'envoient toujours pour un POST fetch de meme origine (console et PWA)."""
     o = headers.get("Origin") or headers.get("Referer") or ""
     if not o:
-        return True   # client non navigateur (curl local) : la session reste exigee
+        return not strict   # lecture ou client local non navigateur : la session reste exigee
     import urllib.parse as _uparse
     host = _uparse.urlparse(o).netloc.split(":")[0].lower()
     return host in SOC_ORIGINS
@@ -2186,7 +3024,12 @@ def get_siem_ops():
             pass
     # unites en echec
     failed = [l.split()[0] for l in _run(["systemctl", "--failed", "--no-legend", "--plain"]).splitlines() if l.strip()]
-    add("failed", "Services en échec", "crit" if failed else "ok", str(len(failed)), ", ".join(failed[:8]))
+    # Une tâche périodique (déclenchée par un timer/path) en échec est relancée à son prochain passage :
+    # « à surveiller ». Un service permanent en échec reste critique.
+    periodic = [u for u in failed if _run(["systemctl", "show", u, "-p", "TriggeredBy", "--value"]).strip()]
+    lasting = [u for u in failed if u not in periodic]
+    add("failed", "Services en échec", "crit" if lasting else ("warn" if periodic else "ok"), str(len(failed)),
+        ", ".join(lasting[:8] + [u + " (périodique)" for u in periodic[:8]]))
     # certificat de la console
     end = _run(["openssl", "x509", "-enddate", "-noout", "-in", "/etc/nginx/ssl/graylog.crt"]).replace("notAfter=", "")
     try:
@@ -2273,6 +3116,7 @@ _PROD_PREFIXES = ("/var/lib", "/etc", "/var/www", "/var/log", "/usr", "/opt/oms-
 
 def state_paths():
     return {"MOBILE_SUBS_FILE": SUBS_FILE, "MOBILE_CASES_FILE": CASES_FILE, "MOBILE_WATCH_FILE": WATCH_FILE,
+            "MOBILE_REVOKED_FILE": REVOKED_FILE,
             "SOC_REQ_DIR": SOC_REQ_DIR, "SOC_ADMIN_DIR": SOC_ADMIN_DIR,
             "SOC_APPEARANCE_DIR": SOC_APPEARANCE_DIR, "SOC_MODULES_DIR": SOC_MODULES_DIR}
 
@@ -2429,7 +3273,7 @@ def _audit_hash(entry):
 
 
 def audit_append(actor, event, action, target="", motif="", before=None, after=None, result="",
-                 request_id="", ip="", extra=None):
+                 request_id="", ip="", extra=None, journal=None):
     """Ajoute une entrée au journal d'audit (ajout seul, chaînage SHA-256, verrou fichier)."""
     entry = {"ts": _now_iso(), "actor": str(actor or "?")[:64], "role": role_of(actor) or "",
              "ip": str(ip or "")[:45], "event": event, "action": action, "target": str(target)[:200],
@@ -2439,7 +3283,7 @@ def audit_append(actor, event, action, target="", motif="", before=None, after=N
         entry["extra"] = extra
     os.makedirs(SOC_ADMIN_DIR, exist_ok=True)
     with _ADMIN_LOCK:
-        fd = os.open(ADMIN_AUDIT_FILE, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o640)
+        fd = os.open(journal or ADMIN_AUDIT_FILE, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o640)
         with os.fdopen(fd, "rb+") as fh:
             _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
             try:
@@ -2453,7 +3297,7 @@ def audit_append(actor, event, action, target="", motif="", before=None, after=N
                 os.fsync(fh.fileno())
             finally:
                 _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
-    if SOC_ADMIN_GELF_URL:
+    if SOC_ADMIN_GELF_URL and not journal:   # journal DLP : jamais copié vers l'index général
         threading.Thread(target=_audit_gelf, args=(entry,), daemon=True).start()
     return entry
 
@@ -2472,11 +3316,11 @@ def _audit_gelf(entry):
         pass
 
 
-def audit_read(limit=200):
+def audit_read(limit=200, path=None):
     """Dernières entrées + vérification complète de la chaîne."""
     entries, ok, broken_at, prev = [], True, None, "0" * 64
     try:
-        with open(ADMIN_AUDIT_FILE, encoding="utf-8", errors="replace") as fh:
+        with open(path or ADMIN_AUDIT_FILE, encoding="utf-8", errors="replace") as fh:
             for n, line in enumerate(fh, 1):
                 if not line.strip():
                     continue
@@ -3061,10 +3905,10 @@ APPEARANCE_SUBTITLE_DEFAULT = "OMNITECH SECURITY"
 _APPEARANCE_LOGO_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 # Valeurs d'origine = celles de mobile/soc/app-professional.css (:root et html[data-theme=light]).
 APPEARANCE_DEFAULTS = {
-    "dark": {"pro-accent": "#447ce2", "cy": "#87b4ff", "bg": "#0c1220", "card": "#151f30",
-             "fg": "#eaf0f8", "mut": "#b0bed2", "pro-sidebar": "#101a2c"},
-    "light": {"pro-accent": "#285eb8", "cy": "#2859ad", "bg": "#f1f4f9", "card": "#ffffff",
-              "fg": "#182740", "mut": "#53647b", "pro-sidebar": "#15253f"},
+    "dark": {"pro-accent": "#2f64d0", "cy": "#7aa7ff", "bg": "#0b111d", "card": "#121a29",
+             "fg": "#e8eef7", "mut": "#b6c3d6", "pro-sidebar": "#101a2c"},
+    "light": {"pro-accent": "#1f55c0", "cy": "#1f55c0", "bg": "#f2f5fa", "card": "#ffffff",
+              "fg": "#131e32", "mut": "#46566f", "pro-sidebar": "#15253f"},
 }
 APPEARANCE_LABELS = {
     "pro-accent": "Accent principal (boutons, éléments actifs)", "cy": "Accent du texte (liens, valeurs mises en avant)",
@@ -3445,7 +4289,8 @@ def modules_validate_config(raw):
         raise AdminError("vingt pages de modules au maximum")
     normalized, seen = [], set()
     page_keys = {"id", "title", "description", "enabled", "min_role", "stream_ids", "event_sources",
-                 "integration_ids", "query", "days", "graylog_dashboard_id", "widgets", "template_id", "template_revision"}
+                 "integration_ids", "query", "days", "graylog_dashboard_id", "graylog_dashboard_ids", "widgets",
+                 "template_id", "template_revision"}
     for page in pages:
         if not isinstance(page, dict) or set(page) - page_keys:
             raise AdminError("page de module invalide")
@@ -3466,6 +4311,9 @@ def modules_validate_config(raw):
         dashboard = page.get("graylog_dashboard_id", "")
         if not isinstance(dashboard, str) or (dashboard and not _GL_ID_RE.fullmatch(dashboard)):
             raise AdminError("identifiant de dashboard Graylog invalide")
+        dashboards = _module_strings(page.get("graylog_dashboard_ids", []), _GL_ID_RE, 10, "dashboards")
+        if dashboard and dashboard not in dashboards:
+            dashboards.insert(0, dashboard)
         widgets = page.get("widgets")
         if not isinstance(widgets, list) or not 1 <= len(widgets) <= 12:
             raise AdminError("une à douze widgets sont requis par page")
@@ -3507,7 +4355,7 @@ def modules_validate_config(raw):
             "event_sources": _module_strings(page.get("event_sources", []), _MODULE_SOURCE, 30, "sources"),
             "integration_ids": _module_strings(page.get("integration_ids", []), _MODULE_SOURCE, 30, "intégrations"),
             "query": _module_text(page.get("query", ""), 1000, "recherche"), "days": days,
-            "graylog_dashboard_id": dashboard, "widgets": output})
+            "graylog_dashboard_id": dashboard, "graylog_dashboard_ids": dashboards, "widgets": output})
         if "template_id" in page or "template_revision" in page:
             if (not isinstance(page.get("template_id"), str) or not _MODULE_SLUG.fullmatch(page["template_id"])
                     or type(page.get("template_revision")) is not int or not 1 <= page["template_revision"] <= 100000):
@@ -3575,7 +4423,8 @@ def _x_modules(c, actor, motif, rid):
 
 
 def _module_public(page):
-    return {key: page[key] for key in ("id", "title", "description", "min_role", "days", "stream_ids", "graylog_dashboard_id")}
+    return {key: page[key] for key in ("id", "title", "description", "min_role", "days", "stream_ids",
+                                        "graylog_dashboard_id", "graylog_dashboard_ids")}
 
 
 def modules_public(user):
@@ -3814,7 +4663,7 @@ def _modules_templates():
             raise ValueError("invalid integration catalog entry")
         seen.add(identifier)
         module = _modules_json(os.path.join(directory, identifier, "manifest.json"))
-        if module.get("id") != identifier or module.get("schema_version") != 1:
+        if module.get("id") != identifier or module.get("schema_version") not in (1, 2):
             raise ValueError("invalid integration manifest")
         revision = module.get("revision")
         if type(revision) is not int or revision < 1:
@@ -4482,21 +5331,948 @@ def get_soc_kpi(days=30):
     graylog_get = (lambda path: _graylog("GET", path)) if _graylog_token() else None
     try:
         return mod.compute(os_search, graylog_get, days=days, log_index="omni-*", cases_file=CASES_FILE,
-                           admin_dir=SOC_ADMIN_DIR, tz=SOC_KPI_TZ,
+                           admin_dir=SOC_ADMIN_DIR, tz=SOC_KPI_TZ, streams_cache=os.path.join(SOC_ADMIN_DIR, "stream-titles.json"),
                            mitre_csv=_setting("MITRE_LOOKUP", OMNI_REPO_DIR + "/lookups/mitre-attack.csv"))
     except mod.KpiError:
         raise SearchBackendError(502) from None
 
 
+# Messages français accentués à côté du code technique « error » (inchangé : le front, le service worker
+# et les tests s'appuient dessus). Ajoutés seulement si la réponse n'en porte pas déjà un.
+_ERR_MESSAGES = {
+    "not found": "Ressource introuvable.",
+    "forbidden": "Accès refusé.",
+    "auth": "Session absente ou expirée : reconnectez-vous.",
+    "rate_limited": "Trop de tentatives : patientez quelques minutes avant de réessayer.",
+    "search_unavailable": "Les données de recherche sont indisponibles. Réessayer après vérification du service.",
+    "requete invalide": "Requête invalide : vérifiez la saisie.",
+    "ip requise": "Une adresse IP est requise.",
+    "internal": "Erreur interne : réessayez, puis signalez-la si elle persiste.",
+    "too_many_streams": "Trop de flux en direct sont ouverts : fermez un onglet de la console puis réessayez.",
+    "requête trop volumineuse": "La requête est trop volumineuse.",
+    "kpi_unavailable": "Les indicateurs SOC sont indisponibles.",
+    "kpi_error": "Les indicateurs SOC n'ont pas pu être calculés.",
+}
+def _with_message(obj):
+    if isinstance(obj, dict) and isinstance(obj.get("error"), str) and not obj.get("message"):
+        text = _ERR_MESSAGES.get(obj["error"])
+        if text:
+            obj = dict(obj)
+            obj["message"] = text
+    return obj
+POST_MAX_BODY = 65536                       # corps JSON hors administration (l'administration a ses propres plafonds)
+SSE_MAX = int(CONF.get("MOBILE_SSE_MAX", "100"))   # flux temps réel simultanés (tous utilisateurs) ; 0 = sans plafond
+_SSE_LOCK = threading.Lock()
+_SSE_ACTIVE = [0]
+def _sse_acquire():
+    with _SSE_LOCK:
+        if SSE_MAX > 0 and _SSE_ACTIVE[0] >= SSE_MAX:
+            return False
+        _SSE_ACTIVE[0] += 1
+        return True
+def _sse_release():
+    with _SSE_LOCK:
+        _SSE_ACTIVE[0] = max(0, _SSE_ACTIVE[0] - 1)
+def _sse_pause(idle):
+    """Pause entre deux lectures : 4 s tant que des événements arrivent, jusqu'à 10 s quand tout est calme."""
+    return min(10, 4 + 2 * min(max(idle, 0), 3))
+def _sse_wait(conn, secs):
+    """Attend `secs` s entre deux lectures, mais par tranches d'une seconde : si le navigateur a fermé la
+    connexion (onglet fermé, coupure réseau), lève ConnectionResetError tout de suite pour libérer le
+    créneau du flux au lieu d'attendre la prochaine écriture."""
+    import select, socket as _sk
+    end = time.monotonic() + secs
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        try:
+            ready = select.select([conn], [], [], min(1.0, left))[0]
+        except (OSError, ValueError):
+            raise ConnectionResetError("connexion fermée")
+        if ready:
+            try:
+                data = conn.recv(4096, _sk.MSG_PEEK)
+            except (BlockingIOError, InterruptedError):
+                continue
+            if not data:
+                raise ConnectionResetError("client parti")
+            conn.recv(len(data))            # octets inattendus d'un flux en lecture seule : on les jette
+_SWR_AGE: dict = {}                                    # nom de lecture -> âge (s) de la dernière valeur servie
+def _data_age(*names):
+    """Âge en secondes de la plus ancienne des lectures nommées, telle que servie en dernier (0 = recalculée)."""
+    return int(max([_SWR_AGE.get(n, 0) for n in names] or [0]))
+def _with_age(obj, *names):
+    return dict(obj, age_s=_data_age(*names)) if isinstance(obj, dict) else obj
+class _BodyRefused(Exception):
+    def __init__(self, code, error):
+        super().__init__(error)
+        self.code, self.error = code, error
+# ------------------------------------------------------------------ OMNI-DLP (détection seule, lecture seule)
+# Page « DLP » de la console : aucune écriture sur le SI, aucune action. Seule trace écrite : le journal chaîné des
+# consultations nominatives (dlp-consult.jsonl, jamais copié vers omni-*). Index propre « dlp_* », jamais dans SOC_LOG_INDICES.
+import datetime
+import unicodedata
+DLP_INDEX = _setting("DLP_INDEX", "dlp_*")
+if not re.fullmatch(r"dlp_[a-z0-9_-]{0,60}\*?", DLP_INDEX):
+    sys.exit("FATAL omni-mobile: DLP_INDEX doit être un motif d'index dlp_*")
+DLP_SITE_DIR = _setting("DLP_SITE_DIR", "/etc/omni-siem/dlp")
+DLP_CATALOGUE = _setting("DLP_CATALOGUE", OMNI_REPO_DIR + "/docs/dlp/rules-catalogue.json")
+# Liste explicite des comptes autorisés aux vues nominatives. Vide = fermé par défaut : seuls les administrateurs de la console
+# y accèdent (le rôle par défaut des comptes sans rôle explicite est « analyste » : il ne suffit donc jamais seul).
+DLP_ANALYSTS = {u.strip().lower() for u in CONF.get("DLP_ANALYSTS", "").split(",") if u.strip()}
+DLP_CONSULT_FILE = os.path.join(SOC_ADMIN_DIR, "dlp-consult.jsonl")
+DLP_MAX_ROWS = 200
+DLP_RATE_MAX = 30          # consultations nominatives par utilisateur et par fenêtre de 5 minutes
+_DLP_RATE: dict = {}
+# Liste fermée des champs renvoyés : jamais de message libre, d'URL complète, de contenu ni de texte d'assistant.
+DLP_FIELDS = ["timestamp", "user", "host_name", "src_ip", "file_path", "file_name", "file_hash", "process_name",
+              "url_domain", "dlp_event_id", "dlp_rule_id", "dlp_category", "dlp_severity", "dlp_confidence",
+              "dlp_evidence_level", "dlp_observation", "dlp_source", "dlp_source_type", "dlp_destination",
+              "dlp_destination_type", "dlp_destination_channel", "dlp_ai_provider", "dlp_ai_status",
+              "dlp_file_classification", "dlp_bytes_transferred", "dlp_file_count", "dlp_session_count", "dlp_correlation_id",
+              "dlp_target_account", "dlp_target_type", "dlp_share_id", "dlp_operation", "dlp_identity_key",
+              "dlp_signal", "dlp_service_id", "dlp_attribution", "dlp_classification_basis",
+              "dlp_score_breakdown", "dlp_supersedes", "dlp_member_event_ids", "dlp_window_start"]
+# Même liste que l'énumération dlp_source_type du contrat (test d'égalité) ; la source d'assistant M365 est écrite en deux morceaux
+# pour ne pas contenir un nom de fournisseur dans le dépôt.
+DLP_SOURCE_TYPES = ["endpoint", "file_server", "sharepoint", "onedrive", "nextcloud", "network", "m365_co" + "pilot", "directory"]
+DLP_STORAGE_TYPES = ["file_server", "sharepoint", "onedrive", "nextcloud"]
+DLP_SITE_FILES = ["dlp.json", "destinations.json", "classification.json", "exceptions.json"]
+DLP_TABS = {"read": ["file_access", "download"], "deleted": ["delete"], "shared": ["share"],
+            "links": None, "rights": ["permission_change"], "received": None, "all": None}
+_DLP_CAT: dict = {}
+class DlpError(Exception):
+    def __init__(self, status, code, message):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(message)
+def dlp_role_ok(user):
+    """Vues nominatives : rôle analyste au moins ET appartenance à DLP_ANALYSTS ; liste vide = administrateurs seulement."""
+    if not role_at_least(user, "analyste"):
+        return False
+    if not DLP_ANALYSTS:
+        return soc_is_admin(user)
+    return (user or "").strip().lower() in DLP_ANALYSTS
+def _dlp_days(value, default=30, high=90):
+    try:
+        return max(1, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
+def _dlp_buckets(agg):
+    return agg.get("buckets", []) if isinstance(agg, dict) else []
+def _dlp_read_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+def get_dlp_rules():
+    """Catalogue des règles (fichier du dépôt) : identifiant, titre, catégorie, disponibilité, sources, seuils."""
+    try:
+        mtime = os.path.getmtime(DLP_CATALOGUE)
+    except OSError:
+        return {}
+    if _DLP_CAT.get("key") != (DLP_CATALOGUE, mtime):
+        data = _dlp_read_json(DLP_CATALOGUE) or {}
+        rules = {}
+        for r in data.get("rules", []):
+            if isinstance(r, dict) and re.fullmatch(r"DLP-\d{3}", str(r.get("id", ""))):
+                rules[r["id"]] = {"id": r["id"], "title": str(r.get("title", "")).replace("DLP - ", "", 1),
+                                  "category": r.get("category", ""), "availability": r.get("availability", ""),
+                                  "default_state": r.get("default_state", ""), "severity": (r.get("severity") or {}).get("default", ""),
+                                  "max_evidence": r.get("max_evidence_level", ""), "sources": list(r.get("sources_required") or []),
+                                  "thresholds": [{"name": t.get("name"), "default": t.get("default"), "unit": str(t.get("unit") or ""),
+                                                  "description": str(t.get("description") or "")[:300]} for t in (r.get("thresholds") or [])[:8]],
+                                  "description": str(r.get("description") or "")[:600], "window_minutes": (r.get("window") or {}).get("size_minutes")}
+        _DLP_CAT.update(key=(DLP_CATALOGUE, mtime), rules=rules)
+    return _DLP_CAT.get("rules", {})
+def _dlp_site():
+    """Fichiers de site : présence, date, validité JSON. Aucune écriture, aucun secret affiché."""
+    out, data = [], {}
+    for name in DLP_SITE_FILES:
+        path = os.path.join(DLP_SITE_DIR, name)
+        item = {"name": name, "present": os.path.isfile(path), "valid": None, "modified": None}
+        if item["present"]:
+            parsed = _dlp_read_json(path)
+            item["valid"] = parsed is not None
+            try:
+                item["modified"] = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+            except OSError:
+                pass
+            if parsed is not None:
+                data[name] = parsed
+        out.append(item)
+    hashes = os.path.join(DLP_SITE_DIR, "hashes.d")
+    out.append({"name": "hashes.d", "present": os.path.isdir(hashes), "valid": None, "modified": None})
+    return out, data
+def _dlp_state():
+    """absent : aucun index dlp_ ; empty : index sans événement DLP ; ready : données. Jamais un zéro silencieux."""
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": {"term": {"event_source": "dlp"}}})
+    if (res.get("_shards") or {}).get("total", 0) == 0:
+        return "absent"
+    return "ready" if res["hits"]["total"]["value"] > 0 else "empty"
+def _dlp_empty(state):
+    msg = ("Aucune donnée DLP pour l'instant : la collecte n'est pas encore activée." if state == "absent"
+           else "Aucun événement DLP enregistré pour l'instant.")
+    return {"available": True, "state": state, "message": msg}
+def _dlp_superseded(days):
+    res = os_search(DLP_INDEX, {"size": 0, "query": {"bool": {"filter": [
+        {"term": {"event_source": "dlp"}}, {"range": {"timestamp": {"gte": f"now-{days}d"}}}]}},
+        "aggs": {"s": {"terms": {"field": "dlp_supersedes", "size": 2000}}}})
+    agg = res["aggregations"]["s"]
+    if isinstance(agg, dict) and agg.get("sum_other_doc_count"):
+        # au-delà de 2000 versions remplacées, certaines seraient comptées deux fois : on le dit au lieu de le taire
+        print("WARN omni-mobile: DLP superseded versions exceed 2000, some events may be counted twice", file=sys.stderr)
+    return [str(b.get("key")) for b in _dlp_buckets(agg) if b.get("key")]
+def _dlp_query(days, extra=(), supersede=True):
+    """Requête de base : événements DLP de la fenêtre ; une version remplacée par une corrélation tardive n'est jamais comptée deux fois."""
+    q = {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"range": {"timestamp": {"gte": f"now-{days}d"}}}] + list(extra)}}
+    if supersede:
+        old = _dlp_superseded(days)
+        if old:
+            q["bool"]["must_not"] = [{"terms": {"dlp_event_id": old}}]
+    return q
+def _dlp_rule_states(rules, cfg):
+    """État effectif de chaque règle : celui du site (dlp.json) sinon celui du catalogue. Une seule définition pour /status et /admin."""
+    site_rules = cfg.get("rules") if isinstance(cfg.get("rules"), dict) else {}
+    out = {}
+    for rid, r in rules.items():
+        site = site_rules.get(rid)
+        out[rid] = (site.get("state") if isinstance(site, dict) else None) or r["default_state"]
+    return out
+def _dlp_title(rule_id):
+    return (get_dlp_rules().get(rule_id) or {}).get("title", "")
+def _dlp_counts(agg):
+    return [{"k": b.get("key"), "n": b.get("doc_count", 0)} for b in _dlp_buckets(agg)]
+def _dlp_feed_freshness():
+    """Fraîcheur des sources déjà collectées (lecture seule) : minutes depuis le dernier message, ou None si indisponible."""
+    try:
+        res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": "now-3d"}}}]}},
+                                   "aggs": {"s": {"terms": {"field": "event_source", "size": 60},
+                                                  "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+    except SearchBackendError:
+        return None
+    now = time.time() * 1000
+    out = {}
+    for b in _dlp_buckets(res["aggregations"]["s"]):
+        v = (b.get("last") or {}).get("value")
+        if b.get("key") in ("windows_security", "sysmon", "fortigate", "m365") and v:
+            out[b["key"]] = int(max(0, (now - v) / 60000))
+    return out
+def get_dlp_status():
+    """Où en est-on : état de l'index, règles, fichiers de site, sources. Sans aucun nom de compte ou d'hôte."""
+    state = _dlp_state()
+    rules = get_dlp_rules()
+    files, site = _dlp_site()
+    cfg = site.get("dlp.json") or {}
+    sources_cfg = cfg.get("sources") if isinstance(cfg.get("sources"), dict) else {}
+    seen = {}
+    if state == "ready":
+        res = os_search(DLP_INDEX, {"size": 0, "query": {"term": {"event_source": "dlp"}},
+                                    "aggs": {"s": {"terms": {"field": "dlp_source_type", "size": 20},
+                                                   "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+        for b in _dlp_buckets(res["aggregations"]["s"]):
+            seen[b.get("key")] = (b.get("last") or {}).get("value")
+    now = time.time() * 1000
+    sources = []
+    for t in DLP_SOURCE_TYPES:
+        enabled = bool((sources_cfg.get(t) or {}).get("enabled")) if isinstance(sources_cfg.get(t), dict) else False
+        last = seen.get(t)
+        if last:
+            age = int(max(0, (now - last) / 60000))
+            status = "receiving" if age <= 1440 else "silent"
+        else:
+            age, status = None, ("preparing" if enabled else "not_ready")
+        sources.append({"type": t, "enabled": enabled, "status": status, "last_minutes": age})
+    avail = {}
+    for r in rules.values():
+        avail[r["availability"]] = avail.get(r["availability"], 0) + 1
+    states = list(_dlp_rule_states(rules, cfg).values())
+    return {"available": True, "state": state, "rules_total": len(rules), "rules_by_availability": avail,
+            "rules_in_burn_in": states.count("burn_in"), "rules_active": states.count("active"),
+            "rules_disabled": states.count("disabled"),
+            "site_files": files, "sources": sources, "feeds": _dlp_feed_freshness(),
+            "catalogue_loaded": bool(rules)}
+def _dlp_overview_extras(days):
+    """Compteurs séparés (21/12/2026) : signaux et activités observées sont deux objets distincts ; personnes identifiées et adresses
+    non attribuées aussi ; priorités calculées. Aucun nom."""
+    unattr = _dlp_unattributed_clause()
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": _dlp_query(days), "aggs": {
+        "act": {"filter": {"bool": {"must_not": [_dlp_rule_clause()]}}},
+        "sessions": {"sum": {"field": "dlp_session_count"}},
+        "people": {"filter": {"bool": {"must_not": [unattr]}}, "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}},
+        "addr": {"filter": unattr, "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}}}})
+    a = res.get("aggregations") or {}
+    rows, total = _dlp_scan_signals(days)
+    return {"activities": (a.get("act") or {}).get("doc_count", 0), "sessions": int(((a.get("sessions") or {}).get("value")) or 0),
+            "people_identified": (((a.get("people") or {}).get("n")) or {}).get("value", 0),
+            "addresses_unattributed": (((a.get("addr") or {}).get("n")) or {}).get("value", 0),
+            "by_priority": {p: sum(1 for r in rows if r["priority"] == p) for p in _DLP_PRIORITIES}, "signals_capped": total > len(rows)}
+def get_dlp_overview(days=30):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    # événements portant une règle : le contrat autorise la chaîne vide pour un événement brut normalisé, que exists compterait
+    q = _dlp_query(days, [{"bool": {"filter": [{"exists": {"field": "dlp_rule_id"}}], "must_not": [{"term": {"dlp_rule_id": ""}}]}}])
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
+        "day": {"date_histogram": {"field": "timestamp", "calendar_interval": "day", "format": "yyyy-MM-dd"},
+                "aggs": {"sev": {"terms": {"field": "dlp_severity", "size": 4}}}},
+        "rule": {"terms": {"field": "dlp_rule_id", "size": 40}},
+        "ev": {"terms": {"field": "dlp_evidence_level", "size": 4}},
+        "obs": {"terms": {"field": "dlp_observation", "size": 4}},
+        "sev": {"terms": {"field": "dlp_severity", "size": 4}},
+        "chains": {"cardinality": {"field": "dlp_correlation_id"}}}})
+    a = res["aggregations"]
+    per_day = []
+    for b in _dlp_buckets(a["day"]):
+        sev = {x.get("key"): x.get("doc_count", 0) for x in _dlp_buckets(b.get("sev"))}
+        per_day.append({"day": b.get("key_as_string"), "info": sev.get("INFO", 0), "high": sev.get("ELEVE", 0)})
+    rules = [{"id": c["k"], "title": _dlp_title(c["k"]), "n": c["n"]} for c in _dlp_counts(a["rule"]) if c["k"]][:10]
+    out = {"available": True, "state": "ready", "days": days, "total": res["hits"]["total"]["value"],
+            "chains": (a.get("chains") or {}).get("value", 0), "per_day": per_day, "by_rule": rules,
+            "by_evidence": _dlp_counts(a["ev"]), "by_observation": _dlp_counts(a["obs"]), "by_severity": _dlp_counts(a["sev"])}
+    out.update(_dlp_overview_extras(days))
+    return out
+def get_dlp_ai(days=30):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    ai = {"bool": {"should": [{"terms": {"dlp_category": ["ai_usage", "ai_transfer"]}}, {"term": {"dlp_destination_type": "ai"}}],
+                   "minimum_should_match": 1}}
+    q = _dlp_query(days, [ai])
+    chain_ids = ["DLP-009", "DLP-023", "DLP-024", "DLP-025", "DLP-029", "DLP-030", "DLP-031"]
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
+        "svc": {"terms": {"field": "dlp_service_id", "size": 30}, "aggs": {
+            "accounts": {"filter": {"bool": {"must_not": [_dlp_unattributed_clause()]}}, "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}},
+            "addresses": {"filter": _dlp_unattributed_clause(), "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}},
+            "sessions": {"sum": {"field": "dlp_session_count"}},
+            "status": {"terms": {"field": "dlp_ai_status", "size": 1}},
+            "sent": {"filter": {"terms": {"dlp_evidence_level": ["n2_transfer", "n3_file_associated"]}},
+                     "aggs": {"bytes": {"sum": {"field": "dlp_bytes_transferred"}}}}}},
+        "status": {"terms": {"field": "dlp_ai_status", "size": 6}},
+        "channel": {"terms": {"field": "dlp_destination_channel", "size": 4}},
+        "unknown": {"filter": {"term": {"dlp_ai_status": "unknown"}},
+                    "aggs": {"dest": {"terms": {"field": "dlp_destination", "size": 30}}}},
+        "chain": {"filter": {"terms": {"dlp_rule_id": chain_ids}}, "aggs": {
+            "rule": {"terms": {"field": "dlp_rule_id", "size": 10}, "aggs": {
+                "chains": {"cardinality": {"field": "dlp_correlation_id"}},
+                "ev": {"terms": {"field": "dlp_evidence_level", "size": 4}}}}}}}})
+    a = res["aggregations"]
+    services = []
+    for b in _dlp_buckets(a["svc"]):
+        st = _dlp_buckets(b.get("status"))
+        services.append({"service": b.get("key"), "contacts": b.get("doc_count", 0),
+                         "accounts": ((b.get("accounts") or {}).get("n") or {}).get("value", 0),
+                         "addresses": ((b.get("addresses") or {}).get("n") or {}).get("value", 0),
+                         "sessions": int(((b.get("sessions") or {}).get("value")) or 0), "status": st[0]["key"] if st else "",
+                         "bytes": int((((b.get("sent") or {}).get("bytes") or {}).get("value")) or 0),
+                         "measured": ((b.get("sent") or {}).get("doc_count", 0)) > 0})
+    chains = [{"id": b.get("key"), "title": _dlp_title(b.get("key")), "chains": (b.get("chains") or {}).get("value", 0),
+               "evidence": _dlp_counts(b.get("ev"))} for b in _dlp_buckets((a["chain"] or {}).get("rule"))]
+    return {"available": True, "state": "ready", "days": days, "total": res["hits"]["total"]["value"],
+            "services": services, "statuses": _dlp_counts(a["status"]), "channels": _dlp_counts(a["channel"]),
+            "unknown": _dlp_counts((a["unknown"] or {}).get("dest")), "chains": chains}
+def get_dlp_storage(days=30):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    window = max(days, 28)
+    q = _dlp_query(window, [{"terms": {"dlp_source_type": DLP_STORAGE_TYPES}}])
+    # la fenêtre de base couvre 28 jours (comparaison à la normale) : tout ce qui est affiché « sur la période » est borné à `days`
+    inwin = {"range": {"timestamp": {"gte": f"now-{days}d"}}}
+    recent, before = {"range": {"timestamp": {"gte": "now-7d"}}}, {"range": {"timestamp": {"gte": "now-28d", "lt": "now-7d"}}}
+    hist = {"date_histogram": {"field": "timestamp", "calendar_interval": "day", "format": "yyyy-MM-dd"}}
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
+        "plat": {"terms": {"field": "dlp_source_type", "size": 6}, "aggs": {
+            "recent": {"filter": recent}, "before": {"filter": before},
+            "last": {"max": {"field": "timestamp"}}}},
+        "day": {"filter": inwin, "aggs": {"h": dict(hist, aggs={"cat": {"terms": {"field": "dlp_category", "size": 12}}})}},
+        "external": {"filter": {"bool": {"filter": [inwin, {"term": {"dlp_category": "share"}},
+                                                     {"terms": {"dlp_target_type": ["guest", "anyone_link"]}}]}},
+                     "aggs": {"day": hist}},
+        "org_link": {"filter": {"bool": {"filter": [inwin, {"term": {"dlp_target_type": "org_link"}}]}}},
+        "groups": {"filter": {"bool": {"filter": [inwin, {"term": {"dlp_rule_id": "DLP-037"}}]}}, "aggs": {"day": hist}}}})
+    a = res["aggregations"]
+    def series(agg):
+        return [{"day": b.get("key_as_string"), "n": b.get("doc_count", 0)} for b in _dlp_buckets(agg)]
+    plats = []
+    for b in _dlp_buckets(a["plat"]):
+        r, p = (b.get("recent") or {}).get("doc_count", 0), (b.get("before") or {}).get("doc_count", 0)
+        plats.append({"platform": b.get("key"), "recent_7d": r, "daily_normal": round(p / 21.0, 1), "daily_recent": round(r / 7.0, 1),
+                      "last": (b.get("last") or {}).get("value")})
+    per_day = []
+    for b in _dlp_buckets((a["day"] or {}).get("h")):
+        row = {"day": b.get("key_as_string")}
+        row.update({c["key"]: c["doc_count"] for c in _dlp_buckets(b.get("cat"))})
+        per_day.append(row)
+    return {"available": True, "state": "ready", "days": days, "platforms": plats, "per_day": per_day,
+            "external_shares": series((a["external"] or {}).get("day")), "external_total": (a["external"] or {}).get("doc_count", 0),
+            "org_links": (a["org_link"] or {}).get("doc_count", 0), "group_changes": series((a["groups"] or {}).get("day")),
+            "group_total": (a["groups"] or {}).get("doc_count", 0)}
+def get_dlp_admin():
+    """Administration en lecture seule : catalogue, fichiers de site, destinations, classification, exceptions, contrôles."""
+    rules, (files, site) = get_dlp_rules(), _dlp_site()
+    cfg = site.get("dlp.json") or {}
+    sources_cfg = cfg.get("sources") if isinstance(cfg.get("sources"), dict) else {}
+    effective = _dlp_rule_states(rules, cfg)
+    table = []
+    for r in rules.values():
+        state = effective[r["id"]]
+        enabled = [bool((sources_cfg.get(s) or {}).get("enabled")) if isinstance(sources_cfg.get(s), dict) else False for s in r["sources"]]
+        table.append(dict(r, state=state, source_enabled=bool(enabled) and all(enabled)))
+    dest = site.get("destinations.json") or {}
+    services = [s for s in dest.get("services", []) if isinstance(s, dict)]
+    by_status = {}
+    for s in services:
+        by_status[s.get("status", "unknown")] = by_status.get(s.get("status", "unknown"), 0) + 1
+    unknown = [{"id": s.get("id"), "type": s.get("type")} for s in services if s.get("status") == "unknown"][:60]
+    cls = site.get("classification.json") or {}
+    cls_rules = [{"level": r.get("level"), "justification": str(r.get("justification", ""))[:200], "owner": str(r.get("owner", ""))[:60]}
+                 for r in cls.get("rules", []) if isinstance(r, dict)][:80]
+    today = datetime.date.today()
+    exceptions = []
+    for e in (site.get("exceptions.json") or {}).get("exceptions", []):
+        if not isinstance(e, dict):
+            continue
+        try:
+            left = (datetime.date.fromisoformat(str(e.get("expires"))) - today).days
+        except ValueError:
+            left = None
+        exceptions.append({"expires": e.get("expires"), "days_left": left, "reason": str(e.get("reason", ""))[:200], "owner": str(e.get("owner", ""))[:60]})
+    checks = []
+    if not rules:
+        checks.append({"level": "warn", "code": "catalogue_missing"})
+    if any(f["present"] and f["valid"] is False for f in files):
+        checks.append({"level": "warn", "code": "site_file_invalid"})
+    if not any(f["present"] for f in files if f["name"] != "hashes.d"):
+        checks.append({"level": "info", "code": "site_files_absent"})
+    if any(x["days_left"] is not None and x["days_left"] < 0 for x in exceptions):
+        checks.append({"level": "warn", "code": "exception_expired"})
+    if any(r["state"] == "active" and not r["source_enabled"] for r in table):
+        checks.append({"level": "warn", "code": "active_rule_source_disabled"})
+    journal = audit_read(1, DLP_CONSULT_FILE)
+    return {"available": True, "rules": table, "site_files": files, "destinations": {"total": len(services), "by_status": by_status, "unknown": unknown},
+            "classification": {"default_level": cls.get("default_level"), "rules": cls_rules}, "exceptions": exceptions,
+            "checks": checks, "journal": {"chain_ok": journal["chain_ok"], "entries": journal["total"], "broken_at_line": journal["broken_at_line"]}}
+_DLP_SUBJECT_FORBIDDEN = set('*?<>|"')   # impossibles dans un nom de fichier Windows comme dans un compte ; jamais utiles ici
+def _dlp_check_subject(subject):
+    """Sujet recherché : tout nom de fichier, de compte ou d'enchaînement réel (accents, apostrophes, tirets longs, crochets...) ;
+    refus des caractères de contrôle et de ceux qui ne peuvent figurer dans un nom Windows. Le sujet n'entre que dans des requêtes `term`."""
+    if len(subject) < 2:
+        raise DlpError(400, "bad_subject", "Sujet recherché absent ou trop court (2 caractères minimum).")
+    if len(subject) > 260:
+        raise DlpError(400, "bad_subject", "Sujet recherché trop long (260 caractères maximum).")
+    bad = sorted({c for c in subject if c in _DLP_SUBJECT_FORBIDDEN or unicodedata.category(c).startswith("C")})
+    if bad:
+        shown = " ".join(c for c in bad if c.isprintable())
+        raise DlpError(400, "bad_subject", "Caractères non pris en charge dans la recherche : retirez " + shown + "." if shown
+                       else "Caractères de contrôle non pris en charge dans la recherche.")
+def _dlp_rate_ok(user):
+    now = time.time()
+    with _ADMIN_LOCK:
+        hist = [t for t in _DLP_RATE.get(user, []) if now - t < 300]
+        if len(hist) >= DLP_RATE_MAX:
+            _DLP_RATE[user] = hist
+            return False
+        hist.append(now)
+        _DLP_RATE[user] = hist
+    return True
+def _dlp_row(hit):
+    src = hit.get("_source") or {}
+    row = {}
+    for k in DLP_FIELDS:
+        v = src.get(k)
+        if v is None or v == "" or k == "dlp_member_event_ids":
+            continue
+        row[k] = v if isinstance(v, (int, float, bool)) else str(v)[:500]
+    return row
+def get_dlp_investigation(kind, subject, days, tab, limit, offset=0, category="", min_class=""):
+    """Vue nominative : l'appelant a déjà été contrôlé (rôle, motif, débit) ; la consultation est journalisée par la route."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    low = subject.lower()
+    who_user = {"bool": {"should": [{"terms": {"user": [subject, low]}}, {"terms": {"dlp_identity_key": [subject, low]}}],
+                         "minimum_should_match": 1}}
+    who_target = {"terms": {"dlp_target_account": [subject, low]}}
+    body = {"size": limit, "track_total_hits": True, "_source": DLP_FIELDS, "timeout": "10s"}
+    # 21/12/2026 : pagination et filtres (action, sensibilité) ; ils s'ajoutent à la base commune, donc aussi aux compteurs d'onglets
+    filters = []
+    if category:
+        filters.append({"term": {"dlp_category": category}})
+    if min_class:
+        filters.append({"terms": {"dlp_file_classification": [c for c, r in _DLP_CLASS_RANK.items() if r >= _DLP_CLASS_RANK[min_class]]}})
+    if offset and kind != "incident":
+        body["from"] = offset
+    if kind == "account":
+        def clause(name):
+            if name == "received":
+                return who_target
+            if name == "links":
+                return {"bool": {"filter": [who_user, {"terms": {"dlp_target_type": ["anyone_link", "org_link"]}}]}}
+            if name == "all":
+                return {"bool": {"should": [who_user, who_target], "minimum_should_match": 1}}
+            return {"bool": {"filter": [who_user, {"terms": {"dlp_category": DLP_TABS[name]}}]}}
+        # la requête garde la base commune ; l'onglet n'est qu'un post_filter : les compteurs d'onglets restent calculés sur toute la base
+        body["query"] = _dlp_query(days, [clause("all")] + filters)
+        if tab != "all":
+            body["post_filter"] = clause(tab)
+        body["sort"] = [{"timestamp": "desc"}]
+        body["aggs"] = {"tabs": {"filters": {"filters": {n: clause(n) for n in DLP_TABS if n != "all"}}}}
+    elif kind == "file":
+        if re.fullmatch(r"[0-9a-f]{32,128}", low):
+            match = {"term": {"file_hash": low}}
+        else:
+            # les chemins Windows ne tiennent pas compte de la casse ; sans séparateur, on cherche le nom de fichier
+            field = "file_path" if ("\\" in subject or "/" in subject) else "file_name"
+            match = {"term": {field: {"value": subject, "case_insensitive": True}}}
+        body["query"] = _dlp_query(days, [match] + filters)
+        body["sort"] = [{"timestamp": "desc"}]
+        body["aggs"] = {"users": {"terms": {"field": "user", "size": 20}}, "recipients": {"terms": {"field": "dlp_target_account", "size": 20}},
+                        "actions": {"terms": {"field": "dlp_category", "size": 12}}}
+    else:
+        body["query"] = _dlp_query(days, [{"term": {"dlp_correlation_id": subject}}], supersede=False)
+        body["sort"] = [{"timestamp": "asc"}]
+        body["aggs"] = {"n": {"value_count": {"field": "dlp_event_id"}}}
+    res = os_search(DLP_INDEX, body)
+    rows = [_dlp_row(h) for h in res["hits"]["hits"]]
+    out = {"available": True, "state": "ready", "kind": kind, "days": days, "total": res["hits"]["total"]["value"],
+           "returned": len(rows), "offset": offset if kind != "incident" else 0, "rows": rows}
+    a = res.get("aggregations") or {}
+    if kind == "account":
+        out["tab"] = tab
+        out["tabs"] = {k: v.get("doc_count", 0) for k, v in ((a.get("tabs") or {}).get("buckets") or {}).items()}
+    elif kind == "file":
+        out.update(users=_dlp_counts(a.get("users")), recipients=_dlp_counts(a.get("recipients")), actions=_dlp_counts(a.get("actions")))
+    else:
+        replaced = {r["dlp_supersedes"] for r in rows if r.get("dlp_supersedes")}
+        for r in rows:
+            r["replaced"] = r.get("dlp_event_id") in replaced
+            raw = r.get("dlp_score_breakdown")
+            if raw:
+                try:
+                    r["score_parts"] = json.loads(raw)
+                except ValueError:
+                    r["score_parts"] = None
+        live = [r for r in rows if not r["replaced"]]
+        out["score"] = live[-1].get("dlp_confidence") if live else None
+    return out
+# ---------------------------------------------------------------- 21/12/2026 (refonte console) : signaux, personnes, fichiers, fiche de signal
+# Vues nominatives : mêmes garde, motif et journal que l'enquête (voir _dlp). Aucune écriture, aucune action.
+DLP_SIGNAL_SCAN = 1000     # au plus autant de signaux lus pour une liste ; la réponse dit quand elle est coupée (`capped`)
+DLP_PAGE_MAX = 100
+DLP_MEMBER_MAX = 200
+DLP_NOISE_NAMES = ["AllItems.aspx", "__siteIcon__.jpg"]        # fichiers d'interface, pas des documents
+_DLP_CLASS_RANK = {"PUBLIC": 0, "INTERNE": 1, "CONFIDENTIEL": 2, "STRICTEMENT_CONFIDENTIEL": 3}
+_DLP_PRIORITIES = ["a_regarder", "normale", "information"]
+DLP_CATEGORIES = ["usb", "file_access", "archive", "download", "sync", "share", "cloud_upload", "ai_usage", "ai_transfer", "tamper",
+                  "unknown_destination", "delete", "permission_change"]      # même liste que l'énumération dlp_category du contrat (test d'égalité)
+_DLP_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+DLP_MEMBER_FIELDS = ["timestamp", "dlp_event_id", "user", "host_name", "src_ip", "file_path", "file_name", "process_name",
+                     "dlp_source_type", "dlp_operation", "dlp_signal", "dlp_category", "dlp_destination", "dlp_service_id",
+                     "dlp_bytes_transferred", "dlp_file_count", "dlp_session_count", "dlp_file_classification",
+                     "dlp_classification_basis", "dlp_target_account", "dlp_target_type", "dlp_attribution", "dlp_identity_key"]
+def _dlp_rule_clause():
+    """Événements portant une règle (le contrat autorise la chaîne vide pour un événement brut)."""
+    return {"bool": {"filter": [{"exists": {"field": "dlp_rule_id"}}], "must_not": [{"term": {"dlp_rule_id": ""}}]}}
+def _dlp_unattributed_clause():
+    """Identités qui ne sont pas des personnes : adresse seule, poste seul, compte d'application."""
+    return {"bool": {"should": [{"prefix": {"dlp_identity_key": "ip:"}}, {"prefix": {"dlp_identity_key": "host:"}},
+                                {"term": {"dlp_identity_key": "app"}}], "minimum_should_match": 1}}
+def _dlp_is_unattributed(key):
+    key = str(key or "")
+    return key.startswith(("ip:", "host:")) or key == "app" or not key
+def dlp_confidence_band(value):
+    """Palier de lecture de la confiance (0 à 100) : jamais une gravité."""
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return ""
+    return "low" if v <= 25 else "medium" if v <= 50 else "high"
+def dlp_priority(src):
+    """Priorité calculée d'un signal, à partir des seuls champs de l'événement « règle ». Retourne (priorité, points, raisons).
+    Points : fichier strictement confidentiel +3, confidentiel +2, interne classé par chemin, extension ou nom +1 (l'interne « par défaut »
+    ne compte pas) ; gravité Élevée +4 (à elle seule : « À regarder ») ; destination non autorisée +3, à décider +2, usage personnel +2, type de destination externe +1 ;
+    partage à un invité ou lien ouvert à tous +2. « À regarder » dès 4 points avec une attribution connue ; une attribution inconnue
+    plafonne à « Normale » ; « Normale » dès 2 points ; sinon « Information »."""
+    pts, why = 0, []
+    level, basis = str(src.get("dlp_file_classification") or ""), str(src.get("dlp_classification_basis") or "")
+    if level == "STRICTEMENT_CONFIDENTIEL":
+        pts += 3
+        why.append("strict_file")
+    elif level == "CONFIDENTIEL":
+        pts += 2
+        why.append("confidential_file")
+    elif level == "INTERNE" and basis not in ("", "default", "none"):
+        pts += 1
+        why.append("internal_file")
+    if src.get("dlp_severity") == "ELEVE":
+        pts += 4
+        why.append("high_severity")
+    status = str(src.get("dlp_ai_status") or "")
+    if status == "unauthorized":
+        pts += 3
+        why.append("destination_unauthorized")
+    elif status == "unknown":
+        pts += 2
+        why.append("destination_to_decide")
+    elif status == "personal":
+        pts += 2
+        why.append("destination_personal")
+    if status not in ("authorized", "conditional") and src.get("dlp_destination_type") in ("personal_cloud", "file_sharing", "webmail", "unknown"):
+        pts += 1
+        why.append("destination_external_type")
+    if src.get("dlp_target_type") in ("guest", "anyone_link"):
+        pts += 2
+        why.append("external_share")
+    attribution = str(src.get("dlp_attribution") or "")
+    if attribution == "ambiguous":
+        pts -= 1
+        why.append("attribution_ambiguous")
+    if pts >= 4 and attribution != "unknown":
+        return "a_regarder", pts, why
+    if attribution == "unknown" and pts >= 2:
+        why.append("attribution_unknown")
+    return ("normale" if pts >= 2 else "information"), pts, why
+def _dlp_parts(raw):
+    """Composantes du score (texte JSON du moteur) : liste {key, points}, sans le plafond qui est donné à part."""
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return [], None
+    if not isinstance(data, dict):
+        return [], None
+    ceiling = data.get("ceiling")
+    return [{"key": str(k)[:40], "points": v} for k, v in sorted(data.items()) if k != "ceiling" and isinstance(v, (int, float))], ceiling
+def _dlp_member_ids(src):
+    return [i for i in str(src.get("dlp_member_event_ids") or "").split(",") if _DLP_UUID.fullmatch(i)][-DLP_MEMBER_MAX:]
+def _dlp_signal_row(hit):
+    """Un signal (événement « règle ») : champs de la liste fermée, priorité calculée, aucun texte libre."""
+    src = hit.get("_source") or {}
+    row = _dlp_row(hit)
+    ids = _dlp_member_ids(src)
+    row.pop("dlp_member_event_ids", None)
+    prio, pts, why = dlp_priority(src)
+    row.update(priority=prio, priority_points=pts, priority_reasons=why, confidence_band=dlp_confidence_band(src.get("dlp_confidence")),
+               members=len(ids))
+    row["member_ids"] = ids
+    return row
+def _dlp_members_by_signal(rows, per_signal=25):
+    """Pour une page de signaux : fichier principal, poste et autres fichiers, lus dans leurs événements membres (une requête)."""
+    wanted = sorted({i for r in rows for i in r.get("member_ids", [])[-per_signal:]})
+    if not wanted:
+        return {}
+    res = os_search(DLP_INDEX, {"size": min(len(wanted), 2000), "timeout": "10s", "_source": DLP_MEMBER_FIELDS,
+                                "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"terms": {"dlp_event_id": wanted}}]}}})
+    found = {}
+    for h in res["hits"]["hits"]:
+        s = h.get("_source") or {}
+        found[str(s.get("dlp_event_id"))] = s
+    return found
+def _dlp_file_summary(rows_members):
+    """Fichier principal = le plus sensible, puis le plus récent ; `more` = nombre d'autres fichiers distincts."""
+    files = {}
+    for s in rows_members:
+        name, path = s.get("file_name"), s.get("file_path")
+        if not name and not path:
+            continue
+        key = (path or name or "").lower()
+        files[key] = {"name": str(name or "")[:260], "path": str(path or "")[:1024], "classification": s.get("dlp_file_classification") or "",
+                      "basis": s.get("dlp_classification_basis") or ""}
+    ranked = sorted(files.values(), key=lambda f: -_DLP_CLASS_RANK.get(f["classification"], -1))
+    if not ranked:
+        return None, ""
+    return dict(ranked[0], more=len(ranked) - 1), next((s.get("host_name") for s in rows_members if s.get("host_name")), "") or ""
+def _dlp_scan_signals(days):
+    """Tous les signaux de la période (plafonnés), version remplacée exclue, du plus récent au plus ancien."""
+    res = os_search(DLP_INDEX, {"size": DLP_SIGNAL_SCAN, "track_total_hits": True, "timeout": "10s", "_source": DLP_FIELDS,
+                                "query": _dlp_query(days, [_dlp_rule_clause()]), "sort": [{"timestamp": "desc"}]})
+    hits = (res.get("hits") or {}).get("hits") or []
+    total = ((res.get("hits") or {}).get("total") or {}).get("value", len(hits))
+    return [_dlp_signal_row(h) for h in hits], total
+def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", page=1, size=25, who=""):
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    rows, total = _dlp_scan_signals(days)
+    def keep(r, ignore_priority=False):
+        if rule and r.get("dlp_rule_id") != rule:
+            return False
+        if who and str(r.get("dlp_identity_key", "")).lower() != who.lower():
+            return False
+        if min_class and _DLP_CLASS_RANK.get(r.get("dlp_file_classification", ""), -1) < _DLP_CLASS_RANK[min_class]:
+            return False
+        if attributed == "known" and r.get("dlp_attribution") == "unknown":
+            return False
+        return ignore_priority or priority in ("", "all") or r["priority"] == priority
+    base = [r for r in rows if keep(r, True)]
+    counts = {p: sum(1 for r in base if r["priority"] == p) for p in _DLP_PRIORITIES}
+    chosen = [r for r in base if priority in ("", "all") or r["priority"] == priority]
+    # priorité, puis points ; à égalité, le plus récent d'abord (tri stable en deux passes)
+    chosen.sort(key=lambda r: str(r.get("timestamp", "")), reverse=True)
+    # à priorité égale, les signaux dont le fichier ou la sensibilité sont connus passent avant les autres (21/12/2026)
+    chosen.sort(key=lambda r: 0 if (r.get("dlp_file_classification") or r.get("file_name")) else 1)
+    chosen.sort(key=lambda r: (_DLP_PRIORITIES.index(r["priority"]), -r["priority_points"]))
+    pages = max(1, -(-len(chosen) // size))
+    page = max(1, min(page, pages))
+    shown = chosen[(page - 1) * size: page * size]
+    members = _dlp_members_by_signal(shown)
+    by_rule = {}
+    for r in base:
+        by_rule[r.get("dlp_rule_id")] = by_rule.get(r.get("dlp_rule_id"), 0) + 1
+    out_rows = []
+    for r in shown:
+        mem = [members[i] for i in r["member_ids"][-25:] if i in members]
+        file, host = _dlp_file_summary(mem)
+        r = dict(r)
+        r.pop("member_ids", None)
+        r["file"], r["host"] = file, host or r.get("host_name", "")
+        out_rows.append(r)
+    return {"available": True, "state": "ready", "days": days, "total": len(chosen), "matching_period": total, "scanned": len(rows),
+            "capped": total > len(rows), "page": page, "pages": pages, "page_size": size, "counts": counts,
+            "by_rule": [{"k": k, "n": n} for k, n in sorted(by_rule.items(), key=lambda kv: -kv[1])], "rows": out_rows}
+def _dlp_threshold_observed(unit, src):
+    if unit in ("files", "links", "shares", "operations", "chains", "members", "launches"):
+        return src.get("dlp_file_count")
+    if unit == "MiB":
+        b = src.get("dlp_bytes_transferred")
+        return round(b / 1048576.0, 1) if isinstance(b, (int, float)) else None
+    if unit in ("sessions", "queries"):
+        return src.get("dlp_session_count")
+    return None
+def _dlp_index_time(value, minus_minutes=0):
+    """Heure au format du champ `timestamp` de l'index (UTC, « aaaa-MM-jj HH:mm:ss.SSS »), reculée de `minus_minutes`.
+    Accepte aussi la forme ISO du moteur (…T…Z). Renvoie None si la valeur n'est pas une date : une requête de plage
+    avec un format différent fait refuser toute la recherche (erreur 5xx de la fiche de signal, 21/12/2026)."""
+    text = str(value or "").strip().replace("T", " ").rstrip("Z")
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            moment = datetime.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        moment -= datetime.timedelta(minutes=minus_minutes)
+        return moment.strftime("%Y-%m-%d %H:%M:%S.") + "%03d" % (moment.microsecond // 1000)
+    return None
+def get_dlp_signal(event_id):
+    """Fiche d'un signal : l'événement « règle », la règle expliquée, les composantes du score et les événements membres."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    res = os_search(DLP_INDEX, {"size": 1, "timeout": "10s", "_source": DLP_FIELDS + ["gl2_processing_timestamp"],
+                                "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"term": {"dlp_event_id": event_id}}, _dlp_rule_clause()]}}})
+    hits = res["hits"]["hits"]
+    if not hits:
+        raise DlpError(404, "not_found", "Signal introuvable : il a peut-être été remplacé par une version plus récente.")
+    src = hits[0].get("_source") or {}
+    sig = _dlp_signal_row(hits[0])
+    sig.pop("member_ids", None)
+    sig["received_at"] = src.get("gl2_processing_timestamp")
+    rule = dict(get_dlp_rules().get(src.get("dlp_rule_id"), {}))
+    thresholds = []
+    for t in rule.get("thresholds", []):
+        thresholds.append(dict(t, observed=_dlp_threshold_observed(t.get("unit"), src) if isinstance(t.get("default"), (int, float)) and not isinstance(t.get("default"), bool) else None))
+    rule["thresholds"] = thresholds
+    parts, ceiling = _dlp_parts(src.get("dlp_score_breakdown"))
+    ids = _dlp_member_ids(src)
+    members, how = [], "none"
+    if ids:
+        mres = os_search(DLP_INDEX, {"size": DLP_MEMBER_MAX, "timeout": "10s", "_source": DLP_MEMBER_FIELDS, "sort": [{"timestamp": "asc"}],
+                                     "track_total_hits": True,
+                                     "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"terms": {"dlp_event_id": ids}}]}}})
+        how = "engine"
+    elif src.get("dlp_identity_key") and _dlp_index_time(src.get("timestamp")):
+        # signal produit avant que le moteur n'écrive la liste : rapprochement par identité et fenêtre de la règle
+        window = int(rule.get("window_minutes") or 15)
+        lo = _dlp_index_time(src.get("dlp_window_start"), 0) or _dlp_index_time(src["timestamp"], window)
+        mres = os_search(DLP_INDEX, {"size": DLP_MEMBER_MAX, "timeout": "10s", "_source": DLP_MEMBER_FIELDS, "sort": [{"timestamp": "asc"}],
+                                     "track_total_hits": True,
+                                     "query": {"bool": {"filter": [{"term": {"event_source": "dlp"}}, {"term": {"dlp_identity_key": src["dlp_identity_key"]}},
+                                                                   {"range": {"timestamp": {"gte": lo, "lte": _dlp_index_time(src["timestamp"])}}}],
+                                                        "must_not": [_dlp_rule_clause()]}}})
+        how = "reconstructed"
+    else:
+        mres = None
+    total = 0
+    if mres is not None:
+        total = (mres["hits"].get("total") or {}).get("value", 0)
+        for h in mres["hits"]["hits"]:
+            s = h.get("_source") or {}
+            members.append({k: (v if isinstance(v, (int, float, bool)) else str(v)[:1024]) for k, v in s.items() if v not in (None, "") and k in DLP_MEMBER_FIELDS})
+    file, host = _dlp_file_summary([dict(m) for m in members])
+    sig["file"], sig["host"] = file, host or sig.get("host_name", "")
+    ctx = {}
+    if src.get("dlp_identity_key"):
+        c = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True,
+                                  "query": _dlp_query(7, [{"term": {"dlp_identity_key": src["dlp_identity_key"]}}, _dlp_rule_clause()])})
+        ctx["same_person_signals_7d"] = c["hits"]["total"]["value"]
+    return {"available": True, "state": "ready", "signal": sig, "rule": rule, "score_parts": parts, "score_ceiling": ceiling,
+            "members": {"how": how, "total": total, "returned": len(members), "events": members}, "context": ctx}
+def get_dlp_people(days, sort="priority", page=1, size=25):
+    """Classement par personne (identité résolue) ; adresses, postes et comptes d'application sont rangés à part."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    cls_conf = {"terms": {"dlp_file_classification": ["CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"]}}
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "timeout": "15s", "query": _dlp_query(days, [{"exists": {"field": "dlp_identity_key"}}]), "aggs": {
+        "n": {"cardinality": {"field": "dlp_identity_key"}},
+        "who": {"terms": {"field": "dlp_identity_key", "size": 300}, "aggs": {
+            "signals": {"filter": _dlp_rule_clause()},
+            "conf": {"filter": cls_conf}, "strict": {"filter": {"term": {"dlp_file_classification": "STRICTEMENT_CONFIDENTIEL"}}},
+            "ai": {"filter": {"terms": {"dlp_category": ["ai_usage", "ai_transfer"]}}, "aggs": {"s": {"sum": {"field": "dlp_session_count"}}}},
+            "cloud": {"filter": {"term": {"dlp_category": "cloud_upload"}}},
+            "ext": {"filter": {"bool": {"filter": [{"term": {"dlp_category": "share"}}, {"terms": {"dlp_target_type": ["guest", "anyone_link"]}}]}}},
+            "bytes": {"sum": {"field": "dlp_bytes_transferred"}}, "files": {"cardinality": {"field": "file_name"}},
+            "unk": {"filter": {"term": {"dlp_attribution": "unknown"}}}, "last": {"max": {"field": "timestamp"}},
+            "disp": {"top_hits": {"size": 1, "_source": ["user"], "sort": [{"timestamp": {"order": "desc"}}]}}}}}})
+    a = res.get("aggregations") or {}
+    people, others = [], []
+    for b in _dlp_buckets(a.get("who")):
+        def n(name, b=b):
+            return (b.get(name) or {}).get("doc_count", 0)
+        hits = (((b.get("disp") or {}).get("hits") or {}).get("hits")) or []
+        key = str(b.get("key"))
+        level = "STRICTEMENT_CONFIDENTIEL" if n("strict") else "CONFIDENTIEL" if n("conf") else ""
+        row = {"identity_key": key, "user": ((hits[0].get("_source") or {}).get("user") if hits else None) or key, "events": b.get("doc_count", 0),
+               "signals": n("signals"), "files": (b.get("files") or {}).get("value", 0), "max_classification": level,
+               "ai_sessions": int((((b.get("ai") or {}).get("s") or {}).get("value")) or 0), "cloud_uploads": n("cloud"),
+               "external_shares": n("ext"), "bytes_out": int(((b.get("bytes") or {}).get("value")) or 0),
+               "last_seen": (b.get("last") or {}).get("value_as_string") or (b.get("last") or {}).get("value"),
+               "unattributed_events": n("unk")}
+        if row["signals"] and level:
+            row["priority"] = "a_regarder"
+        elif row["signals"] or row["external_shares"] or level:
+            row["priority"] = "normale"
+        else:
+            row["priority"] = "information"
+        (others if _dlp_is_unattributed(key) or row["unattributed_events"] == row["events"] else people).append(row)
+    order = {"priority": lambda r: (_DLP_PRIORITIES.index(r["priority"]), -r["signals"], -(r["ai_sessions"] + r["cloud_uploads"] + r["external_shares"]), -r["events"]),
+             "events": lambda r: (-r["events"],), "volume": lambda r: (-r["bytes_out"], -r["events"]),
+             "recent": lambda r: (str(r["last_seen"] or ""),)}
+    key = order.get(sort, order["priority"])
+    people.sort(key=key, reverse=(sort == "recent"))
+    others.sort(key=lambda r: -r["events"])
+    pages = max(1, -(-len(people) // size))
+    page = max(1, min(page, pages))
+    return {"available": True, "state": "ready", "days": days, "identities_total": (a.get("n") or {}).get("value", 0),
+            "listed": len(people) + len(others), "capped": (a.get("who") or {}).get("sum_other_doc_count", 0) > 0,
+            "page": page, "pages": pages, "page_size": size, "total": len(people), "rows": people[(page - 1) * size: page * size],
+            "unattributed_total": len(others), "unattributed": others[:50]}
+def get_dlp_files(days, min_class="", sort="class", page=1, size=25, noise=False):
+    """Classement par fichier (nom ; chemin complet quand la source le donne). Les fichiers d'interface sont exclus par défaut."""
+    state = _dlp_state()
+    if state != "ready":
+        return _dlp_empty(state)
+    extra = [{"exists": {"field": "file_name"}}]
+    if min_class:
+        extra.append({"terms": {"dlp_file_classification": [c for c, r in _DLP_CLASS_RANK.items() if r >= _DLP_CLASS_RANK[min_class]]}})
+    query = _dlp_query(days, extra)
+    if not noise:
+        query["bool"].setdefault("must_not", []).extend([{"terms": {"file_name": DLP_NOISE_NAMES}}, {"wildcard": {"file_name": {"value": "*.aspx", "case_insensitive": True}}}])
+    res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "timeout": "15s", "query": query, "aggs": {
+        "n": {"cardinality": {"field": "file_name"}},
+        "files": {"terms": {"field": "file_name", "size": 300}, "aggs": {
+            "where": {"top_hits": {"size": 1, "_source": ["file_path", "dlp_file_classification", "dlp_classification_basis", "dlp_source_type"],
+                                   "sort": [{"timestamp": {"order": "desc"}}]}},
+            "users": {"cardinality": {"field": "dlp_identity_key"}}, "who": {"terms": {"field": "dlp_identity_key", "size": 5}},
+            "cat": {"terms": {"field": "dlp_category", "size": 8}}, "to": {"terms": {"field": "dlp_target_account", "size": 5}},
+            "conf": {"filter": {"terms": {"dlp_file_classification": ["CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"]}}},
+            "strict": {"filter": {"term": {"dlp_file_classification": "STRICTEMENT_CONFIDENTIEL"}}},
+            "ext": {"filter": {"terms": {"dlp_target_type": ["guest", "anyone_link"]}}},
+            "last": {"max": {"field": "timestamp"}}}}}})
+    a = res.get("aggregations") or {}
+    rows = []
+    for b in _dlp_buckets(a.get("files")):
+        top = ((((b.get("where") or {}).get("hits") or {}).get("hits")) or [{}])[0].get("_source") or {}
+        def n(name, b=b):
+            return (b.get(name) or {}).get("doc_count", 0)
+        level = "STRICTEMENT_CONFIDENTIEL" if n("strict") else "CONFIDENTIEL" if n("conf") else str(top.get("dlp_file_classification") or "")
+        rows.append({"file_name": str(b.get("key"))[:260], "file_path": str(top.get("file_path") or "")[:1024], "source_type": top.get("dlp_source_type") or "",
+                     "classification": level, "classification_basis": top.get("dlp_classification_basis") or "",
+                     "events": b.get("doc_count", 0), "users": (b.get("users") or {}).get("value", 0),
+                     "who": _dlp_counts(b.get("who")), "actions": _dlp_counts(b.get("cat")), "recipients": _dlp_counts(b.get("to")),
+                     "external": n("ext"), "last_event": (b.get("last") or {}).get("value_as_string") or (b.get("last") or {}).get("value")})
+    order = {"class": lambda r: (-_DLP_CLASS_RANK.get(r["classification"], -1), -r["external"], -r["events"]),
+             "events": lambda r: (-r["events"],), "external": lambda r: (-r["external"], -r["events"]),
+             "recent": lambda r: (str(r["last_event"] or ""),)}
+    rows.sort(key=order.get(sort, order["class"]), reverse=(sort == "recent"))
+    pages = max(1, -(-len(rows) // size))
+    page = max(1, min(page, pages))
+    return {"available": True, "state": "ready", "days": days, "files_total": (a.get("n") or {}).get("value", 0), "listed": len(rows),
+            "capped": (a.get("files") or {}).get("sum_other_doc_count", 0) > 0, "noise_hidden": not noise, "page": page, "pages": pages,
+            "page_size": size, "rows": rows[(page - 1) * size: page * size]}
+def get_dlp_rule_book():
+    """Catalogue des règles pour l'écran : titre, explication, fenêtre, seuils avec unité (texte du catalogue, sans donnée de site)."""
+    rules, (files, site) = get_dlp_rules(), _dlp_site()
+    effective = _dlp_rule_states(rules, site.get("dlp.json") or {})
+    return {"available": True, "rules": [dict(r, state=effective[r["id"]]) for r in sorted(rules.values(), key=lambda x: x["id"])]}
+DLP_NAMED_VIEWS = ("signals", "signal", "people", "files")
+def dlp_named_view(name, q1, days):
+    """Valide les paramètres d'une vue nominative et la calcule. Les erreurs de paramètre sont des DlpError (400)."""
+    def to_int(value, default, low, high):
+        try:
+            return max(low, min(high, int(value)))
+        except (TypeError, ValueError):
+            return default
+    page, size = to_int(q1("page", "1"), 1, 1, 1000), to_int(q1("size", "25"), 25, 5, DLP_PAGE_MAX)
+    min_class = q1("min_class", "")
+    if min_class and min_class not in _DLP_CLASS_RANK:
+        raise DlpError(400, "bad_request", "Paramètre invalide.")
+    if name == "signals":
+        priority, rule = q1("priority", "all"), q1("rule", "")
+        if priority not in ["all"] + _DLP_PRIORITIES or (rule and not re.fullmatch(r"DLP-\d{3}", rule)) or q1("attributed", "") not in ("", "known"):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        who = q1("who", "")[:128]
+        if any(ord(c) < 32 for c in who):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who)
+        target = f"{days}j priorité={priority} règle={rule or '-'} sensibilité>={min_class or '-'} personne={who or '-'} page={data.get('page', 1)}"
+    elif name == "signal":
+        ident = q1("id", "")
+        if not _DLP_UUID.fullmatch(ident):
+            raise DlpError(400, "bad_request", "Identifiant de signal invalide.")
+        data = get_dlp_signal(ident.lower())
+        target = ident.lower()
+    elif name == "people":
+        sort = q1("sort", "priority")
+        if sort not in ("priority", "events", "volume", "recent"):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_people(days, sort, page, size)
+        target = f"{days}j tri={sort} page={data.get('page', 1)}"
+    else:
+        sort = q1("sort", "class")
+        if sort not in ("class", "events", "external", "recent"):
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_files(days, min_class, sort, page, size, q1("noise", "") == "1")
+        target = f"{days}j tri={sort} sensibilité>={min_class or '-'} page={data.get('page', 1)}"
+    if name == "signal":
+        returned = 1 if data.get("signal") else 0
+    else:
+        returned = len(data.get("rows", []))
+    return data, target, returned
+def dlp_consultations(limit=200):
+    j = audit_read(limit, DLP_CONSULT_FILE)
+    keep = ("ts", "actor", "role", "ip", "action", "target", "motif", "result", "seq", "extra")
+    return {"available": True, "entries": [{k: e.get(k) for k in keep} for e in j["entries"]],
+            "chain_ok": j["chain_ok"], "broken_at_line": j["broken_at_line"], "total": j["total"]}
+def dlp_consult_append(actor, action, target, motif, rows, ip, extra=None):
+    """Journal chaîné des consultations nominatives : même mécanisme que l'audit, fichier distinct, jamais de copie GELF."""
+    return audit_append(actor, "consultation", action, target=target, motif=motif, result=f"{int(rows)} lignes",
+                        ip=ip, extra=extra, journal=DLP_CONSULT_FILE)
 class H(BaseHTTPRequestHandler):
+    timeout = 30        # un client qui n'envoie rien (ou trop lentement) ne garde pas son thread indéfiniment
     def log_message(self, *a):  # silencieux
         pass
 
     def _json(self, obj, code=200, cookie=None):
-        body = json.dumps(_walk_redact(obj)).encode()
+        body = json.dumps(_walk_redact(_with_message(obj))).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        # données de sécurité : jamais dans le cache HTTP du navigateur (la copie hors ligne de la
+        # PWA passe par le service worker, purgée à la déconnexion), pas d'interprétation du type
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -4519,11 +6295,17 @@ class H(BaseHTTPRequestHandler):
         return verify_session(tok)
 
     def _body(self):
-        n = int(self.headers.get("Content-Length", 0) or 0)
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
+            n = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            raise _BodyRefused(400, "requete invalide") from None
+        if n < 0 or n > POST_MAX_BODY:
+            raise _BodyRefused(413, "requête trop volumineuse")
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return {}
+        return body if isinstance(body, dict) else {}
 
     def do_GET(self):
         try:
@@ -4596,6 +6378,8 @@ class H(BaseHTTPRequestHandler):
                 return self._json_raw({"error": str(ex)}, ex.code)
         if p == "/m/api/appearance":
             return self._json_raw(appearance_public())
+        if p == "/m/api/site":
+            return self._json(get_site())
         if p == "/m/api/appearance/logo":
             return self._appearance_logo()
         if p == "/m/api/soar":
@@ -4609,26 +6393,51 @@ class H(BaseHTTPRequestHandler):
             return self._json({"incidents": get_incidents()})
         if p == "/m/api/cases":
             return self._json({"cases": get_cases()})
+        if p == "/m/api/case-groups":
+            qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            try:
+                days = int(qs.get("days", [str(CASE_WINDOW_DAYS)])[0])
+            except (ValueError, TypeError):
+                days = CASE_WINDOW_DAYS
+            return self._json(get_case_groups(days))
+        if p == "/m/api/case-detail":
+            qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            try:
+                days = int(qs.get("days", [str(CASE_WINDOW_DAYS)])[0])
+            except (ValueError, TypeError):
+                days = CASE_WINDOW_DAYS
+            return self._json(get_case_detail(qs.get("id", [""])[0], days))
         if p == "/m/api/watchlist":
             return self._json({"watchlist": get_watchlist()})
         if p == "/m/api/kpis":
-            return self._json({"kpis": get_kpis()})
-        if p == "/m/api/timeseries":
-            return self._json({"series": get_timeseries()})
-        if p == "/m/api/by-tactic":
-            return self._json({"data": get_terms("mitre_tactic")})
-        if p == "/m/api/top-detections":
-            return self._json({"data": get_terms("alert_tag")})
-        if p == "/m/api/top-sources":
-            return self._json({"data": get_terms("event_source", size=16, tagged=False)})
+            return self._json({"kpis": get_kpis(), "age_s": _data_age("get_kpis")})
+        if p == "/m/api/overview-stats":
+            return self._json(_with_age(get_overview_stats(), "get_overview_stats"))
+        if p in ("/m/api/timeseries", "/m/api/by-tactic", "/m/api/top-detections", "/m/api/top-sources"):
+            # portée : all (défaut, compatible /m/), behavior (hors renseignement sur la menace) ou ti ; sources : kind=logs|detections
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            scope = (qs.get("scope", ["all"])[0] or "all")
+            scope = scope if scope in OVERVIEW_SCOPES else "all"
+            if p == "/m/api/timeseries":
+                return self._json({"series": get_timeseries(scope), "scope": scope, "window_hours": 24})
+            if p == "/m/api/by-tactic":
+                rows = get_terms("mitre_tactic", "now-7d", 14, True, scope)
+                return self._json({"data": rows, "total": max(len(rows), get_distinct("mitre_tactic", "now-7d", True, scope)),
+                                   "shown": len(rows), "window_days": 7, "scope": scope})
+            if p == "/m/api/top-detections":
+                return self._json(get_top_detections(scope))
+            kind = "detections" if (qs.get("kind", [""])[0] == "detections") else "logs"
+            rows = get_terms("event_source", "now-7d", 16, kind == "detections", scope)
+            return self._json({"data": rows, "kind": kind, "window_days": 7, "shown": len(rows), "scope": scope,
+                               "total": max(len(rows), get_distinct("event_source", "now-7d", kind == "detections", scope))})
         if p == "/m/api/attack-matrix":
-            return self._json({"matrix": get_attack_matrix()})
+            return self._json({"matrix": get_attack_matrix(), "age_s": _data_age("get_attack_matrix")})
         if p == "/m/api/leaks":
             return self._json(get_leaks())
         if p == "/m/api/health":
             return self._json(get_health())
         if p == "/m/api/risk":
-            return self._json(get_risk())
+            return self._json(_with_age(get_risk(), "get_risk", "get_kpis"))
         if p == "/m/api/attack-graph":
             return self._json(get_attack_graph())
         if p == "/m/api/fortiems":
@@ -4654,15 +6463,21 @@ class H(BaseHTTPRequestHandler):
             qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
             return self._json(get_entity_network(qs.get("u", [""])[0]))
         if p == "/m/api/geo":
-            return self._json(get_geo_threats())
+            return self._json(_with_age(get_geo_threats(), "get_geo_threats"))
         if p == "/m/api/geo-flows":
-            return self._json(get_geo_flows())
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+            values = qs.get("hours", ["3"])
+            if len(values) != 1 or values[0] not in ("3", "12", "24", "48", "72"):
+                return self._json({"error": "Période attendue : 3, 12, 24, 48 ou 72 heures"}, 400)
+            return self._json(get_geo_flows(int(values[0])))
         if p == "/m/api/report":
             return self._json(get_report())
         if p == "/m/api/detections":
             import urllib.parse as _up
             qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
-            return self._json(get_detections(qs.get("tactic", [""])[0], qs.get("source", [""])[0], qs.get("tag", [""])[0], qs.get("technique", [""])[0]))
+            return self._json(get_detections(qs.get("tactic", [""])[0], qs.get("source", [""])[0], qs.get("tag", [""])[0], qs.get("technique", [""])[0],
+                                             days=qs.get("days", ["1"])[0], offset=qs.get("offset", ["0"])[0], size=qs.get("size", ["60"])[0],
+                                             q=qs.get("q", [""])[0], kind=qs.get("kind", ["all"])[0], sort=qs.get("sort", ["recent"])[0]))
         if p == "/m/api/graph":
             return self._json(get_graph())
         if p == "/m/api/entity":
@@ -4729,11 +6544,127 @@ class H(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._json({"error": "kpi_error", "available": False,
                                    "message": f"calcul impossible ({type(exc).__name__})"}, 502)
+        if p.startswith("/m/api/dlp/"):
+            return self._dlp(p)
         if p == "/m/api/stream":
             return self._sse()
         self._json({"error": "not found"}, 404)
 
+    def _dlp(self, p):
+        """Page DLP : lectures seules. Vues agrégées pour tout compte connecté ; vues nominatives réservées (rôle + motif + journal)."""
+        user = self._user()
+        qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+        def q1(name, default=""):
+            return (qs.get(name, [default])[0] or default)
+        def refuse(message, code=403):
+            return self._json({"error": "forbidden", "available": False, "message": message}, code)
+        def trace_denied(kind, why, target="", motif=""):
+            """Tentative refusée : tracée dans le même journal chaîné (A.8.15), au mieux et plafonnée ; la réponse n'en dit rien de plus."""
+            if not role_of(user) or not _dlp_rate_ok("denied:" + str(user)):
+                return
+            clean = lambda v, n: " ".join(str(v or "").split())[:n]
+            try:
+                dlp_consult_append(user, "dlp_denied_" + clean(kind, 20), clean(target, 160), clean(motif, 300), 0, admin_client_ip(self), {"code": why})
+            except OSError:
+                pass
+        def raw_header(name):
+            return urllib.parse.unquote(self.headers.get(name, ""))
+        try:
+            if not role_of(user):
+                return refuse("Accès refusé.")
+            days = _dlp_days(q1("days", "30"))
+            if p == "/m/api/dlp/status":
+                return self._json(dict(get_dlp_status(), can_investigate=dlp_role_ok(user), is_admin=soc_is_admin(user),
+                                         analysts_unset=not DLP_ANALYSTS))
+            if p == "/m/api/dlp/overview":
+                return self._json(get_dlp_overview(days))
+            if p == "/m/api/dlp/ai":
+                return self._json(get_dlp_ai(days))
+            if p == "/m/api/dlp/storage":
+                return self._json(get_dlp_storage(days))
+            if p == "/m/api/dlp/admin":
+                if not dlp_role_ok(user):
+                    trace_denied("admin", "role")
+                    return refuse("Vue réservée aux analystes DLP.")
+                return self._json(get_dlp_admin())
+            if p == "/m/api/dlp/consultations":
+                if not soc_is_admin(user):
+                    trace_denied("journal", "role")
+                    return refuse("Journal des consultations réservé aux administrateurs.")
+                return self._json(dlp_consultations(_dlp_days(q1("limit", "200"), 200, 1000)))
+            if p == "/m/api/dlp/investigate":
+                kind, tab = q1("kind", "account"), q1("tab", "all")
+                # sujet et motif voyagent en en-têtes (jamais dans l'URL, donc jamais dans les journaux du serveur web)
+                subject = raw_header("X-DLP-Subject").strip()
+                if not dlp_role_ok(user):
+                    trace_denied(kind, "role", kind + ":" + subject, raw_header("X-DLP-Motif"))
+                    return refuse("Vous n'avez pas accès aux consultations nominatives. Contactez le responsable.")
+                if kind not in ("account", "file", "incident") or tab not in DLP_TABS:
+                    raise DlpError(400, "bad_request", "Paramètre invalide.")
+                _dlp_check_subject(subject)
+                try:
+                    motif = _clean_text(urllib.parse.unquote(self.headers.get("X-DLP-Motif", "")), 300, 10, "motif")
+                except AdminError as exc:
+                    raise DlpError(400, "motif_required", str(exc)) from None
+                if not _dlp_rate_ok(user):
+                    raise DlpError(429, "rate_limited", "Trop de consultations nominatives en peu de temps.")
+                subject = _RD_REV.get(subject, subject)
+                limit = _dlp_days(q1("limit", "100"), 100, DLP_MAX_ROWS)
+                try:
+                    offset = max(0, min(9800, int(q1("offset", "0"))))
+                except ValueError:
+                    offset = 0
+                category, min_class = q1("category", ""), q1("min_class", "")
+                if (category and category not in DLP_CATEGORIES) or (min_class and min_class not in _DLP_CLASS_RANK):
+                    raise DlpError(400, "bad_request", "Paramètre invalide.")
+                data = get_dlp_investigation(kind, subject, days, tab, limit, offset, category, min_class)
+                try:
+                    extra = {"tab": tab, "days": days}  # 22/12/2026 (demande jmorin) : motif exigé à chaque consultation, plus de reprise
+                    dlp_consult_append(user, "dlp_consult_" + kind, f"{kind}:{subject}", motif, data.get("returned", 0),
+                                       admin_client_ip(self), extra)
+                except OSError:
+                    return self._json({"error": "journal_unavailable", "available": False,
+                                       "message": "Consultation impossible : le journal ne répond pas."}, 503)
+                return self._json(data)
+            if p == "/m/api/dlp/rules":
+                return self._json(get_dlp_rule_book())
+            name = p.rsplit("/", 1)[-1]
+            if name in DLP_NAMED_VIEWS:
+                # 21/12/2026 : signaux, fiche de signal, personnes, fichiers. Même garde que l'enquête : rôle analyste listé, motif obligatoire,
+                # débit plafonné, consultation écrite dans le journal chaîné avant tout retour (échec du journal = 503).
+                if not dlp_role_ok(user):
+                    trace_denied(name, "role", name, raw_header("X-DLP-Motif"))
+                    return refuse("Vous n'avez pas accès aux consultations nominatives. Contactez le responsable.")
+                try:
+                    motif = _clean_text(urllib.parse.unquote(self.headers.get("X-DLP-Motif", "")), 300, 10, "motif")
+                except AdminError as exc:
+                    raise DlpError(400, "motif_required", str(exc)) from None
+                if not _dlp_rate_ok(user):
+                    raise DlpError(429, "rate_limited", "Trop de consultations nominatives en peu de temps.")
+                view_days = _dlp_days(q1("days", "7"), 7)
+                data, target, returned = dlp_named_view(name, q1, view_days)
+                try:
+                    extra = {"days": view_days}  # 22/12/2026 : X-DLP-Reuse n'est plus lu, chaque consultation porte son propre motif
+                    dlp_consult_append(user, "dlp_consult_" + name, f"{name}:{target}", motif, returned, admin_client_ip(self), extra)
+                except OSError:
+                    return self._json({"error": "journal_unavailable", "available": False,
+                                       "message": "Consultation impossible : le journal ne répond pas."}, 503)
+                return self._json(data)
+        except DlpError as exc:
+            if p.endswith("/investigate"):
+                trace_denied(q1("kind", "account"), exc.code, q1("kind", "account") + ":" + raw_header("X-DLP-Subject"), raw_header("X-DLP-Motif"))
+            elif p.rsplit("/", 1)[-1] in DLP_NAMED_VIEWS and exc.code in ("bad_request", "motif_required", "rate_limited"):
+                trace_denied(p.rsplit("/", 1)[-1], exc.code, p.rsplit("/", 1)[-1], raw_header("X-DLP-Motif"))
+            return self._json({"error": exc.code, "available": False, "message": exc.message}, exc.status)
+        return self._json({"error": "not found"}, 404)
     def _sse(self):
+        if not _sse_acquire():
+            return self._json({"error": "too_many_streams"}, 503)
+        try:
+            return self._sse_loop()
+        finally:
+            _sse_release()
+    def _sse_loop(self):
         import time as _t
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -4741,8 +6672,10 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         last = None
+        idle = 0
         try:
             while True:
+                sent = False
                 rng = {"gt": last} if last else {"gte": "now-2m"}
                 res = os_search("omni-*", {"size": 20, "sort": [{"timestamp": {"order": "desc"}}],
                     "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}}],
@@ -4758,8 +6691,10 @@ class H(BaseHTTPRequestHandler):
                           "sev": s.get("risk_severity"),
                           "msg": _scrub(s.get("short_message") or s.get("message"))}
                     self.wfile.write(("data: " + json.dumps(ev) + "\n\n").encode()); self.wfile.flush()
+                    sent = True
                 self.wfile.write(b": hb\n\n"); self.wfile.flush()
-                _t.sleep(4)
+                idle = 0 if sent else idle + 1
+                _sse_wait(self.connection, _sse_pause(idle))
         except SearchBackendError:
             # Headers are already sent: close the event stream after a safe error
             # event instead of writing an invalid second HTTP response.
@@ -4779,11 +6714,12 @@ class H(BaseHTTPRequestHandler):
 
     def _json_raw(self, obj, code=200):
         """Réponse sans pseudonymisation : l'administration agit sur les valeurs réelles."""
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(_with_message(obj), ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -4887,7 +6823,27 @@ class H(BaseHTTPRequestHandler):
             return self._json_raw({"ok": False, "error": f"échec ({type(ex).__name__})"}, 502)
         return self._json_raw(r, 200)
 
+    def _safe_json(self, obj, code):
+        try:
+            self._json(obj, code)
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
     def do_POST(self):
+        """Toute exception inattendue devient une réponse JSON (plus de connexion coupée sans réponse)."""
+        try:
+            return self._post()
+        except _BodyRefused as ex:
+            return self._safe_json({"ok": False, "error": ex.error}, ex.code)
+        except SearchBackendError as exc:
+            return self._safe_json({"ok": False, "error": "search_unavailable", "available": False}, exc.status)
+        except (BrokenPipeError, ConnectionError):
+            return
+        except Exception as exc:
+            if isinstance(exc, OSError) and getattr(exc, "errno", None) is None:   # délai de socket
+                return
+            print(f"do_POST: erreur inattendue ({type(exc).__name__})", file=sys.stderr)
+            return self._safe_json({"ok": False, "error": "internal"}, 500)
+    def _post(self):
         p = self.path.split("?")[0]
         if p.startswith("/m/api/admin/"):
             return self._admin_post(p)
@@ -4904,7 +6860,8 @@ class H(BaseHTTPRequestHandler):
             login_fail(ip)
             return self._json({"ok": False}, 401)
         if p == "/m/api/logout":
-            return self._json({"ok": True}, cookie="oms_session=; Path=/m; Max-Age=0")
+            revoke_session(self._session_token())
+            return self._json({"ok": True}, cookie="oms_session=; Path=/m; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
         if p == "/m/api/quick":          # action signée depuis un mail (token, pas de session)
             if not quick_verify(str(b.get("a", "")), str(b.get("e", "")), str(b.get("tag", "")),
                                 str(b.get("exp", "")), str(b.get("sig", ""))):
@@ -4918,7 +6875,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             r = soc_soar_request(b, u)
             return self._json(r, 200 if r.get("ok") else 403)
@@ -4926,7 +6883,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             if not role_at_least(u, "analyste"):
                 return self._json({"ok": False, "error": "action réservée aux analystes (rôle lecteur)"}, 403)
@@ -4939,7 +6896,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             # OMNITECH-SOC-20261112-V4 : notifications réservées aux administrateurs SOC
             if not soc_is_admin(u):
@@ -4956,7 +6913,7 @@ class H(BaseHTTPRequestHandler):
             u = self._user()
             if not u:
                 return self._json({"error": "auth"}, 401)
-            if not origin_ok(self.headers):
+            if not origin_ok(self.headers, strict=True):
                 return self._json({"ok": False, "error": "origine refusée"}, 403)
             ep = str(b.get("endpoint") or "")
             subs = load_subs()
@@ -5051,15 +7008,36 @@ import functools as _functools
 
 _CACHE: dict = {}
 _CACHE_LOCK = threading.Lock()
+_INFLIGHT: dict = {}                                   # clé -> Event : un seul calcul à la fois par clé
 CACHE_TTL = int(CONF.get("MOBILE_CACHE_TTL", "30"))   # secondes ; 0 = désactivé
-
-
+CACHE_MAX = int(CONF.get("MOBILE_CACHE_MAX", "500"))  # entrées ; les plus anciennes partent d'abord
+CACHE_WAIT = 30                                        # attente maximale d'un calcul déjà en cours (s)
+_CACHE_PRUNE = {"at": 0.0}
 def _cache_key(name, args, kwargs):
     return (name, "1" if REDACT else "0", repr(args), repr(tuple(sorted(kwargs.items()))))
-
-
+def _entry_dead(v, now):
+    if len(v) > 2:                       # cached_swr : (date de calcul, valeur, durée maximale)
+        return now - v[0] >= v[2]
+    return v[0] <= now                   # cached : (échéance, valeur)
+def _cache_prune_locked(now):
+    """Purge les entrées échues (au plus une fois par minute) et borne la taille. Verrou _CACHE_LOCK tenu."""
+    if len(_CACHE) <= CACHE_MAX and now - _CACHE_PRUNE["at"] < 60:
+        return
+    _CACHE_PRUNE["at"] = now
+    for k in [k for k, v in _CACHE.items() if _entry_dead(v, now)]:
+        del _CACHE[k]
+    extra = len(_CACHE) - CACHE_MAX
+    if extra > 0:
+        for k in sorted(_CACHE, key=lambda k: _CACHE[k][0])[:extra]:
+            del _CACHE[k]
+def _flight_end(key, ev):
+    with _CACHE_LOCK:
+        if _INFLIGHT.get(key) is ev:
+            del _INFLIGHT[key]
+    ev.set()
 def cached(ttl=None):
-    """Décorateur : mémorise le retour pendant `ttl` s. Signature inchangée."""
+    """Décorateur : mémorise le retour pendant `ttl` s. Signature inchangée. Si la clé est froide et qu'un
+    autre fil la calcule déjà, on attend ce résultat au lieu de relancer la même requête."""
     def deco(fn):
         @_functools.wraps(fn)
         def wrap(*args, **kwargs):
@@ -5067,34 +7045,135 @@ def cached(ttl=None):
             if t <= 0:
                 return fn(*args, **kwargs)
             key = _cache_key(fn.__name__, args, kwargs)
-            now = time.monotonic()
             with _CACHE_LOCK:
                 hit = _CACHE.get(key)
-                if hit is not None and hit[0] > now:
+                if hit is not None and hit[0] > time.monotonic():
                     return hit[1]
-            val = fn(*args, **kwargs)   # calcul hors verrou
-            with _CACHE_LOCK:
-                _CACHE[key] = (time.monotonic() + t, val)
-            return val
+                ev = _INFLIGHT.get(key)
+                leader = ev is None
+                if leader:
+                    ev = _INFLIGHT[key] = threading.Event()
+            if not leader:
+                ev.wait(CACHE_WAIT)
+                with _CACHE_LOCK:
+                    hit = _CACHE.get(key)
+                    if hit is not None and hit[0] > time.monotonic():
+                        return hit[1]
+                return fn(*args, **kwargs)      # le calcul voisin a échoué ou tardé : on calcule nous-même
+            try:
+                val = fn(*args, **kwargs)       # calcul hors verrou
+                with _CACHE_LOCK:
+                    now = time.monotonic()
+                    _CACHE[key] = (now + t, val)
+                    _cache_prune_locked(now)
+                return val
+            finally:
+                _flight_end(key, ev)
         return wrap
     return deco
 
 
+# Mémorisation 60 s de l'état de l'index et de la liste des versions remplacées (appelés à chaque vue DLP) ; `cached` est défini plus haut
+# que ce point mais plus bas que le bloc DLP, d'où l'application ici. Un échec de recherche lève et n'est donc jamais mémorisé.
+_dlp_state = cached(60)(_dlp_state)
+_dlp_superseded = cached(60)(_dlp_superseded)
+def cached_swr(fresh, stale):
+    """Décorateur : jusqu'à `fresh` s, valeur mémorisée ; jusqu'à `stale` s, valeur mémorisée rendue
+    tout de suite et recalcul en tâche de fond (un seul à la fois). Une lecture lente ne fait plus
+    attendre la console à chaque actualisation. Au-delà de `stale` l'entrée est purgée ; à froid, un seul
+    fil calcule et les autres attendent son résultat."""
+    def deco(fn):
+        busy = {"on": False}
+        @_functools.wraps(fn)
+        def wrap(*args, **kwargs):
+            key = ("swr",) + _cache_key(fn.__name__, args, kwargs)
+            with _CACHE_LOCK:
+                hit = _CACHE.get(key)
+            if hit is not None:
+                age = time.monotonic() - hit[0]
+                if age < fresh:
+                    _SWR_AGE[fn.__name__] = age
+                    return hit[1]
+                if age < stale:
+                    _SWR_AGE[fn.__name__] = age
+                    with _CACHE_LOCK:
+                        start = not busy["on"]
+                        busy["on"] = True
+                    if start:
+                        def refresh():
+                            try:
+                                val = fn(*args, **kwargs)
+                                with _CACHE_LOCK:
+                                    now = time.monotonic()
+                                    _CACHE[key] = (now, val, stale)
+                                    _cache_prune_locked(now)
+                            except Exception:
+                                pass
+                            finally:
+                                with _CACHE_LOCK:
+                                    busy["on"] = False
+                        threading.Thread(target=refresh, daemon=True).start()
+                    return hit[1]
+            with _CACHE_LOCK:
+                ev = _INFLIGHT.get(key)
+                leader = ev is None
+                if leader:
+                    ev = _INFLIGHT[key] = threading.Event()
+            if not leader:
+                ev.wait(CACHE_WAIT)
+                with _CACHE_LOCK:
+                    hit = _CACHE.get(key)
+                if hit is not None and time.monotonic() - hit[0] < stale:
+                    return hit[1]
+                return fn(*args, **kwargs)
+            try:
+                val = fn(*args, **kwargs)
+                _SWR_AGE[fn.__name__] = 0
+                with _CACHE_LOCK:
+                    now = time.monotonic()
+                    _CACHE[key] = (now, val, stale)
+                    _cache_prune_locked(now)
+                return val
+            finally:
+                _flight_end(key, ev)
+        return wrap
+    return deco
 # Ré-assignation APRÈS définition : get_report()/get_kpi_trend()/get_risk() appellent
-# alors les versions enveloppées. NON enveloppés : _sse, flux vivants, écritures.
-get_kpis          = cached()(get_kpis)
-get_kpi_trend     = cached()(get_kpi_trend)
-get_terms         = cached()(get_terms)
-get_attack_matrix = cached()(get_attack_matrix)
-get_health        = cached()(get_health)
-get_geo_threats   = cached()(get_geo_threats)
+# alors les versions enveloppées (get_risk incluse : swr 45 s / 300 s). NON enveloppés : _sse, flux vivants, écritures.
+# Tableau de bord : actualisé toutes les 60 s par la console, donc des valeurs « fraîches » de 60 à 120 s
+# (un cache plus court que la cadence ne servait presque jamais) ; au-delà, valeur connue rendue tout de
+# suite et recalcul en fond, jusqu'à 2-3 min (au-delà : recalcul synchrone, donc plus de valeur trompeuse).
+# Les réponses portent « age_s » (âge de la valeur servie) : la console l'affiche au-delà de 90 s.
+get_kpis          = cached_swr(45, 120)(get_kpis)
+get_kpi_trend     = cached_swr(45, 120)(get_kpi_trend)
+get_overview_stats = cached_swr(45, 120)(get_overview_stats)
+get_terms         = cached_swr(45, 120)(get_terms)
+get_distinct      = cached_swr(45, 120)(get_distinct)
+get_attack_matrix = cached_swr(90, 180)(get_attack_matrix)
+get_risk          = cached_swr(45, 120)(get_risk)
+get_health        = cached_swr(30, 600)(get_health)   # ~7 s sans cache : servie tout de suite, recalculée en fond
+get_geo_threats   = cached_swr(45, 120)(get_geo_threats)
 get_report        = cached()(get_report)
 get_timeseries    = cached(20)(get_timeseries)
+get_dlp_status    = cached(30)(get_dlp_status)
+get_dlp_overview  = cached(60)(get_dlp_overview)
+get_dlp_ai        = cached(60)(get_dlp_ai)
+get_dlp_storage   = cached(60)(get_dlp_storage)
+get_dlp_admin     = cached(30)(get_dlp_admin)
 get_entity        = cached()(get_entity)          # vue entité (unifiée, plus lourde)
-get_investigation = cached()(get_investigation)   # pivot d'investigation (multi-requêtes)
-get_entity_timeline = cached()(get_entity_timeline)   # chronologie unifiée
-get_entities_browse = cached()(get_entities_browse)   # page Entités (top comptes/machines)
-get_soc_kpi = cached(600)(get_soc_kpi)                 # indicateurs SOC (période longue, ~3 s)
+get_investigation = cached(120)(get_investigation)   # pivot d'investigation (multi-requêtes, ~4 s à froid)
+get_entity_timeline = cached(120)(get_entity_timeline)   # chronologie unifiée
+get_entities_browse = cached_swr(120, 3600)(get_entities_browse)   # page Entités (~4 s à froid)
+get_entity_search = cached(60)(get_entity_search)      # palette : une requête par saisie
+# file d'incidents : seule la lecture OpenSearch (jusqu'à 500 incidents) est mémorisée ; l'état des
+# dossiers (cases.json) est relu à chaque appel, une qualification apparaît donc immédiatement.
+def _case_incidents(limit, days):
+    return get_incidents(limit, days)
+_case_incidents = cached(30)(_case_incidents)
+get_case_detail = cached(30)(get_case_detail)
+# indicateurs SOC : jusqu'à ~20 s à froid sur 90 j (délai maximal de la page : 20 s) -> valeur
+# connue rendue tout de suite, recalcul en fond ; préchauffée au démarrage (période par défaut)
+get_soc_kpi = cached_swr(900, 86400)(get_soc_kpi)
 
 
 # OMNITECH-SOC-20261111 : pages lentes prechargees en tache de fond (deploy ~17 s, report ~6 s)
@@ -5107,8 +7186,13 @@ except NameError:
 def _soc_warm():
     import time as _t
     _t.sleep(20)
+    for fn in ("get_soc_kpi", "get_entities_browse", "get_kpis", "get_kpi_trend", "get_risk", "get_attack_matrix", "get_geo_threats"):   # une seule fois : ensuite recalcul en fond à la lecture
+        try:
+            globals()[fn]()
+        except Exception:
+            pass
     while True:
-        for fn in ("get_deploy", "get_report", "get_siem_ops"):
+        for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
             try:
                 globals()[fn]()
             except Exception:

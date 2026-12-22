@@ -8,21 +8,26 @@
  * - Mise à jour : la nouvelle version attend ; la page propose « Recharger » (message skip-waiting).
  */
 "use strict";
-const VERSION = "soc-v11-2026112501";
+const VERSION = "soc-v27-2026122202";
 const SHELL_CACHE = "soc-shell-" + VERSION;
 const DATA_CACHE = "soc-data-v1";
+// Bibliothèques et textures lourdes (~3 Mo) : cache propre, PAS purgé quand VERSION change.
+// À renommer (soc-libs-v2) uniquement si l'un de ces fichiers est remplacé.
+const LIBS_CACHE = "soc-libs-v1";
+const LIB_RE = /^\/soc\/(?:globe\.gl\.min\.js|cytoscape\.min\.js|earth-[\w-]+\.(?:jpg|png))$/;
 const CFG_CACHE = "soc-cfg";
 const DATA_MAX_AGE_MS = 24 * 3600 * 1000;
 const SHELL = [
   "/soc/", "/soc/manifest.webmanifest", "/soc/chart.min.js",
-  "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026112302", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026112501", "/soc/app-soar.js?v=2026112301", "/soc/app-v3.js?v=2026112301", "/soc/app-handlers.js?v=2026112101",
-  "/soc/app-professional.css?v=2026112302", "/soc/app-professional.js?v=2026112401", "/soc/app-admin.js?v=2026112302", "/soc/app-kpi.js?v=2026112201", "/soc/app-modules.js?v=2026112501", "/soc/app-modules.css?v=2026112501", "/soc/app-evidence.js?v=2026112501", "/soc/app-evidence.css?v=2026112501",
+  "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026121802", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026122105", "/soc/app-soar.js?v=2026122105", "/soc/app-v3.js?v=2026122101", "/soc/app-handlers.js?v=2026112601",
+  "/soc/app-tokens.css?v=2026122105", "/soc/app-base.css?v=2026121802", "/soc/app-professional.css?v=2026121802", "/soc/app-professional.js?v=2026122105", "/soc/app-admin.js?v=2026122105", "/soc/app-interactions.js?v=2026122101", "/soc/app-kpi.js?v=2026122105", "/soc/app-modules.js?v=2026122105", "/soc/app-modules.css?v=2026112401", "/soc/app-evidence.js?v=2026122201", "/soc/app-evidence.css?v=2026122201", "/soc/app-site.js?v=2026112801", "/soc/app-cases.js?v=2026122105", "/soc/app-dlp.js?v=2026122201", "/soc/app-dlp.css?v=2026122105", "/soc/app-shell.css?v=2026122105", "/soc/app-cases.css?v=2026122105", "/soc/app-admin.css?v=2026122101", "/soc/app-exploit.css?v=2026122101", "/soc/app-exploit.js?v=2026122105",
   "/soc/icons/icon-192.png", "/soc/icons/icon-512.png", "/soc/icons/maskable-192.png",
   "/soc/icons/badge-96.png", "/soc/icons/favicon-32.png", "/soc/icons/apple-touch-180.png"
 ];
 // lectures gardées pour l'écran hors ligne (chemin exact, paramètres compris dans la clé)
 const DATA_OK = new Set(["me", "kpis", "timeseries", "by-tactic", "top-detections", "top-sources", "cases",
-  "attack-matrix", "health", "risk", "kpi-trend", "siem-ops", "soar", "detections", "leaks2", "geo", "guidance"]);
+  "attack-matrix", "health", "risk", "kpi-trend", "siem-ops", "soar", "detections", "leaks2", "geo", "guidance", "site",
+  "case-groups", "attack-graph", "entities"]);
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))));
@@ -102,6 +107,14 @@ self.addEventListener("fetch", (e) => {
   if (u.pathname === "/soc/sw.js") return;
   // fichiers statiques de /soc/ : cache d'abord, puis réseau (et mise en cache)
   e.respondWith((async () => {
+    if (LIB_RE.test(u.pathname)) {
+      const lc = await caches.open(LIBS_CACHE);
+      const lh = await lc.match(req, { ignoreSearch: true });
+      if (lh) return lh;
+      const lr = await fetch(req);
+      if (lr && lr.ok && lr.type === "basic") lc.put(req, lr.clone());
+      return lr;
+    }
     const c = await caches.open(SHELL_CACHE);
     const hit = await c.match(req, { ignoreSearch: !/^\/soc\/app[\w-]*\.(?:js|css)$/.test(u.pathname) });
     if (hit) return hit;

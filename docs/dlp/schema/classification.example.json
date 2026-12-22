@@ -1,0 +1,63 @@
+{
+  "$schema": "./classification.schema.json",
+  "schema_version": 1,
+  "comment": "Generic example with a fictional file server fs01. The real rules are a site file: /etc/omni-siem/dlp/classification.json.",
+  "default_level": "INTERNE",
+  "path_normalization": { "case_insensitive": true, "backslash_to_slash": true },
+  "rules": [
+    {
+      "id": "public-share",
+      "level": "PUBLIC",
+      "applies_to": ["file_server"],
+      "match": { "path_prefix": "//fs01/public/" },
+      "justification": "Documents meant for publication.",
+      "owner": "communication",
+      "validated_on": "2026-12-01"
+    },
+    {
+      "id": "finance-share",
+      "level": "CONFIDENTIEL",
+      "applies_to": ["file_server"],
+      "match": { "path_prefix": ["//fs01/finance/", "d:/shares/finance/"] },
+      "justification": "Accounting and budget documents.",
+      "owner": "finance",
+      "validated_on": "2026-12-01"
+    },
+    {
+      "id": "hr-recruitment",
+      "level": "STRICTEMENT_CONFIDENTIEL",
+      "applies_to": ["file_server"],
+      "match": { "path_prefix": "//fs01/hr-recruitment/" },
+      "justification": "Personal data of candidates and employees.",
+      "owner": "human-resources",
+      "validated_on": "2026-12-01"
+    },
+    {
+      "id": "contracts-by-name",
+      "level": "CONFIDENTIEL",
+      "match": { "name_regex": "(?i)^(contract|nda|quote)[-_ ]" },
+      "justification": "Commercial documents are recognizable by their naming convention.",
+      "owner": "sales",
+      "validated_on": "2026-12-01"
+    },
+    {
+      "id": "key-material",
+      "level": "STRICTEMENT_CONFIDENTIEL",
+      "match": { "extension_in": [".pfx", ".kdbx", ".key"] },
+      "justification": "Key and credential containers."
+    },
+    {
+      "id": "collab-restricted-library",
+      "level": "CONFIDENTIEL",
+      "applies_to": ["sharepoint", "onedrive"],
+      "match": { "site_url_prefix": "https://tenant.example.com/sites/management/" },
+      "justification": "Management site."
+    },
+    {
+      "id": "known-sensitive-files",
+      "level": "STRICTEMENT_CONFIDENTIEL",
+      "match": { "hash_list": "known-sensitive.sha256" },
+      "justification": "Files registered by their SHA-256 value by their owner."
+    }
+  ]
+}

@@ -682,8 +682,9 @@ class ClientGraylog:
         occ = _charger_coherence()
         env = occ.lire_env(vars_env, {"GRAYLOG_API_URL", "SIEM_FQDN", "GRAYLOG_ADMIN_PASS", "GRAYLOG_API_CA"})
         brut = url or env.get("GRAYLOG_API_URL", "")
-        self.base = occ.url_api(brut or (f"https://{env['SIEM_FQDN']}:9000" if env.get("SIEM_FQDN")
-                                         else "http://127.0.0.1:9000"))
+        # GRAYLOG_API_URL vide : schéma du listener local (server.conf), jamais HTTPS supposé.
+        self.base = occ.url_api(brut or occ._omni_site().graylog_api({"SIEM_FQDN": env.get("SIEM_FQDN", "")},
+                                                                      environ={}).url)
         self._auth = "Basic " + base64.b64encode(("admin:" + env.get("GRAYLOG_ADMIN_PASS", "")).encode()).decode()
         ca = env.get("GRAYLOG_API_CA") or "/etc/graylog/certs/omnitech-rootca.crt"
         tls = self.base.startswith("https") and os.path.exists(ca)

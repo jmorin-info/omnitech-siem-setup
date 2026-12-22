@@ -24,7 +24,15 @@ body = {"size": 0, "query": {"range": {"timestamp": {"gte": "now-30d"}}},
                          "aggs": {"last": {"max": {"field": "timestamp"}}}}}}
 req = urllib.request.Request(OS + "/omni-*,graylog_*/_search", data=json.dumps(body).encode(),
                             headers={"Content-Type": "application/json"})
-res = json.load(urllib.request.urlopen(req, timeout=30))
+def interroger():
+    for essai in range(2):
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=120))
+        except Exception:
+            if essai == 1:
+                raise
+            time.sleep(20)
+res = interroger()
 now = time.time() * 1000
 seen = {}
 for b in res.get("aggregations", {}).get("src", {}).get("buckets", []):

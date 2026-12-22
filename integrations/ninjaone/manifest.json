@@ -1,0 +1,134 @@
+{
+  "schema_version": 2,
+  "id": "ninjaone",
+  "name": "NinjaOne",
+  "summary": "RMM NinjaOne par l'API publique v2 en lecture seule (OAuth2 client credentials, scope monitoring) : parc, alertes, activités (scripts, installations), correctifs, antivirus, santé, et corrélations avec le SIEM.",
+  "revision": 1,
+  "status": "preview",
+  "compat": {"omni_siem_min": "2026-11-28", "graylog": ">=7.0,<8.0"},
+  "depends": [],
+  "conflicts": [],
+  "provides": {"sources": ["ninjaone"], "features": []},
+  "site_config": {
+    "schema": {
+      "instance": {"type": "string", "required": true, "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$", "description": "Instance (région) de la console NinjaOne, lue dans l'adresse de connexion : app.ninjarmm.com ou us2.ninjarmm.com (US), eu.ninjarmm.com, ca.ninjarmm.com, oc.ninjarmm.com…"},
+      "organisations": {"type": "list", "default": [], "description": "Organisations NinjaOne retenues (identifiant ou nom) ; vide = toutes celles que l'application voit."},
+      "inventaire_minutes": {"type": "integer", "default": 360, "description": "Rythme de l'inventaire complet (appareils, correctifs, antivirus, santé) ; alertes et activités à chaque passage (15 min)."},
+      "page_size": {"type": "integer", "default": 500, "description": "Taille des pages demandées à l'API (pageSize)."},
+      "pause_ms": {"type": "integer", "default": 250, "description": "Pause entre deux appels API (débit) ; 429 et 5xx : nouvel essai avec Retry-After."},
+      "retroactif_heures": {"type": "integer", "default": 24, "description": "Profondeur de la première collecte des activités et installations."},
+      "jours_hors_ligne": {"type": "integer", "default": 14, "description": "Nombre de jours sans contact au-delà duquel un appareil est marqué ninja_hors_ligne_long."},
+      "gelf_url": {"type": "string", "default": "http://127.0.0.1:12201/gelf", "pattern": "^http://(127\\.0\\.0\\.1|localhost|\\[::1\\]):[0-9]+/gelf$", "description": "Entrée GELF HTTP locale qui reçoit les messages du module (entrée interne du socle par défaut)."},
+      "retention_indices": {"type": "integer", "default": 400, "description": "Indices quotidiens conservés pour l'index set omni-ninjaone (provisionner)."},
+      "correlation_enabled": {"type": "boolean", "default": false, "description": "Active omni-ninjaone-correl (exige le secret graylog : jeton d'un compte Graylog en lecture)."},
+      "graylog_api": {"type": "string", "default": "https://127.0.0.1:9000/api", "description": "API Graylog interrogée en lecture pour les corrélations."},
+      "graylog_ca": {"type": "string", "default": "", "description": "Autorité de certification de l'API Graylog (vide : vérification système, sauf boucle locale)."},
+      "silence_heures": {"type": "integer", "default": 48, "description": "Appareil géré par NinjaOne sans journal SIEM depuis ce délai = gere_sans_siem."},
+      "sources_hotes": {"type": "list", "default": ["windows_security", "sysmon", "windows"], "description": "Valeurs d'event_source dont le champ source est le nom de l'hôte (comparaison avec le parc NinjaOne)."},
+      "motif_serveur": {"type": "string", "default": "(?i)(^srv|^svr|srv-|-srv|-sv\\d*$|-vm$|^dc\\d|-dc\\d*$|-ad-?\\d*$)", "description": "Expression qui reconnaît un serveur d'après son nom court (détection « serveur sans agent NinjaOne »)."},
+      "fenetre_activite_minutes": {"type": "integer", "default": 20, "description": "Fenêtre après une activité NinjaOne (script, installation) où Sysmon 1 / 4688 / 7045 du même hôte sont expliqués « admin connu »."},
+      "activites_max": {"type": "integer", "default": 200, "description": "Nombre maximal d'activités NinjaOne corrélées par passage."},
+      "kev_requete": {"type": "string", "default": "vuln_type:kev AND _exists_:vuln_host", "description": "Requête des vulnérabilités KEV par machine (défaut : messages du scan de vulnérabilités du socle, 38-vuln-scan.sh) ; vide = corrélation KEV désactivée."},
+      "kev_champ_machines": {"type": "string", "default": "vuln_host", "description": "Champ listant la ou les machines exposées dans les messages KEV."},
+      "kev_champ_cve": {"type": "string", "default": "vuln_kev", "description": "Champ CVE des messages KEV."},
+      "kev_champ_produit": {"type": "string", "default": "vuln_product", "description": "Champ produit des messages KEV (comparé aux titres des correctifs logiciels en attente)."},
+      "edr": {"type": "list", "default": [], "description": "Sources EDR du site : [{\"query\": \"event_source:eset\", \"field\": \"eset_hostname\"}] ; vide = seul l'état antivirus NinjaOne est contrôlé."},
+      "edr_jours": {"type": "integer", "default": 7, "description": "Appareil actif dans NinjaOne sans événement EDR depuis ce délai = sans_edr."}
+    }
+  },
+  "secrets": [
+    {"name": "api", "description": "Identifiants de l'application NinjaOne « API Services (machine-to-machine) », grant client_credentials, scope monitoring seul : JSON {\"client_id\": \"…\", \"client_secret\": \"…\"}.", "required": true, "default_path": "/etc/omni-siem/secrets/ninjaone/api", "format": "json"},
+    {"name": "graylog", "description": "Jeton d'accès Graylog d'un compte en lecture (recherches des corrélations).", "required": false, "default_path": "/etc/omni-siem/secrets/ninjaone/graylog", "format": "text"}
+  ],
+  "inputs": [
+    {"key": "gelf", "type": "gelf_http", "default_port": 12201, "tls": false, "adopt": true, "legacy_title": "OMNI - GELF interne (127.0.0.1:12201)"}
+  ],
+  "graylog": {
+    "streams": ["OMNI integration - NinjaOne"],
+    "index_sets": ["omni-ninjaone"],
+    "pipelines": [],
+    "rule_prefixes": [],
+    "lookups": ["/etc/graylog/lookup/omni-ninjaone-appareils.csv", "/etc/graylog/lookup/omni-ninjaone-activites.csv"]
+  },
+  "collectors": [
+    {"unit": "omni-ninjaone-fetch.service", "timer": "omni-ninjaone-fetch.timer",
+     "files": ["/usr/local/sbin/omni-ninjaone-fetch"], "secrets": ["api"],
+     "output": "GELF HTTP gelf_url (event_source=ninjaone) + /etc/graylog/lookup/omni-ninjaone-*.csv + /var/lib/omni-ninjaone"},
+    {"unit": "omni-ninjaone-correl.service", "timer": "omni-ninjaone-correl.timer",
+     "files": ["/usr/local/sbin/omni-ninjaone-fetch"], "secrets": ["graylog"], "enabled_by": "correlation_enabled",
+     "output": "GELF HTTP gelf_url (ninja_record_type=correlation)"}
+  ],
+  "fields": ["host_name", "ninja_record_type", "ninja_device_id", "ninja_org_id", "ninja_org_name", "ninja_node_class",
+             "ninja_approval_status", "ninja_offline", "ninja_last_contact", "ninja_jours_sans_contact", "ninja_hors_ligne_long",
+             "ninja_os_name", "ninja_alert_uid", "ninja_alert_source_type", "ninja_alert_subject", "ninja_activity_id",
+             "ninja_activity_type", "ninja_activity_category", "ninja_status_code", "ninja_activity_result", "ninja_source_name",
+             "ninja_user", "ninja_user_id", "ninja_severity", "ninja_patch_kind", "ninja_patch_name", "ninja_patch_kb",
+             "ninja_patch_status", "ninja_patch_severity", "ninja_av_product", "ninja_av_state", "ninja_av_definition_status",
+             "ninja_av_degrade", "ninja_threat_name", "ninja_threat_status", "ninja_health_status", "ninja_pending_os_patches",
+             "ninja_failed_os_patches", "ninja_critical_vulns", "ninja_correl", "ninja_explication", "ninja_admin_connu",
+             "ninja_serveur", "ninja_kev_cve", "ninja_kev_produit", "ninja_patches_en_attente", "ninja_siem_evenements",
+             "ninja_statut", "ninja_commande", "ninja_erreur", "ninja_duree_s"],
+  "field_prefixes": ["ninja_"],
+  "derived_fields": {
+    "v5_tag": "étiquette des détections du catalogue de site (source ninjaone)",
+    "v5_severite": "gravité de la détection (catalogue de site)",
+    "v5_mitre": "technique ATT&CK de la détection (catalogue de site)",
+    "v5_entite": "entité regroupée par la définition (host_name)",
+    "v5_detail": "phrase de la détection (catalogue de site)"
+  },
+  "detections": {"catalog": "objets-graylog/detections-site/catalogue.json", "sources": ["ninjaone"],
+                 "ids": ["ninja-serveur-sans-agent", "ninja-script-inconnu", "ninja-hors-ligne-long"]},
+  "dashboards": [
+    {"key": "parc", "title": "OMNI - NinjaOne - Parc et corrélations",
+     "summary": "Parc géré, alertes, activités (scripts, installations), correctifs, antivirus et corrélations NinjaOne ↔ SIEM",
+     "description": "Données de l'API NinjaOne (lecture seule) : l'inventaire est rafraîchi toutes les 6 h, alertes et activités toutes les 15 min, corrélations toutes les heures. Filtrer par host_name:<poste>.",
+     "pages": [
+       {"title": "Parc", "range": 86400, "widgets": [
+         {"title": "Appareils inventoriés", "type": "count", "query": "ninja_record_type:device", "pos": [1, 1, 3, 2]},
+         {"title": "Hors ligne depuis longtemps", "type": "count", "query": "ninja_record_type:device AND ninja_hors_ligne_long:true", "pos": [4, 1, 3, 2]},
+         {"title": "Alertes actives", "type": "count", "query": "ninja_record_type:alert", "pos": [7, 1, 3, 2]},
+         {"title": "Échecs de collecte", "type": "count", "query": "ninja_record_type:collecte AND ninja_statut:erreur", "may_be_empty": "aucun échec de collecte sur la période", "pos": [10, 1, 3, 2]},
+         {"title": "Classes d'appareils", "type": "terms", "field": "ninja_node_class", "query": "ninja_record_type:device", "pos": [1, 3, 4, 4]},
+         {"title": "Organisations", "type": "terms", "field": "ninja_org_name", "query": "ninja_record_type:device", "pos": [5, 3, 4, 4]},
+         {"title": "Types d'alertes", "type": "terms", "field": "ninja_alert_source_type", "query": "ninja_record_type:alert", "may_be_empty": "aucune alerte NinjaOne active", "pos": [9, 3, 4, 4]},
+         {"title": "Appareils hors ligne depuis longtemps", "type": "messages", "query": "ninja_record_type:device AND ninja_hors_ligne_long:true", "fields": ["timestamp", "host_name", "ninja_node_class", "ninja_org_name", "ninja_last_contact", "ninja_jours_sans_contact"], "may_be_empty": "aucun appareil hors ligne au-delà du seuil", "pos": [1, 7, 12, 5]}
+       ]},
+       {"title": "Activités", "range": 604800, "widgets": [
+         {"title": "Activités par catégorie", "type": "timeline", "split": "ninja_activity_category", "query": "ninja_record_type:activity", "pos": [1, 1, 12, 4]},
+         {"title": "Scripts et installations", "type": "terms", "field": "ninja_source_name", "query": "ninja_record_type:activity AND ninja_activity_category:(script OR installation)", "may_be_empty": "aucun script ni installation sur la période", "pos": [1, 5, 6, 5]},
+         {"title": "Techniciens", "type": "terms", "field": "ninja_user", "query": "ninja_record_type:activity", "may_be_empty": "nom du technicien non fourni par l'API pour ces activités", "pos": [7, 5, 6, 5]},
+         {"title": "Dernières activités", "type": "messages", "query": "ninja_record_type:activity AND NOT ninja_activity_category:systeme", "fields": ["timestamp", "host_name", "ninja_activity_category", "ninja_activity_type", "ninja_source_name", "ninja_status_code", "ninja_activity_result", "ninja_user"], "pos": [1, 10, 12, 6]}
+       ]},
+       {"title": "Correctifs et antivirus", "range": 86400, "widgets": [
+         {"title": "Correctifs OS non installés", "type": "count", "query": "ninja_record_type:patch AND ninja_patch_kind:os", "pos": [1, 1, 3, 2]},
+         {"title": "Correctifs logiciels non installés", "type": "count", "query": "ninja_record_type:patch AND ninja_patch_kind:logiciel", "pos": [4, 1, 3, 2]},
+         {"title": "Antivirus dégradés", "type": "count", "query": "ninja_record_type:av_status AND ninja_av_degrade:true", "pos": [7, 1, 3, 2]},
+         {"title": "Menaces antivirus", "type": "count", "query": "ninja_record_type:av_threat", "pos": [10, 1, 3, 2]},
+         {"title": "Statut des correctifs", "type": "terms", "field": "ninja_patch_status", "query": "ninja_record_type:patch", "pos": [1, 3, 4, 4]},
+         {"title": "Correctifs par gravité", "type": "terms", "field": "ninja_patch_severity", "query": "ninja_record_type:patch", "pos": [5, 3, 4, 4]},
+         {"title": "Hôtes les plus en retard", "type": "terms", "field": "host_name", "query": "ninja_record_type:patch", "pos": [9, 3, 4, 4]},
+         {"title": "Antivirus dégradés (détail)", "type": "messages", "query": "ninja_record_type:av_status AND ninja_av_degrade:true", "fields": ["timestamp", "host_name", "ninja_av_product", "ninja_av_state", "ninja_av_definition_status"], "may_be_empty": "aucun antivirus dégradé selon NinjaOne", "pos": [1, 7, 12, 5]}
+       ]},
+       {"title": "Corrélations SIEM", "range": 86400, "widgets": [
+         {"title": "Gérés mais muets dans le SIEM", "type": "count", "query": "ninja_correl:gere_sans_siem", "may_be_empty": "corrélations désactivées ou parc entièrement collecté", "pos": [1, 1, 3, 2]},
+         {"title": "Dans le SIEM sans agent NinjaOne", "type": "count", "query": "ninja_correl:siem_sans_ninja", "may_be_empty": "corrélations désactivées ou aucun écart", "pos": [4, 1, 3, 2]},
+         {"title": "Activités « admin connu »", "type": "count", "query": "ninja_correl:activite_admin_connue", "may_be_empty": "aucune activité NinjaOne recoupée avec Sysmon/4688/7045", "pos": [7, 1, 3, 2]},
+         {"title": "Exposés KEV avec correctifs en attente", "type": "count", "query": "ninja_correl:correctif_kev", "may_be_empty": "pas d'index KEV sur ce site ou aucun recoupement", "pos": [10, 1, 3, 2]},
+         {"title": "Écarts par type", "type": "terms", "field": "ninja_correl", "query": "ninja_record_type:correlation", "may_be_empty": "corrélations désactivées (correlation_enabled)", "pos": [1, 3, 4, 5]},
+         {"title": "Détail des corrélations", "type": "messages", "query": "ninja_record_type:correlation", "fields": ["timestamp", "host_name", "ninja_correl", "ninja_explication"], "may_be_empty": "corrélations désactivées (correlation_enabled)", "pos": [5, 3, 8, 5]}
+       ]}
+     ]}
+  ],
+  "console_pages": [],
+  "checks": [
+    {"id": "secret_api", "type": "secret", "secret": "api", "severity": "critique"},
+    {"id": "collecte", "type": "unit", "unit": "omni-ninjaone-fetch.service", "severity": "critique"},
+    {"id": "flux", "type": "stream_recent", "stream": "OMNI integration - NinjaOne", "minutes": 60, "severity": "critique"},
+    {"id": "champs", "type": "fields_present", "stream": "OMNI integration - NinjaOne", "fields": ["host_name", "ninja_record_type", "ninja_device_id"], "days": 1, "severity": "avertissement"},
+    {"id": "correl_unite", "type": "unit", "unit": "omni-ninjaone-correl.service", "when": "correlation_enabled", "severity": "avertissement"},
+    {"id": "correl_secret", "type": "secret", "secret": "graylog", "when": "correlation_enabled", "severity": "avertissement"},
+    {"id": "tableaux", "type": "lookup", "lookup": "/etc/graylog/lookup/omni-ninjaone-appareils.csv", "severity": "avertissement"}
+  ],
+  "rollback": {"objects": "by_id", "keeps_data": true, "notes": "Fichiers : omni-deploy rollback ; marqueur et timers : modules rollback ; stream et index set : omni-ninjaone-fetch retirer --appliquer (par ID enregistré dans /var/lib/omni-ninjaone/objets-graylog.json, index conservés)."},
+  "uninstall": {"objects": "by_id", "keeps_data": true, "notes": "modules uninstall ninjaone --apply arrête les timers ; omni-ninjaone-fetch retirer --appliquer supprime le stream et l'index set créés (delete_indices=false) ; dashboard retiré par ID (omni-integrations restore-dashboards ou suppression manuelle) ; supprimer ensuite /etc/omni-siem/secrets/ninjaone et révoquer l'application dans la console NinjaOne."}
+}

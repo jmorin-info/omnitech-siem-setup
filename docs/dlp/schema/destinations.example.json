@@ -1,0 +1,91 @@
+{
+  "$schema": "./destinations.schema.json",
+  "schema_version": 1,
+  "comment": "Generic example. Every domain uses a reserved documentation name. The real catalogue is a site file: /etc/omni-siem/dlp/destinations.json.",
+  "defaults": {
+    "unlisted_status": "unknown",
+    "min_dns_queries_to_report_unlisted": 5
+  },
+  "groups": {
+    "g-research": {
+      "kind": "user",
+      "directory_group": "research-team",
+      "description": "Users allowed to try an AI service under a documented policy."
+    },
+    "g-kiosk": {
+      "kind": "host",
+      "members": ["ws-kiosk-01", "ws-kiosk-02"],
+      "description": "Shared hosts where personal services are not expected."
+    }
+  },
+  "services": [
+    {
+      "id": "ai-provider-a",
+      "label": "AI provider A (consumer service)",
+      "type": "ai",
+      "status": "unknown",
+      "account_scope": "mixed",
+      "domains": [
+        { "pattern": "chat.ai-provider-a.example", "match": "exact", "channel": "web_ui" },
+        { "pattern": "api.ai-provider-a.example", "match": "exact", "channel": "api", "note": "Programmatic access: developer tools and platform services use it; handled by exceptions per host, process or group." }
+      ],
+      "overrides": [
+        {
+          "scope": { "type": "group", "id": "g-research" },
+          "status": "conditional",
+          "reason": "Pilot under the acceptable-use policy.",
+          "expires": "2027-06-30"
+        }
+      ],
+      "conditions": { "max_classification": "INTERNE", "note": "Documents above INTERNE must never be sent." },
+      "note": "Example of a service with no decision yet: unknown until the business owner decides."
+    },
+    {
+      "id": "ai-provider-b",
+      "label": "AI provider B (corporate tenant)",
+      "type": "ai",
+      "status": "conditional",
+      "account_scope": "business_only",
+      "domains": [
+        { "pattern": "assistant.corp-tenant.example", "match": "suffix" }
+      ],
+      "conditions": { "max_classification": "CONFIDENTIEL", "note": "Within the corporate tenant only." }
+    },
+    {
+      "id": "personal-cloud-a",
+      "label": "Personal cloud storage A",
+      "type": "personal_cloud",
+      "status": "personal",
+      "account_scope": "personal_only",
+      "domains": [
+        { "pattern": "files.cloud-a.example", "match": "suffix" },
+        { "pattern": "upload.cloud-a.example", "match": "exact", "to_verify": true }
+      ],
+      "processes": ["cloud-a-sync.exe"],
+      "apps": [{ "name": "Cloud-A.Sync", "channel": "app" }]
+    },
+    {
+      "id": "file-sharing-a",
+      "label": "Large-file transfer service A",
+      "type": "file_sharing",
+      "status": "unauthorized",
+      "account_scope": "unknown",
+      "domains": [{ "pattern": "transfer.share-a.example", "match": "suffix" }]
+    },
+    {
+      "id": "webmail-a",
+      "label": "Personal webmail A",
+      "type": "webmail",
+      "status": "personal",
+      "account_scope": "personal_only",
+      "domains": [{ "pattern": "mail.webmail-a.example", "match": "exact" }],
+      "overrides": [
+        {
+          "scope": { "type": "group", "id": "g-kiosk" },
+          "status": "unauthorized",
+          "reason": "Shared hosts."
+        }
+      ]
+    }
+  ]
+}

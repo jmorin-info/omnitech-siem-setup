@@ -1,28 +1,49 @@
 # ==============================================================================
-# winlogbeat.yml - Configuration de reference OMNITECH (postes & serveurs)
-# A deployer via NinjaOne avec Winlogbeat OSS + Sysmon (cf. README §Clients).
-# Remplacer <CA_ROOT> par le chemin du certificat Root CA OMNITECH SECURITY
-# exporte en .pem (deja deploye dans le magasin Windows via AD CS, mais Beats
-# utilise son propre fichier CA).
+# winlogbeat.yml - Configuration de reference des postes et serveurs Windows
+# Source unique : publiee sous /kit/ par 95-kit-deploy.sh, qui remplace les
+# marqueurs __SIEM_FQDN__, __SITE_NAME__ et __BEATS_CA_FILE__ par les valeurs
+# de 00-vars.env. Ne pas copier ce fichier a la main sur les postes : un second
+# circuit (GPO, autre RMM) qui ecrit une version differente provoque un
+# redemarrage de Winlogbeat a chaque passage de l'un ou de l'autre.
+# Controle hors ligne : tests/test_endpoint_kit.py (marqueurs, YAML, plages).
 # ==============================================================================
 
 winlogbeat.event_logs:
 
   # --- Securite : on ne prend que les EventID utiles a la detection ----------
   - name: Security
-    # RANGES obligatoires (pas une longue liste) : l'API Windows Event Log limite
+    # PLAGES obligatoires (pas une longue liste) : l'API Windows Event Log limite
     # le nombre d'expressions par requete ; au-dela -> "requete invalide" et le
-    # canal Security n'est plus lu du tout. Ces ranges couvrent les memes EventID.
-    #   1100-1104 logs effaces/arretes | 4624-4799 auth, comptes, Kerberos, DS
-    #   4868-4889 AD CS | 5136-5145 DS changes + partages | 6272-6274 NPS | 7045
-    event_id: 1100-1104, 4624-4799, 4868-4889, 5136-5145, 6272-6274, 7045
-    ignore_older: 72h
+    # canal Security n'est plus lu du tout. Ne jamais depasser 22 conditions
+    # (une plage compte pour deux) : controle par tests/test_endpoint_kit.py.
+    #   1100-1104 journal efface/arrete | 4624-4799 auth, comptes, Kerberos, DS
+    #   4868-4900 AD CS (dont 4898-4900 modeles de certificats)
+    #   5136-5145 changements DS + partages | 6272-6274 NPS | 6416 peripherique externe reconnu | 7045
+    # ignore_older 168h (et non 72h) : un portable hors VPN ne joint pas le SIEM ; au retour, Winlogbeat
+    # reprend a son signet mais ignore ce qui a plus de ignore_older. 72h perdait un week-end prolonge.
+    event_id: 1100-1104, 4624-4799, 4868-4900, 5136-5145, 6272-6274, 6416, 7045
+    ignore_older: 168h
 
   # --- Sysmon : tout (le filtrage se fait dans la config Sysmon elle-meme) ---
+  # Le journal local (256 Mo, voir Install-OmniSiem-NinjaOne.ps1) sert de tampon quand le SIEM est injoignable.
   - name: Microsoft-Windows-Sysmon/Operational
-    ignore_older: 72h
+    ignore_older: 168h
 
-  # --- PowerShell : script blocks (4104) et execution (4103) -----------------
+  # --- Supports amovibles et peripheriques (data-loss telemetry) -----------------
+  # Partition/Diagnostic 1006 : a chaque disque ou cle connecte (modele, numero de serie, bus, capacite).
+  # Active par defaut sous Windows 10/11.
+  - name: Microsoft-Windows-Partition/Diagnostic
+    event_id: 1006
+    ignore_older: 168h
+  # DriverFrameworks-UserMode : cycle de vie des peripheriques a pilote en mode utilisateur (telephones MTP,
+  # appareils photo, certains lecteurs). DESACTIVE par defaut : l'installeur l'active (wevtutil sl /e:true).
+  # Kernel-PnP/Configuration 400/410 : volontairement non collecte (se declenche pour tout materiel interne a
+  # chaque demarrage ou accueil de station) ; 6416 et 1006 donnent le meme signal avec moins de bruit.
+  - name: Microsoft-Windows-DriverFrameworks-UserMode/Operational
+    event_id: 2003, 2100, 2101
+    ignore_older: 168h
+
+  # --- PowerShell : script blocks (4104) ---------------------------------------
   - name: Microsoft-Windows-PowerShell/Operational
     event_id: 4104
     ignore_older: 72h
@@ -33,11 +54,107 @@ winlogbeat.event_logs:
     ignore_older: 72h
 
   # --- System : services, crashs, arrets inattendus --------------------------
+  # 2004 = Resource-Exhaustion-Detector (memoire virtuelle epuisee, 3 plus gros
+  # processus dans le message rendu ; le detail UserData est imbrique et n'est
+  # pas aplati par Winlogbeat -> extraction cote Graylog depuis « message »).
   - name: System
-    event_id: 104, 1074, 6005, 6006, 6008, 7034, 7036, 7040, 7045
+    event_id: 27, 32, 42, 104, 107, 1074, 2004, 6005, 6006, 6008, 7034, 7036, 7040, 7045, 10400
+    ignore_older: 72h
+    # evenements de cartes reseau (voir la fiche du 10/12). 27/32 = pilote de carte
+    # (e1dexpress, e1dnexpress, e2fexpress...) ; 42/107 = veille/reprise (Kernel-Power) ; 10400 = reinitialisation NDIS.
+    # Ces identifiants existent chez d'autres fournisseurs : on les ecarte ici plutot que de les filtrer au niveau du canal.
+    processors:
+      - drop_event:
+          when:
+            or:
+              - and:
+                  - regexp:
+                      winlog.event_id: '^(27|32)$'
+                  - regexp:
+                      winlog.provider_name: '^(Microsoft-Windows-Kernel-Boot|RST Middleware|Microsoft-Windows-Hyper-V-VmSwitch)$'
+              - and:
+                  - regexp:
+                      winlog.event_id: '^(42|107)$'
+                  - not:
+                      equals:
+                        winlog.provider_name: "Microsoft-Windows-Kernel-Power"
+              - and:
+                  - regexp:
+                      winlog.event_id: '^10400$'
+                  - not:
+                      equals:
+                        winlog.provider_name: "Microsoft-Windows-NDIS"
+  # --- Performance : duree de demarrage (100) et coupables (101-110) ---------
+  # Environ 1,6 evenement par poste et par jour (mesure du 08/12/2026, 31 postes).
+  - name: Microsoft-Windows-Diagnostics-Performance/Operational
+    event_id: 100-110
     ignore_older: 72h
 
-  # --- RDP : sessions ouvertes/reconnectees (latéralisation) -----------------
+  # --- Application : plantages (1000), rapports WER (1001), blocages (1002) ---
+  # Filtre par fournisseur : d'autres sources emettent les memes identifiants.
+  # WER 1001 : seuls BlueScreen et LiveKernelEvent (gel GPU / pilote) sont gardes ;
+  # APPCRASH et AppHang doublonnent 1000/1002, le reste (Store, crashpad...) est
+  # du bruit (jusqu'a 115 evenements par jour sur un poste). EventName est nomme
+  # sous Windows 11 et devient param3 sous Windows 10 (Data sans nom).
+  - name: Application
+    provider:
+      - Application Error
+      - Application Hang
+      - Windows Error Reporting
+    event_id: 1000, 1001, 1002
+    ignore_older: 72h
+    processors:
+      - drop_event:
+          when:
+            and:
+              - equals:
+                  winlog.provider_name: "Windows Error Reporting"
+              - not:
+                  or:
+                    - equals:
+                        winlog.event_data.EventName: "BlueScreen"
+                    - equals:
+                        winlog.event_data.EventName: "LiveKernelEvent"
+                    - equals:
+                        winlog.event_data.param3: "BlueScreen"
+                    - equals:
+                        winlog.event_data.param3: "LiveKernelEvent"
+
+  # --- [Option phase 2] Releve de compteurs Get-OmniPerf.ps1 (ID 9201) ---------
+  # A decommenter seulement si la phase 2 est validee avant la diffusion.
+  # - name: OMNI-Performance
+  #   ignore_older: 2h
+
+  # --- Cartes reseau des postes -------------------
+  # But : retrouver dans Graylog les coupures de liaison (docks USB, cartes Intel I219) sans lire les journaux poste par poste.
+  # Volume mesure le 10/12 sur 45 postes : environ 1 800 evenements par jour (dont 55 % issus de 3 postes en tempete).
+  # 15500/15501 liaison perdue/retablie, 15510/15513 carte ajoutee/retiree (dock debranche), 15514 echec 802.1X.
+  # Les cartes virtuelles (Hyper-V, VPN, VMware...) sont ecartees ici : ce sont des bascules de profil, pas des coupures.
+  # (15503/15505 = debut/succes 802.1X, environ 500 evenements par jour : non collectes.)
+  - name: Microsoft-Windows-Wired-AutoConfig/Operational
+    event_id: 15500, 15501, 15510, 15513, 15514
+    ignore_older: 72h
+    processors:
+      - drop_event:
+          when:
+            regexp:
+              winlog.event_data.InterfaceDescription: '(?i)(Hyper-V|vEthernet|Virtual|TAP-Windows|Sophos TAP|Fortinet|PANGP|Check Point|TheGreenBow|VMware|Tailscale|Juniper|Bluetooth|Wintun|WAN Miniport|Npcap|OpenVPN|VPN|Citrix|Wi-Fi|Wireless)'
+
+  # 10000/10001 = profil reseau connecte/deconnecte (perte du reseau de domaine vue par l'utilisateur)
+  - name: Microsoft-Windows-NetworkProfile/Operational
+    event_id: 10000, 10001
+    ignore_older: 72h
+
+  # Wi-Fi de secours : 8001 connecte, 8003 deconnecte, 8002 echec de connexion, 11006 echec de securite
+  - name: Microsoft-Windows-WLAN-AutoConfig/Operational
+    event_id: 8001, 8002, 8003, 11006
+    ignore_older: 72h
+
+  # Echec de renouvellement de bail (1001-1003) : consequence des coupures
+  - name: Microsoft-Windows-Dhcp-Client/Admin
+    event_id: 1001, 1002, 1003
+    ignore_older: 72h
+  # --- RDP : sessions ouvertes/reconnectees (lateralisation) -----------------
   - name: Microsoft-Windows-TerminalServices-LocalSessionManager/Operational
     event_id: 21, 22, 24, 25
     ignore_older: 72h
@@ -45,6 +162,21 @@ winlogbeat.event_logs:
   # --- NTLM : audit (n'emet que si la GPO d'audit NTLM est activee) ----------
   - name: Microsoft-Windows-NTLM/Operational
     event_id: 8001, 8002, 8003, 8004
+    ignore_older: 72h
+
+  # --- AppLocker : refus et « aurait ete bloque » (mode audit) seulement -------
+  # Les autorisations 8002/8005/8020/8023 (environ 5 000/jour/poste) sont exclues.
+  - name: Microsoft-Windows-AppLocker/EXE and DLL
+    event_id: 8003, 8004
+    ignore_older: 72h
+  - name: Microsoft-Windows-AppLocker/MSI and Script
+    event_id: 8006, 8007
+    ignore_older: 72h
+  - name: Microsoft-Windows-AppLocker/Packaged app-Execution
+    event_id: 8021, 8022
+    ignore_older: 72h
+  - name: Microsoft-Windows-AppLocker/Packaged app-Deployment
+    event_id: 8024, 8025
     ignore_older: 72h
 
   # --- Certificats : journal dedie alimente par Get-OmniCertExpiry.ps1 -------
@@ -59,27 +191,24 @@ winlogbeat.event_logs:
   - name: OMNI-Inventaire
     ignore_older: 26h
 
-  # --- DNS Server : requetes (alimente la detection C2/exfil/DGA omni-ndr-dns) -
-  # N'existe QUE sur les serveurs DNS (DC). Les autres machines l'ignorent sans
-  # erreur. Pre-requis sur le DC : canal active une fois via
-  #   wevtutil sl "Microsoft-Windows-DNSServer/Analytical" /e:true /rt:false /q:true
-  # Volume eleve -> reserve aux DC. EventID 256/257 = requete/reponse.
-  - name: Microsoft-Windows-DNSServer/Analytical
-    # canal "direct"/analytique -> lecteur experimental obligatoire (sinon 0 event)
-    api: wineventlog-experimental
-    ignore_older: 12h
-
   # --- DNS Server : audit (changements de config DNS, faible volume, A.8.9) ----
+  # Les requetes DNS (canal analytique) ne sont PAS lisibles par Winlogbeat :
+  # elles passent par une collecte ETW dediee (NXLog im_etw -> GELF).
   - name: Microsoft-Windows-DNSServer/Audit
+    ignore_older: 72h
+
+  # --- Directory Service (DC seulement) : LDAP non signe, CBT, replication -----
+  # Absent hors DC : Winlogbeat l'ignore (avertissement « channel not found »).
+  - name: Directory Service
+    event_id: 1311, 1388, 1925, 1988, 2042, 2087, 2088, 2886-2889, 3039-3041, 3074-3075
     ignore_older: 72h
 
 # ------------------------------------------------------------------------------
 output.logstash:                       # l'input "Beats" de Graylog parle logstash
-  hosts: ["bx-it-graylog-vm.omnitech.security:5044"]
+  hosts: ["__SIEM_FQDN__:5044"]
   ssl.enabled: true
-  ssl.certificate_authorities: ["C:/Program Files/Winlogbeat/omnitech-rootca.pem"]
-  # Tant que le cert auto-signe temporaire est en place sur le SIEM, il faudra
-  # soit pousser CE cert comme CA, soit (mieux) signer au plus vite via la PKI.
+  ssl.verification_mode: full
+  ssl.certificate_authorities: ["C:/Program Files/Winlogbeat/__BEATS_CA_FILE__"]
   bulk_max_size: 2048
   compression_level: 3
 
@@ -88,11 +217,11 @@ processors:
   - add_fields:
       target: omnitech
       fields:
-        site: "BX"          # adapter par site : BX / IVR / LAN
+        site: "__SITE_NAME__"
         collecteur: "winlogbeat"
 
 logging.level: warning
 logging.to_files: true
 logging.files:
-  path: C:/ProgramData/winlogbeat/Logs
+  path: C:/ProgramData/winlogbeat/logs
   keepfiles: 3

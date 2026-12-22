@@ -1,0 +1,58 @@
+{
+  "$schema": "./exceptions.schema.json",
+  "schema_version": 1,
+  "exceptions": [
+    {
+      "id": "build-hosts-archives",
+      "rules": ["DLP-006"],
+      "kind": "host_group",
+      "value": "build-servers",
+      "reason": "Build agents create archives all day as part of packaging.",
+      "owner": "it-operations",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "sanctioned-ai-api-dev",
+      "rules": ["DLP-009", "DLP-027", "DLP-028"],
+      "kind": "host_group",
+      "value": "developer-workstations",
+      "reason": "Development tools call an AI programming interface as part of sanctioned work.",
+      "owner": "engineering-lead",
+      "expires": "2027-06-30"
+    },
+    {
+      "id": "siem-triage-ai-api",
+      "rules": ["DLP-004", "DLP-009", "DLP-032"],
+      "kind": "host",
+      "value": "siem01",
+      "reason": "The SIEM triage service calls an AI programming interface by design.",
+      "owner": "it-security",
+      "expires": "2027-06-30"
+    },
+    {
+      "id": "backup-job-reads",
+      "rules": ["DLP-007", "DLP-008", "DLP-013"],
+      "kind": "backup_job",
+      "value": "svc-backup",
+      "reason": "The backup service account reads every share nightly.",
+      "owner": "it-operations",
+      "expires": "2027-03-31"
+    }
+  ],
+  "periods": [
+    {
+      "id": "monthly-maintenance",
+      "label": "Monthly maintenance window",
+      "rules": ["DLP-010"],
+      "mode": "suppress",
+      "recurrence": { "days_of_week": ["sat"], "from_local_time": "22:00", "to_local_time": "23:59" }
+    },
+    {
+      "id": "outside-business-hours",
+      "label": "Stricter thresholds outside business hours",
+      "rules": ["DLP-003", "DLP-009"],
+      "mode": "tighten",
+      "recurrence": { "days_of_week": ["mon", "tue", "wed", "thu", "fri"], "from_local_time": "19:00", "to_local_time": "23:59" }
+    }
+  ]
+}

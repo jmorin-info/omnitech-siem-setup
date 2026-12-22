@@ -50,10 +50,16 @@ omni_mongodb_kernel_check() {
 omni_api_setup() {
   API="${GRAYLOG_API_URL:-}"
   if [[ -z "$API" ]]; then
-    if grep -Eq '^http_enable_tls[[:space:]]*=[[:space:]]*true' /etc/graylog/server/server.conf 2>/dev/null; then
-      API="https://${SIEM_FQDN}:9000/api"
+    # Listener local de server.conf (OMNI_GRAYLOG_SERVER_CONF : autre fichier, tests) :
+    # même résolution que omni_site.graylog_api (deploye/lib/omni-siem/omni_site.py).
+    local conf="${OMNI_GRAYLOG_SERVER_CONF:-/etc/graylog/server/server.conf}" bind host port
+    bind="$(sed -n -E 's/^[[:space:]]*http_bind_address[[:space:]]*=[[:space:]]*//p' "$conf" 2>/dev/null | tail -1 | tr -d '[:space:]')"
+    port="${bind##*:}"; [[ "$port" =~ ^[0-9]+$ ]] || port=9000
+    host="${bind%:*}"; case "$host" in ''|0.0.0.0|'[::]'|::|*'*'*|"$bind") host=127.0.0.1 ;; esac
+    if grep -Eq '^[[:space:]]*http_enable_tls[[:space:]]*=[[:space:]]*true' "$conf" 2>/dev/null; then
+      API="https://${SIEM_FQDN}:${port}/api"
     else
-      API="http://127.0.0.1:9000/api"
+      API="http://${host}:${port}/api"
     fi
   fi
   API="${API%/}"
@@ -65,8 +71,8 @@ omni_api_setup() {
         -u "admin:${GRAYLOG_ADMIN_PASS}" -H "Accept: application/json" -H "Content-Type: application/json" -H "X-Requested-By: omni-provision")
   case "$API" in
     https://*) CURL+=(--cacert "$API_CA") ;;
-    http://127.0.0.1:9000/api|http://localhost:9000/api) ;;
-    *) echo "Use HTTPS for remote API access; local HTTP bootstrap is allowed only on port9000." >&2; return 1 ;;
+    http://127.0.0.1:[0-9]*/api|http://localhost:[0-9]*/api|http://\[::1\]:[0-9]*/api) ;;
+    *) echo "Use HTTPS for remote API access; plain HTTP is allowed only on the loopback interface." >&2; return 1 ;;
   esac
   export GRAYLOG_API_URL="$API" GRAYLOG_API_CA="$API_CA"
 }

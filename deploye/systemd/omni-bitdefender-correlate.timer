@@ -1,0 +1,8 @@
+[Unit]
+Description=OMNI - Bitdefender GravityZone : corrélations (toutes les 15 min)
+[Timer]
+OnBootSec=8min
+OnUnitActiveSec=15min
+Persistent=true
+[Install]
+WantedBy=timers.target

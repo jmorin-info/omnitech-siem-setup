@@ -1,0 +1,36 @@
+[Unit]
+Description=OMNI - NinjaOne : corrélations avec le SIEM (API Graylog en lecture)
+Documentation=file:///opt/omni-siem/repository/docs/MODULES.md
+After=network-online.target graylog-server.service
+Wants=network-online.target
+# Module opt-in : actif seulement si le site le cite dans site.modules (marqueur écrit par modules apply)
+ConditionPathExists=/etc/omni-siem/modules.d/ninjaone.enabled
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/omni-ninjaone-fetch correler
+Nice=10
+TimeoutStartSec=20min
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+UMask=0077
+StateDirectory=omni-ninjaone
+StateDirectoryMode=0700

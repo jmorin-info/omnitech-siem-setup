@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# retirer-ancienne-copie.sh : étape 4 du plan de cohérence (docs/DEPLOYMENT.md, § 6) :
+# retirer-ancienne-copie.sh : étape 4 du plan de cohérence (docs/updating.md, § 6) :
 # l'ancienne copie /root/omnitech-siem-setup est renommée et remplacée par un lien
 # symbolique vers le dépôt canonique. Rien n'est supprimé.
 #

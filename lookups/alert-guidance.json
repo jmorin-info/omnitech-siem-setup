@@ -1,9 +1,9 @@
 {
  "account_renamed": {
-  "a_verifier": "En premier : ancien et nouveau nom du compte (4781), compte auteur et hote. Verifier si le renommage vise a masquer un compte de backdoor (ex : renommer un compte admin dormant) ou correspond a une operation RH legitime.",
-  "ce_que_cest": "Renommage de compte AD (T1098) : peut servir a masquer un compte detourne, contourner des detections basees sur le nom, ou reutiliser un compte dormant a des fins de persistance.",
+  "a_verifier": "En premier : ancien et nouveau nom du compte (4781), compte auteur et hote. Vérifier si le renommage vise a masquer un compte de backdoor (ex : renommer un compte admin dormant) ou correspond a une operation RH legitime.",
+  "ce_que_cest": "Renommage de compte AD (T1098) : peut servir a masquer un compte detourne, contourner des détections basees sur le nom, ou reutiliser un compte dormant a des fins de persistance.",
   "correction": "Restreindre les droits de renommage aux operations RH controlees, alerter sur le renommage des comptes privilegies/de service, et rapprocher chaque 4781 d'un ticket de changement.",
-  "remediation": "Confirmer la legitimite aupres de l'IT/RH. Si non justifie : desactiver le compte, reset du mot de passe, revoquer les sessions et auditer l'activite recente du compte."
+  "remediation": "Confirmer la légitimité aupres de l'IT/RH. Si non justifie : désactiver le compte, reset du mot de passe, revoquer les sessions et auditer l'activité recente du compte."
  },
  "ad_recon": {
   "a_verifier": "En premier : hôte et compte effectuant les requêtes LDAP massives (5136/4662 ou logs DC). Un volume anormal de requêtes en rafale depuis un poste utilisateur hors IT est suspect ; un serveur d'admin/scanner légitime est attendu. Vérifier le parent process (powershell.exe, rundll32).",
@@ -24,7 +24,7 @@
   "remediation": "Isoler les deux hôtes (source et cible) via NinjaOne si le contexte est anormal. Révoquer les sessions et reset du mot de passe du compte AD utilisé. Lancer un scan ESET à la demande sur la cible pour détecter les binaires déposés."
  },
  "adminsdholder_acl": {
-  "a_verifier": "En premier : modification de l'ACL de CN=AdminSDHolder (5136, ObjectDN contient cn=adminsdholder), compte auteur et hote. Ce conteneur est modifie tres rarement et seulement par les admins Tier-0 legitimes ; toute autre modif est un vrai positif majeur.",
+  "a_verifier": "En premier : modification de l'ACL de CN=AdminSDHolder (5136, ObjectDN contient cn=adminsdholder), compte auteur et hote. Ce conteneur est modifie très rarement et seulement par les admins Tier-0 legitimes ; toute autre modif est un vrai positif majeur.",
   "ce_que_cest": "Modification de l'ACL AdminSDHolder (T1098) : SDProp repropage cette ACL toutes les 60 min sur tous les comptes/groupes proteges (Domain/Enterprise Admins...). Persistance furtive et globale sur le Tier-0.",
   "correction": "Verrouiller les droits d'ecriture sur AdminSDHolder aux seuls Tier-0, auditer/alerter sur toute modif, comparer regulierement l'ACL a une reference connue (baseline) et surveiller SDProp.",
   "remediation": "Incident majeur : restaurer l'ACL AdminSDHolder de reference, retirer les droits ajoutes puis forcer SDProp. Auditer les comptes proteges pour des ACE ajoutees. Reset des comptes Tier-0 si compromission confirmee."
@@ -102,7 +102,7 @@
   "remediation": "Traiter comme incident confirmé : isoler l'hôte source via NinjaOne, bloquer l'IP sur FortiGate, capturer la mémoire. Lancer la recherche de mouvement latéral et de credential dumping autour de cet hôte."
  },
  "canary_token": {
-  "a_verifier": "VRAI POSITIF. Identifier l'HÔTE qui a émis la requête DNS (Sysmon EID22 source, ou FortiGate srcip) et l'utilisateur de session : c'est le poste compromis / l'insider qui fouille. Identifier QUEL appât a été touché (le FQDN canari → le fichier correspondant, cf DECEPTION-PLAN.md) et OÙ il était déposé (quel partage/poste) → renseigne le périmètre déjà atteint par l'attaquant.",
+  "a_verifier": "VRAI POSITIF. Identifier l'HÔTE qui a émis la requête DNS (Sysmon EID22 source, ou FortiGate srcip) et l'utilisateur de session : c'est le poste compromis / l'insider qui fouille. Identifier QUEL appât a été touché (le FQDN canari → le fichier correspondant, cf le plan de déception du site) et OÙ il était déposé (quel partage/poste) → renseigne le périmètre déjà atteint par l'attaquant.",
   "ce_que_cest": "Un TOKEN CANARI a été déclenché : une requête DNS est partie vers un FQDN canari (ex kdbx-restore.bkp-omnitech-vault.net) embarqué dans un FICHIER APPÂT — un KeePass « sauvegardes », un profil VPN, une clé SSH, un document « PLAN-REPRISE-ACTIVITE » ou un raccourci réseau. Ouvrir/parcourir ce fichier déclenche la requête. Ces FQDN n'ont aucun usage légitime (domaines externes disjoints de la zone AD, collision 0) → la requête signe qu'un acteur a trouvé et OUVERT l'appât (T1005, collecte de données depuis un système local). Quelqu'un fouille les fichiers sensibles.",
   "correction": "Semer davantage de canaris sur les partages sensibles non couverts (finance, RH, secrets). Durcir l'accès aux partages (moindre privilège, audit SACL). Sensibiliser : un fichier « mots de passe » sur un partage est un piège, pas une cible. Pour une alerte out-of-band, coupler à un service Canarytokens.",
   "remediation": "INTRUSION/INSIDER CONFIRMÉ. Isoler l'hôte source (NinjaOne). Identifier l'utilisateur et révoquer ses accès/sessions. Déterminer le périmètre de fouille (quels partages, quels fichiers réels exposés à côté de l'appât) et présumer ces données vues. Chasser l'exfiltration (trafic sortant), le mouvement latéral et la persistance. Remonter au RSSI."
@@ -138,7 +138,7 @@
   "remediation": "Incident majeur : isoler l'hôte source via NinjaOne, bloquer ses flux vers les DC sur FortiGate. Reset DEUX FOIS du krbtgt et des comptes privilégiés, révocation globale des tickets. Capturer la mémoire."
  },
  "decoy_identity": {
-  "a_verifier": "NE PAS perdre de temps à qualifier VP/FP — par construction c'est un VRAI POSITIF. Identifier IMMÉDIATEMENT : l'hôte SOURCE de l'auth (IpAddress/Workstation), le compte réel de l'opérateur (qui a tenté ?), l'horodatage, le type de logon. SEUL cas de FP possible : le leurre a été câblé par erreur à un sync/RMM/sauvegarde/scanner (violation de la discipline de dormance — cf docs/detection/DECEPTION-PLAN.md) → vérifier que la source n'est pas un outil IT connu AVANT d'escalader. Sinon : incident actif.",
+  "a_verifier": "NE PAS perdre de temps à qualifier VP/FP — par construction c'est un VRAI POSITIF. Identifier IMMÉDIATEMENT : l'hôte SOURCE de l'auth (IpAddress/Workstation), le compte réel de l'opérateur (qui a tenté ?), l'horodatage, le type de logon. SEUL cas de FP possible : le leurre a été câblé par erreur à un sync/RMM/sauvegarde/scanner (violation de la discipline de dormance — cf le plan de déception du site) → vérifier que la source n'est pas un outil IT connu AVANT d'escalader. Sinon : incident actif.",
   "ce_que_cest": "Un LEURRE d'identité (honeytoken) a été touché : une authentification Windows (logon 4624/4625 ou TGT Kerberos 4768) ou un sign-in M365 a visé un compte ou compte-machine LEURRE qui n'a AUCUN usage légitime (ex svc_veeam, adm-backup, bx-ad03-it-vm$). Collision vérifiée = 0 sur le parc : ce compte n'existe que pour piéger. Tout contact = acteur malveillant (reconnaissance de comptes à privilèges, tentative de rebond). Fidélité ~100 %, FP structurellement nul (T1078). C'est de la défense PROACTIVE : l'attaquant se trahit avant d'atteindre un vrai joyau.",
   "correction": "Maintenir la dormance des leurres (jamais câblés à un usage). Étendre le maillage de leurres sur les chemins d'attaque non couverts (ajouter une ligne au registre deception-decoys.csv). Revoir pourquoi un attaquant a pu énumérer/atteindre les comptes à privilèges (durcissement AD : tiering, LAPS, restriction d'énumération).",
   "remediation": "TRAITER COMME INTRUSION CONFIRMÉE. Isoler l'hôte source (NinjaOne). Identifier le compte réel utilisé par l'attaquant et le réinitialiser/désactiver + révoquer ses sessions/tickets Kerberos. Chasser le mouvement latéral depuis la source, la persistance, et les autres leurres touchés (vue Entités). Préserver les preuves. Remonter au RSSI sans délai."
@@ -342,10 +342,10 @@
   "remediation": "Si Kerberoasting suspecté, isoler l'hôte via NinjaOne, reset des comptes de service ciblés. Identifier les systèmes legacy légitimes pour les exclure des alertes."
  },
  "kerberos_spray": {
-  "a_verifier": "En premier : IP source et liste des comptes vises (4771 depuis une meme IP sur >=6 comptes en 10 min). Verifier si l'IP est une passerelle/NAT legitime ou un point d'attaque ; correler avec un succes ulterieur (4624) depuis la meme IP.",
+  "a_verifier": "En premier : IP source et liste des comptes vises (4771 depuis une même IP sur >=6 comptes en 10 min). Vérifier si l'IP est une passerelle/NAT legitime ou un point d'attaque ; correler avec un succes ulterieur (4624) depuis la même IP.",
   "ce_que_cest": "Password spraying via Kerberos (T1110.003) : l'attaquant teste un petit nombre de mots de passe sur de nombreux comptes via les pre-authentifications Kerberos (4771) pour rester sous les seuils de verrouillage.",
   "correction": "Imposer des mots de passe robustes et le MFA, verrouillage progressif, surveiller les 4771 par IP, et restreindre l'exposition de l'authentification aux reseaux de confiance.",
-  "remediation": "Bloquer l'IP source (FortiGate) si externe/illegitime, verifier l'absence de succes consecutif, reset des comptes ayant potentiellement cede, et renforcer la politique de mot de passe."
+  "remediation": "Bloquer l'IP source (FortiGate) si externe/illegitime, vérifier l'absence de succes consecutif, reset des comptes ayant potentiellement cede, et renforcer la politique de mot de passe."
  },
  "ldap_recon": {
   "a_verifier": "Identifier le compte et l'hôte source. Outil d'administration légitime (conformité, inventaire) ou recon offensive ? Volume, heure, requêtes ACL/SPN ciblées. Croiser avec d'autres détections sur l'hôte (exécution suspecte, Kerberoasting).",
@@ -540,9 +540,9 @@
   "remediation": "Si confirmé, isoler via NinjaOne, capturer la mémoire, scan ESET. Décoder la commande pour identifier la charge/persistance, reset des comptes impliqués."
  },
  "priv_account_enabled": {
-  "a_verifier": "En premier : compte privilegie reactive (4722, cible adm-/svc-/administrat), compte auteur et hote. Verifier si la reactivation d'un compte admin/service dormant est justifiee par un ticket ; un compte Tier-0 reactive sans motif est suspect.",
-  "ce_que_cest": "Reactivation d'un compte privilegie (T1098) : la remise en service d'un compte admin/service desactive est une technique de persistance discrete, le compte etant deja dote de droits eleves.",
-  "correction": "Supprimer (plutot que desactiver) les comptes privilegies inutilises, imposer une validation a la reactivation, et alerter sur tout 4722 visant un compte Tier-0/service.",
+  "a_verifier": "En premier : compte privilégié reactive (4722, cible adm-/svc-/administrat), compte auteur et hote. Vérifier si la reactivation d'un compte admin/service dormant est justifiee par un ticket ; un compte Tier-0 reactive sans motif est suspect.",
+  "ce_que_cest": "Reactivation d'un compte privilégié (T1098) : la remise en service d'un compte admin/service desactive est une technique de persistance discrete, le compte etant déjà dote de droits eleves.",
+  "correction": "Supprimer (plutot que désactiver) les comptes privilégiés inutilises, imposer une validation a la reactivation, et alerter sur tout 4722 visant un compte Tier-0/service.",
   "remediation": "Confirmer la legitimite. Si non justifie : re-desactiver immediatement le compte, reset du mot de passe, revoquer les sessions/tickets et auditer les actions realisees depuis la reactivation."
  },
  "ransomware_indicator": {
@@ -559,7 +559,7 @@
  },
  "rbcd_delegation": {
   "a_verifier": "En premier : objet cible (compte/machine dont msDS-AllowedToActOnBehalfOfOtherIdentity a ete ecrit, 5136), compte auteur et hote source. Toute ecriture de cet attribut hors changement d'infra planifie est un vrai positif (delegation contrainte basee ressource).",
-  "ce_que_cest": "RBCD (T1098.005) : l'attaquant autorise un principal qu'il controle a impersonaliser n'importe quel utilisateur sur l'objet cible via S4U2Proxy. Prise de controle complete de la machine/compte cible, souvent voie d'escalade vers Tier-0.",
+  "ce_que_cest": "RBCD (T1098.005) : l'attaquant autorisé un principal qu'il contrôle a impersonaliser n'importe quel utilisateur sur l'objet cible via S4U2Proxy. Prise de contrôle complete de la machine/compte cible, souvent voie d'escalade vers Tier-0.",
   "correction": "Restreindre les droits d'ecriture sur msDS-AllowedToActOnBehalfOfOtherIdentity (retirer GenericWrite/GenericAll aux comptes non-Tier0), placer les comptes sensibles dans Protected Users, tiering AD strict et audit continu de l'attribut.",
   "remediation": "Isoler l'hote source via NinjaOne. Vider l'attribut msDS-AllowedToActOnBehalfOfOtherIdentity de l'objet cible, revoquer les tickets du compte impersonalise, reset des comptes concernes. Capturer la memoire."
  },
@@ -708,10 +708,10 @@
   "remediation": "Rétablir la collecte : input Graylog RUNNING, connectivité/pare‑feu, identifiants/tokens, service émetteur. Confirmer la reprise des événements."
  },
  "spn_added_user": {
-  "a_verifier": "En premier : compte UTILISATEUR ayant recu un servicePrincipalName (5136, ObjectClass=user), compte auteur et hote. Un SPN sur un compte utilisateur (et non machine) est anormal et prepare un kerberoast cible ; verifier si le compte est privilegie.",
+  "a_verifier": "En premier : compte UTILISATEUR ayant recu un servicePrincipalName (5136, ObjectClass=user), compte auteur et hote. Un SPN sur un compte utilisateur (et non machine) est anormal et prepare un kerberoast cible ; vérifier si le compte est privilegie.",
   "ce_que_cest": "Ajout de SPN a un compte utilisateur (T1558.003, preparation) : rend le compte kerberoastable, l'attaquant demandera ensuite un ticket de service pour cracker le mot de passe hors-ligne. Souvent combine a un compte a faible entropie de mot de passe.",
   "correction": "Interdire les SPN sur les comptes utilisateurs interactifs, imposer des mots de passe longs (>25 car.) ou gMSA pour les comptes de service, et auditer les ecritures de servicePrincipalName.",
-  "remediation": "Retirer le SPN illegitime, reset du mot de passe du compte (long/aleatoire ou migration gMSA), verifier l'absence de ticket RC4 deja demande (4769 enc 0x17) sur ce compte."
+  "remediation": "Retirer le SPN illegitime, reset du mot de passe du compte (long/aleatoire ou migration gMSA), vérifier l'absence de ticket RC4 déjà demande (4769 enc 0x17) sur ce compte."
  },
  "sysmon_injection": {
   "a_verifier": "En premier : process source et cible de l'injection (CreateRemoteThread, accès mémoire — Sysmon 8/10), hôte et compte. Distinguer un AV/EDR/debugger légitime d'une injection vers lsass/explorer/svchost.",
@@ -847,20 +847,20 @@
  },
  "zerologon_suspect": {
   "a_verifier": "En premier : compte machine cible (4742 TargetUserName) dont le mot de passe a ete change par ANONYMOUS LOGON (S-1-5-7), et hote source du flux Netlogon. Un changement de mot de passe machine par un sujet anonyme est le marqueur de Zerologon (CVE-2020-1472).",
-  "ce_que_cest": "Zerologon (T1210, CVE-2020-1472) : exploitation d'une faille cryptographique Netlogon permettant de reinitialiser le mot de passe d'un compte machine (souvent le DC) sans authentification, menant a la compromission du domaine.",
-  "correction": "Appliquer les correctifs Netlogon (enforcement des canaux securises actives), verifier qu'aucun DC n'est en retard de patch, et surveiller les 4742 par sujet anonyme.",
+  "ce_que_cest": "Zerologon (T1210, CVE-2020-1472) : exploitation d'une faille cryptographique Netlogon permettant de réinitialiser le mot de passe d'un compte machine (souvent le DC) sans authentification, menant a la compromission du domaine.",
+  "correction": "Appliquer les correctifs Netlogon (enforcement des canaux securises actives), vérifier qu'aucun DC n'est en retard de patch, et surveiller les 4742 par sujet anonyme.",
   "remediation": "Incident critique : isoler le DC/hote cible, reset du mot de passe du compte machine concerne (deux fois si compte DC via reset dans AD + local), reset krbtgt x2 si un DC est vise, capture memoire et recherche de mouvement lateral consecutif."
  },
  "backup_daily_echec": {
-  "ce_que_cest": "La sauvegarde applicative quotidienne du SIEM (Mongo + snapshot OpenSearch + configs) s'est terminee en ECHEC. Sans sauvegarde valide, une corruption/perte de donnees ne serait pas recuperable (RTO/RPO compromis).",
-  "a_verifier": "En premier : le message de l'evenement indique quelle etape a echoue (mongodump, snapshot OpenSearch, ou tar configs). Verifier l'espace disque du depot de sauvegarde (df -h) et l'etat du service (systemctl status siem-backup ; journalctl -u siem-backup). Un snapshot 'ABSENT' = le depot n'a pas pu ecrire (souvent disque plein).",
-  "remediation": "Liberer l'espace si le disque du depot est plein ; relancer manuellement 'systemctl start siem-backup.service' et confirmer qu'un snapshot est cree (curl _snapshot/graylog_fs/_all). Si le depot est sous-dimensionne, relocaliser sur une partition plus grande.",
-  "correction": "Dimensionner le depot de snapshots >= taille des indices primaires ; ajouter une supervision d'espace disque dediee au depot ; reduire la retention locale si contrainte de capacite."
+  "ce_que_cest": "La sauvegarde applicative quotidienne du SIEM (Mongo + snapshot OpenSearch + configs) s'est terminée en ECHEC. Sans sauvegarde valide, une corruption/perte de données ne serait pas recuperable (RTO/RPO compromis).",
+  "a_verifier": "En premier : le message de l'événement indique quelle étape a échoue (mongodump, snapshot OpenSearch, ou tar configs). Vérifier l'espace disque du dépôt de sauvegarde (df -h) et l'etat du service (systemctl status siem-backup ; journalctl -u siem-backup). Un snapshot 'ABSENT' = le dépôt n'a pas pu ecrire (souvent disque plein).",
+  "remediation": "Libérer l'espace si le disque du dépôt est plein ; relancer manuellement 'systemctl start siem-backup.service' et confirmer qu'un snapshot est cree (curl _snapshot/graylog_fs/_all). Si le dépôt est sous-dimensionne, relocaliser sur une partition plus grande.",
+  "correction": "Dimensionner le dépôt de snapshots >= taille des indices primaires ; ajouter une supervision d'espace disque dédiée au dépôt ; reduire la retention locale si contrainte de capacite."
  },
  "seal_acc_008": {
-  "ce_que_cest": "Sur le controle d'acces physique SEAL : un MEME badge s'est vu refuser l'acces plusieurs fois hors de sa plage horaire autorisee (tentative persistante). Peut indiquer un badge vole/perdu utilise, un ancien employe, ou une tentative d'intrusion sociale.",
-  "a_verifier": "En premier : le numero de badge et le site/porte concernes. Identifier le porteur du badge (RH/annuaire) et s'il devrait etre actif. Verifier s'il y a eu, dans la foulee, un acces REUSSI (badge finalement accepte ailleurs = escalade) ou une intrusion physique (ALM-003) correlee sur le meme site.",
-  "remediation": "Si le badge ne devrait plus etre actif ou est declare perdu/vole : le desactiver immediatement dans SEAL. Prevenir la surete/accueil du site concerne. Conserver l'horodatage et la porte pour la main courante.",
+  "ce_que_cest": "Sur le contrôle d'accès physique SEAL : un MÊME badge s'est vu refuser l'accès plusieurs fois hors de sa plage horaire autorisée (tentative persistante). Peut indiquer un badge vole/perdu utilise, un ancien employe, ou une tentative d'intrusion sociale.",
+  "a_verifier": "En premier : le numero de badge et le site/porte concernes. Identifier le porteur du badge (RH/annuaire) et s'il devrait etre actif. Vérifier s'il y a eu, dans la foulee, un accès REUSSI (badge finalement accepte ailleurs = escalade) ou une intrusion physique (ALM-003) correlee sur le même site.",
+  "remediation": "Si le badge ne devrait plus etre actif ou est declare perdu/vole : le désactiver immediatement dans SEAL. Prevenir la surete/accueil du site concerne. Conserver l'horodatage et la porte pour la main courante.",
   "correction": "Revue periodique des badges actifs vs effectif RH (offboarding) ; alertes de perte de badge cablees ; plages horaires par profil revues."
  },
  "system_log_cleared": {

@@ -304,6 +304,20 @@ def test_graylog_api_failure_is_a_warning_and_api_is_get_only(state):
     assert r["alertes"]["par_source"][0]["titre"] == "Flux"
 
 
+def test_stream_names_survive_a_graylog_outage_through_the_cache(state, tmp_path):
+    cache = str(tmp_path / "stream-titles.json")
+    def ok(path):
+        if path.startswith("/events/definitions"):
+            return {"total": 0, "event_definitions": []}
+        return {"streams": [{"id": "s1", "title": "Flux"}]}
+    first, _ = run(state, definitions=None, streams=None, graylog_get=ok, streams_cache=cache)
+    assert first["alertes"]["par_source"][0]["titre"] == "Flux"
+    def down(path):
+        raise OSError("panne simulée")
+    again, _ = run(state, definitions=None, streams=None, graylog_get=down, streams_cache=cache)
+    assert again["alertes"]["par_source"][0]["titre"] == "Flux"      # dernier nom connu, pas l'identifiant brut
+    none, _ = run(state, definitions=None, streams=None, graylog_get=down, streams_cache=str(tmp_path / "absent.json"))
+    assert none["alertes"]["par_source"][0]["titre"] == "s1"          # rien en mémoire : l'identifiant, que la console regroupe
 def test_search_failure_is_never_reported_as_zero(state):
     def failing(index, body):
         return {"hits": {"total": {"value": 0}, "hits": []}, "timed_out": True}
@@ -484,8 +498,11 @@ def test_kpi_page_is_wired_csp_compatible_and_cached():
     sw = (SOC / "sw.js").read_text(encoding="utf-8")
     js = (SOC / "app-kpi.js").read_text(encoding="utf-8")
     scripts = re.findall(r'<script src="(/soc/[^"]+)"', html)
-    assert "/soc/app-kpi.js?v=2026112201" in scripts and '"/soc/app-kpi.js?v=2026112201"' in sw
-    assert scripts.index("/soc/app-kpi.js?v=2026112201") > scripts.index("/soc/app.js?v=2026112501")
+    kpi_src = [script for script in scripts if script.startswith("/soc/app-kpi.js?v=")]
+    assert len(kpi_src) == 1 and f'"{kpi_src[0]}"' in sw
+    core = [script for script in scripts if script.startswith("/soc/app.js?v=")]
+    assert len(core) == 1 and f'"{core[0]}"' in sw
+    assert scripts.index(kpi_src[0]) > scripts.index(core[0])
     assert 'data-p="kpi"' in html and 'id="p-kpi"' in html and 'id="kpiRoot"' in html
     assert not re.search(r"\son(click|input|change|keydown|submit)\s*=", js)
     assert "innerHTML" not in js and "eval(" not in js and "new Function" not in js

@@ -26,6 +26,9 @@ graph:
   # part) mais EXCLU des chemins latéraux pour ne pas relier tout à tout (anti-bruit).
   ubiquitous_admin_hosts: 35
   max_path_hops: 6           # profondeur max de propagation (BFS)
+  # Un joyau atteint est un terminus : on ne propage pas au travers (le DC n'est pas
+  # un « chokepoint » et le rayon de souffle ne sature pas).
+  stop_at_jewels: true
 
 # Comptes système/virtuels jamais traversés (bruit, pas des cibles latérales).
 system_accounts:
@@ -50,6 +53,7 @@ system_account_patterns:
   - "mssql*"
   - "font driver host*"
   - "sshd*"
+  - "himds"                 # agent Azure Arc (compte de service virtuel)
 
 # Classification des comptes (préfixes/exacts, minuscules ; comparaison insensible casse).
 classes:
@@ -61,16 +65,18 @@ classes:
     exact: ["ninjaone", "defaultaccount", "guest", "invité"]
 
 # Joyaux (cibles protégées) — sous-chaînes de nom d'hôte (minuscules).
+# tier 0 = contrôle du domaine (DC, PKI, hyperviseurs, sauvegardes, console EDR qui pousse
+# des tâches sur les DC) ; tier 1 = données / services métier.
 crown_jewels:
-  - { match: "bx-ad-01-it-vm",  label: "Contrôleur de domaine (DC1)" }
-  - { match: "bx-ad02-it-vm",   label: "Contrôleur de domaine (DC2)" }
-  - { match: "bx-it-graylog",   label: "SIEM Graylog (la détection elle-même)" }
-  - { match: "bx-veeam",        label: "Sauvegardes Veeam (anti-ransomware)" }
-  - { match: "bx-pki",          label: "PKI / ADCS (usurpation d'identité)" }
-  - { match: "bx-info-eset",    label: "Console ESET (EDR)" }
-  - { match: "bx-files-it",     label: "Serveur de fichiers (données métier)" }
-  - { match: "vcenter",         label: "vCenter (hyperviseur)" }
-  - { match: "bx-esxi",         label: "Hôte ESXi (hyperviseur)" }
+  - { match: "bx-ad-01-it-vm",  label: "Contrôleurs de domaine", tier: 0 }
+  - { match: "bx-ad02-it-vm",   label: "Contrôleurs de domaine", tier: 0 }
+  - { match: "bx-it-graylog",   label: "SIEM Graylog (la détection elle-même)", tier: 1 }
+  - { match: "bx-veeam",        label: "Sauvegardes Veeam (anti-ransomware)", tier: 0 }
+  - { match: "bx-pki",          label: "PKI / ADCS (usurpation d'identité)", tier: 0 }
+  - { match: "bx-info-eset",    label: "Console ESET (EDR)", tier: 0 }
+  - { match: "bx-files-it",     label: "Serveur de fichiers (données métier)", tier: 1 }
+  - { match: "vcenter",         label: "vCenter (hyperviseur)", tier: 0 }
+  - { match: "bx-esxi",         label: "Hôte ESXi (hyperviseur)", tier: 0 }
 
 # Classes de pieds-à-terre probables (origine d'attaque) — sous-chaînes de nom d'hôte.
 footholds:
@@ -104,7 +110,8 @@ response:
   trigger_window: "24h"
 
 output:
-  top: 12                    # nb d'éléments par classement (chemins/chokepoints/blast)
+  top: 12                    # nb d'éléments par classement (chokepoints/blast/postes)
+  routes: 16                 # nb max de routes agrégées (graphe de la console + GELF)
   decoy_registry: "/etc/graylog/lookup/deception-decoys.csv"   # leurres déjà posés (88)
   artifact: "/var/lib/omni-mobile/attack-graph.json"           # lu par la console SOC
   push_threshold_hops: 3     # chemin foothold->joyau en <= N sauts -> GELF alert_tag

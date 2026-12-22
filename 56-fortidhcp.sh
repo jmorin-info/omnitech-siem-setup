@@ -16,8 +16,10 @@ set -uo pipefail
 cd "$(dirname "$0")"
 source ./00-vars.env
 source ./lib-graylog.sh
+source ./lib-modules.sh
 [[ $EUID -eq 0 ]] || die "root requis"
 require_api
+omni_module_enabled fortigate || { skip "module fortigate inactif sur ce site : collecteur DHCP non installe"; exit 0; }
 
 LOOKUP_DIR="/etc/graylog/lookup"
 SBIN="/usr/local/sbin/omni-fortidhcp-fetch"
@@ -44,7 +46,7 @@ GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
 LOOKUP   = "/etc/graylog/lookup/dhcp-attribution.csv"
 
-def load_env(path="/opt/omni-siem/repository/00-vars.env"):
+def load_env(path=os.environ.get("OMNI_VARS", "/opt/omni-siem/repository/00-vars.env")):
     env = {}
     try:
         for line in open(path):
@@ -56,6 +58,8 @@ ENV   = load_env()
 HOST  = ENV.get("FORTI_DHCP_HOST", "").strip()
 TOKEN = ENV.get("FORTI_DHCP_TOKEN", "").strip()
 PORT  = ENV.get("FORTI_DHCP_PORT", "443")
+# Site sans FortiGate interrogeable : FORTI_DHCP_ENABLED='0' dans 00-vars.env (le jeton d'exemple vaut aussi « non configuré »)
+ENABLED = ENV.get("FORTI_DHCP_ENABLED", "1").strip().lower() not in ("0", "non", "no", "false")
 
 def gelf(fields):
     base = {"version": "1.1", "host": SIEM, "short_message": fields.get("short_message", "forti_dhcp")}
@@ -68,7 +72,10 @@ def gelf(fields):
         print("gelf KO:", e, file=sys.stderr)
 
 def main():
-    if not HOST or not TOKEN:
+    if not ENABLED:
+        print("[forti-dhcp] desactive par la configuration du site (FORTI_DHCP_ENABLED=0) -> rien a faire.")
+        return
+    if not HOST or not TOKEN or TOKEN == "CHANGEME":
         print("[forti-dhcp] FORTI_DHCP_HOST/TOKEN non configures -> rien a faire.")
         return
     # cert mgmt FortiGate auto-signe -> contexte non verifie (reseau d'admin interne)
@@ -122,6 +129,8 @@ echo "==> [2/4] Timer systemd (15 min)"
 cat > /etc/systemd/system/omni-fortidhcp-fetch.service <<'EOF'
 [Unit]
 Description=OMNI - FortiGate DHCP -> attribution IP/MAC/hostname (GELF + lookup CSV)
+ConditionPathExists=|/etc/omni-siem/modules.d/fortigate.enabled
+ConditionPathExists=|!/etc/omni-siem/modules.d
 After=network-online.target
 [Service]
 Type=oneshot

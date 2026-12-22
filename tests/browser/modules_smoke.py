@@ -6,7 +6,6 @@ import argparse
 import copy
 import json
 import mimetypes
-import re
 from pathlib import Path
 import tempfile
 from urllib.parse import urlsplit
@@ -14,7 +13,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2] / "mobile/soc"
-BASE_STYLE = re.search(r"<style>(.*?)</style>", (ROOT / "index.html").read_text(encoding="utf-8"), re.S)[1]
+BASE_STYLE = (ROOT / "app-base.css").read_text(encoding="utf-8")
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--screenshots", type=Path)
 args = parser.parse_args()

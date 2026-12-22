@@ -4,7 +4,7 @@ Nothing in this module installs, fetches, restarts or writes: commands are
 limited to dpkg-query, apt-cache policy, apt list, apt-mark showhold,
 apt-config dump, systemctl show/is-active, git (read commands) and pip list;
 HTTP calls are GET on loopback services. The JSON document is the stable
-interface for the SSH manager and, later, the SOC console (docs/UPDATES.md).
+interface for the SSH manager and, later, the SOC console (docs/updating.md).
 """
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def collect_code(system, source, updater_state):
     lock_present = system.exists(Path(updater_state) / "update.lock")
     if lock_present:
         items.append(item("verrou omni-update", "action", "update.lock présent : opération en cours ou interrompue "
-                          "(voir docs/UPDATES.md, récupération)"))
+                          "(voir docs/updating.md, récupération)"))
     if current:
         items.append(item("transaction omni-update", "ok", "code_revision " + str(current.get("code_revision", ""))[:12]
                           + ", transaction " + str(current.get("transaction", "")), code_revision=current.get("code_revision")))

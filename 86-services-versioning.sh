@@ -24,9 +24,9 @@ GELF="http://127.0.0.1:12201/gelf"
 
 check() {  # check <fichier> <label>
   local f="$1" label="$2" end days state action
-  [ -f "$f" ] || return
+  [ -f "$f" ] || return 0   # fichier absent sur ce site : pas une erreur
   end="$(openssl x509 -in "$f" -noout -enddate 2>/dev/null | cut -d= -f2)"
-  [ -z "$end" ] && return
+  [ -z "$end" ] && return 0
   days=$(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 ))
   echo "  ${label}: ${days} j (expire ${end})"
   # Etat courant : ok / proche / critique (sert au triage + couleur dashboard)
@@ -38,7 +38,7 @@ check() {  # check <fichier> <label>
   # affiche toujours l'etat courant des certs SIEM, meme apres une purge.
   [ "$days" -lt "$SEUIL" ] && action="cert_expire_proche" || action="cert_status"
   curl -s -m 10 -X POST "$GELF" -H 'Content-Type: application/json' -d "{
-    \"version\":\"1.1\",\"host\":\"bx-it-graylog-vm\",
+    \"version\":\"1.1\",\"host\":\"$(hostname -s)\",
     \"short_message\":\"certificat ${label} : ${days} jours restants (${state})\",
     \"_event_source\":\"siem_cert\",\"_event_action\":\"${action}\",
     \"_cert\":\"${label}\",\"_cert_days\":${days},\"_cert_state\":\"${state}\",\"_cert_expiry\":\"${end}\"}" >/dev/null 2>&1
@@ -98,7 +98,7 @@ RENEW_DAYS="${CERT_RENEW_DAYS:-30}"
 GELF="http://127.0.0.1:12201/gelf"
 
 gelf() { curl -s -m10 -X POST "$GELF" -H 'Content-Type: application/json' -d "{
-  \"version\":\"1.1\",\"host\":\"bx-it-graylog-vm\",\"short_message\":\"cert-renew: $2\",
+  \"version\":\"1.1\",\"host\":\"$(hostname -s)\",\"short_message\":\"cert-renew: $2\",
   \"_event_source\":\"siem_cert\",\"_event_action\":\"$1\"}" >/dev/null 2>&1 || true; }
 cleanup() { mountpoint -q "$MNT" && umount "$MNT" 2>/dev/null || true; }
 trap cleanup EXIT
@@ -211,7 +211,7 @@ printf '%s | cryptdata=%s /data=%s mongod=%s opensearch=%s graylog=%s cluster=%s
 # Dans les deux cas le statut reste tracable via event_source=siem_boot + boot_verdict.
 if [ "$VERDICT" = "OK" ]; then TAGF="\"_health_type\":\"boot_ok\""; else TAGF="\"_alert_tag\":\"siem_job_fail\""; fi
 curl -s -m 10 -X POST http://127.0.0.1:12201/gelf -H 'Content-Type: application/json' \
-  -d "{\"version\":\"1.1\",\"host\":\"bx-it-graylog-vm\",\"short_message\":\"SIEM post-boot: ${VERDICT} (/data=${DM}, graylog=${GL}, cluster=${CL})\",\"_event_source\":\"siem_boot\",${TAGF},\"_boot_verdict\":\"${VERDICT}\"}" >/dev/null 2>&1 || true
+  -d "{\"version\":\"1.1\",\"host\":\"$(hostname -s)\",\"short_message\":\"SIEM post-boot: ${VERDICT} (/data=${DM}, graylog=${GL}, cluster=${CL})\",\"_event_source\":\"siem_boot\",${TAGF},\"_boot_verdict\":\"${VERDICT}\"}" >/dev/null 2>&1 || true
 OMNISBIN
 chmod 755 /usr/local/sbin/omni-postboot-check
 cat > /etc/systemd/system/omni-postboot-check.service <<'OMNIUNIT'

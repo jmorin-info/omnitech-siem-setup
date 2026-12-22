@@ -1,6 +1,6 @@
 [Unit]
 Description=OMNI - exécuteur des actions d'administration approuvées dans la console /soc
-Documentation=file:///opt/omni-siem/repository/docs/CONSOLE-SOC.md
+Documentation=file:///opt/omni-siem/repository/docs/soc-console.md
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/omni-soc-admin-exec

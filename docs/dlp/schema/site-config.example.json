@@ -1,0 +1,38 @@
+{
+  "$schema": "./site-config.schema.json",
+  "schema_version": 1,
+  "sources": {
+    "endpoint": { "enabled": true },
+    "file_server": { "enabled": true, "hosts": ["fs01", "fs02"] },
+    "sharepoint": { "enabled": false, "note": "Enable after the collector extension is deployed." },
+    "onedrive": { "enabled": false },
+    "nextcloud": { "enabled": false },
+    "network": { "enabled": true }
+  },
+  "rules": {
+    "DLP-001": { "state": "burn_in", "thresholds": { "min_files": 50 } },
+    "DLP-009": { "state": "burn_in", "adaptive": { "enabled": true, "z_threshold": 3.5 } },
+    "DLP-023": { "state": "burn_in", "thresholds": { "provider_id": "ai-provider-a" } },
+    "DLP-024": { "state": "disabled" }
+  },
+  "identity": {
+    "interactive_logon_lookback_hours": 12,
+    "shared_host_groups": ["terminal-servers"]
+  },
+  "privacy": {
+    "pseudonymize_user_in_exports": true,
+    "pseudonymize_paths_in_logs": false,
+    "excluded_user_groups": ["staff-representatives"]
+  },
+  "retention": {
+    "raw_events_days": 90,
+    "derived_events_days": 180,
+    "cases_days": 365,
+    "consultation_audit_days": 365
+  },
+  "roles": {
+    "analyst_group": "soc-analysts",
+    "admin_group": "soc-admins",
+    "second_admin_required_for": ["retention", "privacy", "excluded_user_groups"]
+  }
+}

@@ -1,0 +1,3292 @@
+{
+  "$schema": "./schema/rules-catalogue.schema.json",
+  "catalogue_version": "1.0.0",
+  "description": "OMNI-DLP rule catalogue. Detection only: every rule produces events, none triggers an action. All rules start in burn-in.",
+  "classification_levels": [
+    "PUBLIC",
+    "INTERNE",
+    "CONFIDENTIEL",
+    "STRICTEMENT_CONFIDENTIEL"
+  ],
+  "rules": [
+    {
+      "id": "DLP-001",
+      "title": "DLP - Mass copy of files to removable media",
+      "category": "usb",
+      "description": "Many files are written to a removable volume by one user in a short window. The write event names the file and the account, so the file is observed directly; no byte count exists.",
+      "sources_required": [
+        "endpoint"
+      ],
+      "signals": [
+        {
+          "id": "usb_file_write",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "Windows Security 4663 with write access on a removable volume (Removable Storage auditing)"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "endpoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Server-side classification of the written path or file name"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 10,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "min_files",
+          "type": "integer",
+          "default": 50,
+          "unit": "files",
+          "description": "Files written to removable media in the window."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "INTERNE",
+          "unit": "",
+          "description": "Only files at or above this level are counted (INTERNE counts everything not PUBLIC)."
+        },
+        {
+          "name": "require_removable_volume",
+          "type": "boolean",
+          "default": true,
+          "unit": "",
+          "description": "Count a write only when the target volume is resolved as removable media; steady background audit events on servers are otherwise indistinguishable."
+        },
+        {
+          "name": "excluded_host_groups",
+          "type": "string_list",
+          "default": [
+            "servers"
+          ],
+          "unit": "",
+          "description": "Host groups ignored: servers produce a regular background of such events."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_written_removable",
+        "note": "Per-user baseline of removable-media writes; the default threshold is the floor."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "device_serial",
+        "path_prefix"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1052.001"
+      ],
+      "availability": "now",
+      "availability_note": "Removable-storage auditing is already collected fleet-wide. Events on removable volumes must be separated from the file-server sensitive-access tag before this rule is enabled.",
+      "delivery": [
+        "endpoint-tuning"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-002",
+      "title": "DLP - Unusual removable device",
+      "category": "usb",
+      "description": "A removable device that the user has not used before in the lookback period is connected. Connection only (N1): nothing is said about what is copied.",
+      "sources_required": [
+        "endpoint"
+      ],
+      "signals": [
+        {
+          "id": "device_insertion",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "Windows Security 6416 (new external device) and the partition diagnostic event 1006"
+        },
+        {
+          "id": "device_novelty",
+          "source_type": "endpoint",
+          "scoring": "anomaly",
+          "event_hint": "Serial number never seen for this user in the lookback period"
+        }
+      ],
+      "window": {
+        "kind": "event",
+        "size_minutes": 1,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "lookback_days",
+          "type": "integer",
+          "default": 90,
+          "unit": "days",
+          "description": "A device seen for this user within this period is not unusual."
+        },
+        {
+          "name": "min_devices_per_day",
+          "type": "integer",
+          "default": 3,
+          "unit": "devices",
+          "description": "Distinct new devices in one day that raise the rule even when each is known elsewhere."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Novelty is a set-membership test, not a volume."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "device_serial"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "INFO"
+      },
+      "mitre": [
+        "T1052.001",
+        "T1200"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "The endpoint kit prepares the device events (Security 6416, the partition diagnostic channel and the driver-framework channel) but is not yet deployed; until it is published they are not collected.",
+      "delivery": [
+        "endpoint-tuning"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-003",
+      "title": "DLP - Upload to a personal cloud storage service",
+      "category": "cloud_upload",
+      "description": "A user sends a significant volume to a service the destination catalogue classes as personal cloud storage. The DNS query gives the connection (N1); the firewall session gives bytes sent (N2) for on-site and VPN-routed hosts.",
+      "sources_required": [
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Sysmon event 22 with the querying process"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Firewall traffic log: SNI host name, bytes sent"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status of the destination service"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 15,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 50,
+          "unit": "MiB",
+          "description": "Bytes sent to the service by one user in the window."
+        },
+        {
+          "name": "min_dns_queries",
+          "type": "integer",
+          "default": 3,
+          "unit": "queries",
+          "description": "DNS queries to the service when no byte count is available."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "sent_bytes_to_personal_cloud",
+        "note": "Per-user baseline of bytes sent to catalogue destinations of this type."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "process_name"
+      ],
+      "max_evidence_level": "n2_transfer",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567.002"
+      ],
+      "availability": "now",
+      "availability_note": "Hosts on a split-tunnel VPN away from the site are visible through DNS only (N1).",
+      "delivery": [
+        "ai-catalogue"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-004",
+      "title": "DLP - Large outbound upload to an external destination",
+      "category": "unknown_destination",
+      "description": "One user sends a large volume to a single external host. Complements the existing per-address exfiltration volume detection by naming the destination through the SNI host name.",
+      "sources_required": [
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Firewall traffic log: SNI host name, bytes sent, attributed to a user through the identity table"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status; unknown hosts score lower than personal or unauthorized ones"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 500,
+          "unit": "MiB",
+          "description": "Bytes sent to one destination host by one user in the window."
+        },
+        {
+          "name": "exclude_authorized",
+          "type": "boolean",
+          "default": true,
+          "unit": "",
+          "description": "Skip destinations whose catalogue status is authorized."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "sent_bytes_per_destination",
+        "note": "Per-user, per-destination baseline."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "site"
+      ],
+      "max_evidence_level": "n2_transfer",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1048",
+        "T1567"
+      ],
+      "availability": "now",
+      "availability_note": "Do not reuse the data-exfiltration alert tag of the existing volume detection: it feeds the incident-response rules.",
+      "delivery": [
+        "ai-catalogue",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-005",
+      "title": "DLP - Use of a file-sharing service",
+      "category": "share",
+      "description": "A user contacts or uploads to a service classed as file sharing (transfer sites, paste sites).",
+      "sources_required": [
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Sysmon event 22"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Firewall traffic log bytes sent"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 30,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 20,
+          "unit": "MiB",
+          "description": "Bytes sent to the service in the window."
+        },
+        {
+          "name": "min_dns_queries",
+          "type": "integer",
+          "default": 2,
+          "unit": "queries",
+          "description": "DNS queries when no byte count is available."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Any use of an unauthorized sharing service is informative."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "process_name"
+      ],
+      "max_evidence_level": "n2_transfer",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "availability": "now",
+      "availability_note": "Same visibility limits as DLP-003.",
+      "delivery": [
+        "ai-catalogue"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-006",
+      "title": "DLP - Mass compression of files",
+      "category": "archive",
+      "description": "Archive tools are launched repeatedly by one user. Process creation is already collected; archive file creation requires an endpoint logging change.",
+      "sources_required": [
+        "endpoint"
+      ],
+      "signals": [
+        {
+          "id": "archive_process",
+          "source_type": "endpoint",
+          "scoring": "archive",
+          "event_hint": "Sysmon event 1 for archive utilities and archive cmdlets"
+        },
+        {
+          "id": "archive_file_created",
+          "source_type": "endpoint",
+          "scoring": "archive",
+          "event_hint": "Sysmon event 11 for archive extensions (after the logging change)"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 15,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "archive_launches",
+          "type": "integer",
+          "default": 5,
+          "unit": "launches",
+          "description": "Archive tool launches by one user in the window."
+        },
+        {
+          "name": "archive_files_created",
+          "type": "integer",
+          "default": 3,
+          "unit": "files",
+          "description": "Archive files created in the window (after the logging change)."
+        },
+        {
+          "name": "exclude_automated_parents",
+          "type": "boolean",
+          "default": true,
+          "unit": "",
+          "description": "Ignore launches whose parent process is a known scheduler, build agent or script host: the built-in archive utility is launched in very large numbers by automation."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "archive_launches",
+        "note": "Per-user baseline; build and packaging hosts are excluded by exception."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "process_name",
+        "parent_process",
+        "path_prefix",
+        "backup_job"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "INFO"
+      },
+      "mitre": [
+        "T1560.001"
+      ],
+      "availability": "now",
+      "availability_note": "Archive creation is prepared in the endpoint kit (Sysmon file creation) but not yet deployed; until then the process signal alone is the V1 basis. Standalone this rule is informational; it gains weight as a stage of a chain.",
+      "delivery": [
+        "endpoint-tuning",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-007",
+      "title": "DLP - Unusual access to sensitive files",
+      "category": "file_access",
+      "description": "A user reads sensitive files outside the folders usually opened, or far more than usual.",
+      "sources_required": [
+        "file_server"
+      ],
+      "signals": [
+        {
+          "id": "file_read",
+          "source_type": "file_server",
+          "scoring": "trigger",
+          "event_hint": "Windows Security 4663 read access where an audit rule exists"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Server-side classification of the path"
+        },
+        {
+          "id": "folder_novelty",
+          "source_type": "file_server",
+          "scoring": "anomaly",
+          "event_hint": "Top-level folder not opened by this user in the reference period"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 10,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "distinct_files",
+          "type": "integer",
+          "default": 100,
+          "unit": "files",
+          "description": "Distinct sensitive files read in the window."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest level counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "distinct_sensitive_files",
+        "note": "Per-user baseline of distinct files read."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "share",
+        "path_prefix",
+        "backup_job"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1039",
+        "T1213"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Read auditing exists only on the monitored decoy files today; read audit rules must be added to the chosen sensitive folders, on every replica that users read.",
+      "delivery": [
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-008",
+      "title": "DLP - Unusual extraction of sensitive files",
+      "category": "download",
+      "description": "The breadth or volume of files read by a user is far above the personal baseline, over a longer window than DLP-007.",
+      "sources_required": [
+        "file_server"
+      ],
+      "signals": [
+        {
+          "id": "file_read",
+          "source_type": "file_server",
+          "scoring": "trigger",
+          "event_hint": "Windows Security 4663 read access"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Server-side classification"
+        },
+        {
+          "id": "baseline_deviation",
+          "source_type": "file_server",
+          "scoring": "anomaly",
+          "event_hint": "z-score of the daily distinct file count"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 30,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "distinct_files",
+          "type": "integer",
+          "default": 300,
+          "unit": "files",
+          "description": "Distinct files read in the window."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest level counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": true,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "distinct_files_per_day",
+        "note": "Per-user baseline; the default threshold is the floor."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "share",
+        "path_prefix",
+        "backup_job"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1039",
+        "T1005"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Same collection prerequisite as DLP-007. File counts only: the audit carries no byte count.",
+      "delivery": [
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-009",
+      "title": "DLP - Transfer to an AI service",
+      "category": "ai_transfer",
+      "description": "A user sends data to a service the catalogue classes as an AI service. The connection is N1; the volume is N2 on site and over the VPN. No file is identified, and the content is never seen.",
+      "sources_required": [
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Sysmon event 22 with the querying process"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Firewall traffic log SNI and bytes sent"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status of the AI service"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 15,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted. API traffic is excluded by default because sanctioned automation (developer tools, platform services) uses it; add api to include it."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent to AI services by one user in the window."
+        },
+        {
+          "name": "min_sessions",
+          "type": "integer",
+          "default": 1,
+          "unit": "sessions",
+          "description": "Sessions above the byte threshold."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "sent_bytes_to_ai",
+        "note": "Per-user baseline of bytes sent to AI services."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "process_name"
+      ],
+      "max_evidence_level": "n2_transfer",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "INFO"
+      },
+      "mitre": [
+        "T1567"
+      ],
+      "availability": "now",
+      "availability_note": "Alone it is informational. Escalation requires a file signal, which only the chain and slot rules add.",
+      "delivery": [
+        "ai-catalogue"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-010",
+      "title": "DLP - Monitoring component disabled",
+      "category": "tamper",
+      "description": "A logging, sensor or endpoint-protection component is stopped or its audit policy is changed on a host.",
+      "sources_required": [
+        "endpoint"
+      ],
+      "signals": [
+        {
+          "id": "service_stop",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "System events 7036 and 7040 for the logging and sensor services"
+        },
+        {
+          "id": "audit_policy_change",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "Security 4719"
+        },
+        {
+          "id": "sensor_config_change",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "Sysmon event 16"
+        }
+      ],
+      "window": {
+        "kind": "event",
+        "size_minutes": 5,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "min_events",
+          "type": "integer",
+          "default": 1,
+          "unit": "events",
+          "description": "Tamper events on one host in the window."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Any event matters; maintenance is handled by exceptions with an expiry."
+      },
+      "exceptions": [
+        "host",
+        "host_group",
+        "time_window",
+        "user"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "ELEVE",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1562.001",
+        "T1562.002"
+      ],
+      "availability": "now",
+      "availability_note": "Collected today. Maintenance windows must be declared as time-boxed exceptions.",
+      "delivery": [
+        "endpoint-tuning"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-011",
+      "title": "DLP - Monitoring bypass or evasion",
+      "category": "tamper",
+      "description": "A host stops reporting one telemetry source while it is active in another, or a proxy, tunnel or alternative resolver client is launched.",
+      "sources_required": [
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "source_silence",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "Source watchdog: host silent in one source while seen in another"
+        },
+        {
+          "id": "tunnel_client",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "Sysmon event 1 for proxy, tunnel or anonymizing network clients"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 120,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "silent_minutes",
+          "type": "integer",
+          "default": 120,
+          "unit": "minutes",
+          "description": "Silence of a source while the host is otherwise active."
+        },
+        {
+          "name": "client_launches",
+          "type": "integer",
+          "default": 1,
+          "unit": "launches",
+          "description": "Launches of a listed tunnel client."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Silence is compared with the host own recent activity, not a fleet baseline."
+      },
+      "exceptions": [
+        "host",
+        "host_group",
+        "time_window",
+        "process_name"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1562",
+        "T1090"
+      ],
+      "availability": "now",
+      "availability_note": "Uses the existing source watchdog data and process creation.",
+      "delivery": [
+        "endpoint-tuning",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-012",
+      "title": "DLP - Personal cloud synchronization client in use",
+      "category": "sync",
+      "description": "A synchronization client of a personal cloud service is started or active, with outbound volume to that service.",
+      "sources_required": [
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "sync_client_process",
+          "source_type": "endpoint",
+          "scoring": "trigger",
+          "event_hint": "Sysmon event 1 or 3 for the sync client of a catalogue service"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Firewall traffic log bytes sent"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 100,
+          "unit": "MiB",
+          "description": "Bytes sent to the service in the window."
+        },
+        {
+          "name": "client_launches",
+          "type": "integer",
+          "default": 1,
+          "unit": "launches",
+          "description": "Launches of the sync client by one user."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "sent_bytes_to_personal_cloud",
+        "note": "Per-user baseline."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "process_name"
+      ],
+      "max_evidence_level": "n2_transfer",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567.002",
+        "T1537"
+      ],
+      "availability": "now",
+      "availability_note": "Client process names come from the destination catalogue, not from the rule.",
+      "delivery": [
+        "ai-catalogue"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-013",
+      "title": "DLP - Mass download from a file server",
+      "category": "download",
+      "description": "A user reads a large number of files from a monitored file server share. Counts files, not bytes. Replicas of the same share must be in scope.",
+      "sources_required": [
+        "file_server"
+      ],
+      "signals": [
+        {
+          "id": "file_read",
+          "source_type": "file_server",
+          "scoring": "bulk_transfer",
+          "event_hint": "Windows Security 4663 read access"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Server-side classification"
+        },
+        {
+          "id": "baseline_deviation",
+          "source_type": "file_server",
+          "scoring": "anomaly",
+          "event_hint": "z-score of files read per window"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 10,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "files_read",
+          "type": "integer",
+          "default": 200,
+          "unit": "files",
+          "description": "Files read in the window (aligned with the existing sensitive-access alert)."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest level counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": true,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_read_per_window",
+        "note": "Per-user baseline."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "share",
+        "path_prefix",
+        "backup_job"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1039",
+        "T1005"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Needs read audit rules on the sensitive folders (pilot with a volume measurement first) and the replica server in scope.",
+      "delivery": [
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-014",
+      "title": "DLP - Unusual SMB share access",
+      "category": "file_access",
+      "description": "A user connects to a share they have not used in the reference period, from a host that is not their own.",
+      "sources_required": [
+        "file_server"
+      ],
+      "signals": [
+        {
+          "id": "share_connection",
+          "source_type": "file_server",
+          "scoring": "trigger",
+          "event_hint": "Windows Security 5140 with the source address"
+        },
+        {
+          "id": "share_novelty",
+          "source_type": "file_server",
+          "scoring": "anomaly",
+          "event_hint": "User and share pair absent from the reference period"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the share"
+        }
+      ],
+      "window": {
+        "kind": "event",
+        "size_minutes": 1,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "min_share_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest share level considered."
+        },
+        {
+          "name": "lookback_days",
+          "type": "integer",
+          "default": 21,
+          "unit": "days",
+          "description": "Reference period for the user and share pair."
+        },
+        {
+          "name": "excluded_source_host_groups",
+          "type": "string_list",
+          "default": [
+            "domain-controllers"
+          ],
+          "unit": "",
+          "description": "Source host groups ignored: directory servers connect to shares continuously for policy distribution."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Set-membership novelty rather than a volume baseline."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "share",
+        "backup_job"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1039",
+        "T1021.002"
+      ],
+      "availability": "now",
+      "availability_note": "Share connection auditing is on and collected today, but its volume is dominated by directory servers and service accounts: exclude them before enabling. To count files, prefer read audit on targeted folders over share-detail auditing, which is far too verbose.",
+      "delivery": [
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-015",
+      "title": "DLP - Mass download from SharePoint or OneDrive",
+      "category": "download",
+      "description": "A user downloads or fully synchronizes many files from the collaboration platform. Events arrive up to about five hours late and are re-correlated.",
+      "sources_required": [
+        "sharepoint",
+        "onedrive"
+      ],
+      "signals": [
+        {
+          "id": "file_download",
+          "source_type": "sharepoint",
+          "scoring": "bulk_transfer",
+          "event_hint": "Management Activity operations FileDownloaded and FileSyncDownloadedFull"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification by site, library or path"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 15,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "files_downloaded",
+          "type": "integer",
+          "default": 500,
+          "unit": "files",
+          "description": "Floor under which the rule never raises. Download operations number in the hundreds of thousands per week on a mid-size tenant, so only the per-user baseline is meaningful."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest level counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": true,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_downloaded_per_window",
+        "note": "Per-user baseline, mandatory: an absolute threshold would fire constantly."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1530",
+        "T1213.002"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "The events are already collected; site URL and file name fields and the labelling of the operations must be added to the existing collector.",
+      "delivery": [
+        "m365-extension"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-016",
+      "title": "DLP - Unusual sharing links created",
+      "category": "share",
+      "description": "A user creates many organization-wide or anonymous links in a short time.",
+      "sources_required": [
+        "sharepoint",
+        "onedrive"
+      ],
+      "signals": [
+        {
+          "id": "link_created",
+          "source_type": "sharepoint",
+          "scoring": "trigger",
+          "event_hint": "Management Activity operations CompanyLinkCreated and AnonymousLinkCreated"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the shared item"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "links_created",
+          "type": "integer",
+          "default": 10,
+          "unit": "links",
+          "description": "Links created in the window."
+        },
+        {
+          "name": "link_scope",
+          "type": "string",
+          "default": "company_or_anonymous",
+          "unit": "",
+          "description": "Which link scopes are counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "links_created_per_day",
+        "note": "Per-user baseline."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1213.002",
+        "T1567"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "The company-link operation is deliberately dropped by the current collector and must be retained for this rule.",
+      "delivery": [
+        "m365-extension"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-017",
+      "title": "DLP - External sharing from SharePoint or OneDrive",
+      "category": "share",
+      "description": "An item is shared with an external recipient. Already detected by the existing external-sharing logic; the catalogue slot reuses it rather than duplicating it.",
+      "sources_required": [
+        "sharepoint",
+        "onedrive"
+      ],
+      "signals": [
+        {
+          "id": "external_share",
+          "source_type": "sharepoint",
+          "scoring": "trigger",
+          "event_hint": "Existing external-sharing event tag"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the shared item"
+        }
+      ],
+      "window": {
+        "kind": "event",
+        "size_minutes": 1,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "external_shares",
+          "type": "integer",
+          "default": 1,
+          "unit": "shares",
+          "description": "External shares by one user in the window."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "INTERNE",
+          "unit": "",
+          "description": "Lowest level counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Each external share of classified content is informative."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site",
+        "destination_service"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1537"
+      ],
+      "availability": "now",
+      "availability_note": "Reuses the existing detection; only the DLP label and classification are added.",
+      "delivery": [
+        "m365-extension"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-018",
+      "title": "DLP - Mass download from Nextcloud",
+      "category": "download",
+      "description": "A user downloads many files from the self-hosted file-sharing platform. Web application firewall logs give request counts and bytes today; the application audit log names the files.",
+      "sources_required": [
+        "nextcloud"
+      ],
+      "signals": [
+        {
+          "id": "file_download",
+          "source_type": "nextcloud",
+          "scoring": "bulk_transfer",
+          "event_hint": "Application audit log file read events; WAF logs for WebDAV downloads"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "nextcloud",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification by folder path"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 15,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "files_downloaded",
+          "type": "integer",
+          "default": 100,
+          "unit": "files",
+          "description": "Files downloaded in the window."
+        },
+        {
+          "name": "download_mib",
+          "type": "number",
+          "default": 500,
+          "unit": "MiB",
+          "description": "Bytes downloaded when only WAF data is available."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_downloaded_per_window",
+        "note": "Per-user baseline."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "destination_service"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1213",
+        "T1530"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "The firewall logs alone give counts and bytes without file names; the application audit app must be enabled and forwarded.",
+      "delivery": [
+        "nextcloud-access"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-019",
+      "title": "DLP - Unusual public links on Nextcloud",
+      "category": "share",
+      "description": "A user creates several public links or password-less links in a short time.",
+      "sources_required": [
+        "nextcloud"
+      ],
+      "signals": [
+        {
+          "id": "public_link_created",
+          "source_type": "nextcloud",
+          "scoring": "trigger",
+          "event_hint": "Application audit log share events of public link type"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "nextcloud",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the shared folder"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "links_created",
+          "type": "integer",
+          "default": 5,
+          "unit": "links",
+          "description": "Public links created in the window."
+        },
+        {
+          "name": "flag_no_password",
+          "type": "boolean",
+          "default": true,
+          "unit": "",
+          "description": "Weigh links without a password more heavily."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Counts are small by nature; a fixed threshold is clearer."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1213",
+        "T1537"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Needs the application audit log; the public link path is also visible in firewall logs when it is used.",
+      "delivery": [
+        "nextcloud-access"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-020",
+      "title": "DLP - Unusual external sharing on Nextcloud",
+      "category": "share",
+      "description": "A user shares folders with external or federated recipients, read through the platform sharing API in read-only mode.",
+      "sources_required": [
+        "nextcloud"
+      ],
+      "signals": [
+        {
+          "id": "external_share_state",
+          "source_type": "nextcloud",
+          "scoring": "trigger",
+          "event_hint": "Read-only polling of the sharing API: shares with external or federated recipients"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "nextcloud",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the shared folder"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "external_shares",
+          "type": "integer",
+          "default": 3,
+          "unit": "shares",
+          "description": "New external shares in the window."
+        },
+        {
+          "name": "poll_minutes",
+          "type": "integer",
+          "default": 15,
+          "unit": "minutes",
+          "description": "Polling interval of the read-only collector."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Fixed threshold."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1213",
+        "T1537"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Needs a read-only service account for the sharing API.",
+      "delivery": [
+        "nextcloud-access"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-021",
+      "title": "DLP - File server access, compression and external transfer chain",
+      "category": "archive",
+      "description": "Sensitive files read on a file server, archived by the same user within the window, then followed by a session to an AI, personal cloud or sharing destination. Scenario 1 of the reference design.",
+      "sources_required": [
+        "file_server",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_read",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Read events on classified files"
+        },
+        {
+          "id": "archive_process",
+          "source_type": "endpoint",
+          "scoring": "archive",
+          "event_hint": "Archive process on the same user host"
+        },
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Connection to the destination"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent to the destination"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "min_stages",
+          "type": "integer",
+          "default": 3,
+          "unit": "stages",
+          "description": "Distinct stages required in the chain."
+        },
+        {
+          "name": "min_files_read",
+          "type": "integer",
+          "default": 50,
+          "unit": "files",
+          "description": "Files read in the access stage."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent in the transfer stage."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_read_per_window",
+        "note": "Applies to the access stage."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "share",
+        "path_prefix"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1039",
+        "T1560.001",
+        "T1567"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Depends on read auditing for the first stage. The link between the files and the transfer is temporal, so it is probable and never proof.",
+      "delivery": [
+        "correlation-engine",
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-022",
+      "title": "DLP - Collaboration platform download, synchronization and personal cloud chain",
+      "category": "sync",
+      "description": "Files downloaded or synchronized from the collaboration platform, then bytes sent to a personal cloud service by the same user. Scenario 2. Late audit events trigger re-correlation.",
+      "sources_required": [
+        "sharepoint",
+        "onedrive",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_download",
+          "source_type": "sharepoint",
+          "scoring": "bulk_transfer",
+          "event_hint": "FileDownloaded or FileSyncDownloadedFull"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification by site and library"
+        },
+        {
+          "id": "sync_client_process",
+          "source_type": "endpoint",
+          "scoring": "chain_stage",
+          "event_hint": "Sync client of a catalogue service"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent to the personal cloud"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 360,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "min_files_downloaded",
+          "type": "integer",
+          "default": 200,
+          "unit": "files",
+          "description": "Floor for the download stage; the per-user baseline governs."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 100,
+          "unit": "MiB",
+          "description": "Bytes sent in the transfer stage."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": true,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_downloaded_per_window",
+        "note": "Applies to the download stage, mandatory (see DLP-015)."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1530",
+        "T1567.002",
+        "T1537"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Needs the extended collaboration-platform fields. When the gap between the stages exceeds the file-association window the chain is kept at N2.",
+      "delivery": [
+        "correlation-engine",
+        "m365-extension"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-023",
+      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot) A",
+      "category": "ai_transfer",
+      "description": "A classified file is read or downloaded, then bytes are sent to the AI provider assigned to slot A. The provider is a catalogue identifier set in the site configuration; the slot is idle while no provider is assigned.",
+      "sources_required": [
+        "file_server",
+        "sharepoint",
+        "nextcloud",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_access",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Read or download of a classified file from any storage source"
+        },
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Connection to the provider"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent to the provider"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status of the provider"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "api",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted; API access is included because source code can be sent through it."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "default": "",
+          "unit": "",
+          "description": "Catalogue identifier of the AI provider for this slot; empty means the slot is idle."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest classification of the associated file."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent to the provider."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Chains are scored, not baselined."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1213"
+      ],
+      "availability": "now",
+      "availability_note": "The association is temporal (probable). Reaching an observed association requires the optional browser extension. Available now for the connection and volume signals; file signals depend on the storage collection phases.",
+      "delivery": [
+        "ai-catalogue",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in",
+      "catalogue_slot": "A",
+      "parameter_of": "provider_id"
+    },
+    {
+      "id": "DLP-024",
+      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot) B",
+      "category": "ai_transfer",
+      "description": "A classified file is read or downloaded, then bytes are sent to the AI provider assigned to slot B. The provider is a catalogue identifier set in the site configuration; the slot is idle while no provider is assigned.",
+      "sources_required": [
+        "file_server",
+        "sharepoint",
+        "nextcloud",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_access",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Read or download of a classified file from any storage source"
+        },
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Connection to the provider"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent to the provider"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status of the provider"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "api",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted; API access is included because source code can be sent through it."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "default": "",
+          "unit": "",
+          "description": "Catalogue identifier of the AI provider for this slot; empty means the slot is idle."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest classification of the associated file."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent to the provider."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Chains are scored, not baselined."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1213"
+      ],
+      "availability": "now",
+      "availability_note": "The association is temporal (probable). Reaching an observed association requires the optional browser extension. Available now for the connection and volume signals; file signals depend on the storage collection phases.",
+      "delivery": [
+        "ai-catalogue",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in",
+      "catalogue_slot": "B",
+      "parameter_of": "provider_id"
+    },
+    {
+      "id": "DLP-025",
+      "title": "DLP - Confidential document associated with a transfer to AI provider (catalogue slot) C",
+      "category": "ai_transfer",
+      "description": "A classified file is read or downloaded, then bytes are sent to the AI provider assigned to slot C. The provider is a catalogue identifier set in the site configuration; the slot is idle while no provider is assigned.",
+      "sources_required": [
+        "file_server",
+        "sharepoint",
+        "nextcloud",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_access",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Read or download of a classified file from any storage source"
+        },
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Connection to the provider"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent to the provider"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status of the provider"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "api",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted; API access is included because source code can be sent through it."
+        },
+        {
+          "name": "provider_id",
+          "type": "string",
+          "default": "",
+          "unit": "",
+          "description": "Catalogue identifier of the AI provider for this slot; empty means the slot is idle."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest classification of the associated file."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent to the provider."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Chains are scored, not baselined."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1213"
+      ],
+      "availability": "now",
+      "availability_note": "The association is temporal (probable). Reaching an observed association requires the optional browser extension. Available now for the connection and volume signals; file signals depend on the storage collection phases.",
+      "delivery": [
+        "ai-catalogue",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in",
+      "catalogue_slot": "C",
+      "parameter_of": "provider_id"
+    },
+    {
+      "id": "DLP-026",
+      "title": "DLP - Source code associated with a transfer to an AI service",
+      "category": "ai_transfer",
+      "description": "Files in configured source-code locations are read, then bytes are sent to an AI destination. Weak without file-level auditing on developer hosts.",
+      "sources_required": [
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "code_path_access",
+          "source_type": "endpoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Access to a configured repository path (needs auditing on developer hosts)"
+        },
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Connection to the destination"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "api",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted; API access is included because source code can be sent through it."
+        },
+        {
+          "name": "repo_path_prefixes",
+          "type": "string_list",
+          "default": [],
+          "unit": "",
+          "description": "Path prefixes of source-code locations; empty means the rule is idle."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Chains are scored, not baselined."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "process_name"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1213.003",
+        "T1567"
+      ],
+      "availability": "needs-extension",
+      "availability_note": "Developer hosts have no file auditing. A reliable signal needs auditing of the repositories or the optional browser extension.",
+      "delivery": [
+        "browser-extension",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-027",
+      "title": "DLP - AI service in use that policy does not authorize",
+      "category": "ai_usage",
+      "description": "A user contacts an AI service whose catalogue status is personal or unauthorized. The status comes from policy, not from inspecting the account.",
+      "sources_required": [
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Sysmon event 22 with the querying process"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status personal or unauthorized"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted. API traffic is excluded by default because sanctioned automation (developer tools, platform services) uses it; add api to include it."
+        },
+        {
+          "name": "min_queries",
+          "type": "integer",
+          "default": 3,
+          "unit": "queries",
+          "description": "DNS queries to such services in the window."
+        },
+        {
+          "name": "statuses",
+          "type": "string_list",
+          "default": [
+            "personal",
+            "unauthorized"
+          ],
+          "unit": "",
+          "description": "Catalogue statuses that raise the rule."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Policy driven."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "process_name"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "INFO"
+      },
+      "mitre": [
+        "T1567"
+      ],
+      "availability": "now",
+      "availability_note": "The same domain serves personal and corporate accounts of many services, so the account type is not deducible without the optional browser extension.",
+      "delivery": [
+        "ai-catalogue"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-028",
+      "title": "DLP - Unusual AI service activity",
+      "category": "ai_usage",
+      "description": "The number of AI service queries or distinct AI services used by one user is far above the personal baseline.",
+      "sources_required": [
+        "endpoint"
+      ],
+      "signals": [
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Sysmon event 22"
+        },
+        {
+          "id": "baseline_deviation",
+          "source_type": "endpoint",
+          "scoring": "anomaly",
+          "event_hint": "z-score of AI queries per day"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 1440,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted. API traffic is excluded by default because sanctioned automation (developer tools, platform services) uses it; add api to include it."
+        },
+        {
+          "name": "min_queries_per_day",
+          "type": "integer",
+          "default": 40,
+          "unit": "queries",
+          "description": "Floor under which the rule never raises."
+        },
+        {
+          "name": "min_distinct_services",
+          "type": "integer",
+          "default": 4,
+          "unit": "services",
+          "description": "Distinct AI services in a day."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "ai_queries_per_day",
+        "note": "Per-user baseline of daily AI queries."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "process_name"
+      ],
+      "max_evidence_level": "n1_connection",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "INFO"
+      },
+      "mitre": [
+        "T1567"
+      ],
+      "availability": "now",
+      "availability_note": "DNS telemetry is already collected with the process name. Informational by design.",
+      "delivery": [
+        "ai-catalogue"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-029",
+      "title": "DLP - Strictly confidential document associated with a transfer to an AI service",
+      "category": "ai_transfer",
+      "description": "Same chain as the slot rules but for the highest classification and for any AI provider, including unlisted ones.",
+      "sources_required": [
+        "file_server",
+        "sharepoint",
+        "nextcloud",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_access",
+          "source_type": "file_server",
+          "scoring": "sensitive_access",
+          "event_hint": "Read or download of a strictly confidential file"
+        },
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Connection to any AI destination"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "channels",
+          "type": "string_list",
+          "default": [
+            "web_ui",
+            "app",
+            "api",
+            "mixed"
+          ],
+          "unit": "",
+          "description": "Access channels counted; API access is included because source code can be sent through it."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "STRICTEMENT_CONFIDENTIEL",
+          "unit": "",
+          "description": "Lowest classification of the associated file."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Chains are scored, not baselined."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1213"
+      ],
+      "availability": "now",
+      "availability_note": "Temporal association only (probable). File signals depend on the storage collection phases.",
+      "delivery": [
+        "ai-catalogue",
+        "correlation-engine"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-030",
+      "title": "DLP - Repeated confidential document transfers to AI services",
+      "category": "ai_transfer",
+      "description": "The same user triggers the confidential-to-AI chain several times within a week.",
+      "sources_required": [
+        "file_server",
+        "sharepoint",
+        "nextcloud",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "prior_chains",
+          "source_type": "network",
+          "scoring": "trigger",
+          "event_hint": "Earlier DLP-023 to DLP-025 or DLP-029 events of the same user"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 10080,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "occurrences",
+          "type": "integer",
+          "default": 3,
+          "unit": "chains",
+          "description": "Chain events of the same user in the window."
+        },
+        {
+          "name": "min_confidence",
+          "type": "integer",
+          "default": 40,
+          "unit": "points",
+          "description": "Lowest confidence of a counted chain event."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Counts prior events instead of a volume."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567"
+      ],
+      "availability": "now",
+      "availability_note": "A second-order rule; it exists only once the chain rules produce events.",
+      "delivery": [
+        "correlation-engine"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-031",
+      "title": "DLP - Nextcloud download, browser and AI transfer chain",
+      "category": "ai_transfer",
+      "description": "Files downloaded from the self-hosted platform, then a session to an AI destination carrying bytes. Scenario 3. The download size and the upload size can be compared.",
+      "sources_required": [
+        "nextcloud",
+        "endpoint",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_download",
+          "source_type": "nextcloud",
+          "scoring": "bulk_transfer",
+          "event_hint": "Application audit file read, with WAF bytes"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "nextcloud",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification by folder"
+        },
+        {
+          "id": "dns_query",
+          "source_type": "endpoint",
+          "scoring": "destination_contact",
+          "event_hint": "Connection from the browser"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent to the destination"
+        },
+        {
+          "id": "size_comparison",
+          "source_type": "network",
+          "scoring": "size_match",
+          "event_hint": "Upload bytes within 10 percent of the downloaded bytes"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue status"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "min_files_downloaded",
+          "type": "integer",
+          "default": 1,
+          "unit": "files",
+          "description": "Files downloaded in the first stage."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 1,
+          "unit": "MiB",
+          "description": "Bytes sent in the transfer stage."
+        },
+        {
+          "name": "size_tolerance_percent",
+          "type": "integer",
+          "default": 10,
+          "unit": "percent",
+          "description": "Tolerance of the size comparison."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Chains are scored, not baselined."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "path_prefix"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1213",
+        "T1567"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Depends on the platform application audit log. Without a browser extension the file is never identified in the upload.",
+      "delivery": [
+        "correlation-engine",
+        "nextcloud-access"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-032",
+      "title": "DLP - Unlisted external service receiving data",
+      "category": "unknown_destination",
+      "description": "Bytes are sent to a host that is in no catalogue entry and is not a known internal or business destination.",
+      "sources_required": [
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Firewall traffic log SNI and bytes sent"
+        },
+        {
+          "id": "web_category",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Firewall web category where a web filter profile is applied"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Catalogue lookup returning unknown"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 100,
+          "unit": "MiB",
+          "description": "Bytes sent to a single unlisted host in the window."
+        },
+        {
+          "name": "exclude_categories",
+          "type": "string_list",
+          "default": [],
+          "unit": "",
+          "description": "Web categories ignored (for example software updates)."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": false,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "sent_bytes_per_destination",
+        "note": "Per-user, per-destination baseline."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "destination_service",
+        "site"
+      ],
+      "max_evidence_level": "n2_transfer",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "INFO"
+      },
+      "mitre": [
+        "T1048",
+        "T1567"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Web categories are present on part of the firewall rules only; extend the web filter profile or rely on the catalogue and byte volumes alone.",
+      "delivery": [
+        "ai-catalogue"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-033",
+      "title": "DLP - Mass deletion of files",
+      "category": "delete",
+      "description": "A user deletes or recycles an unusual number of files on a file server or on the collaboration platform. Mailbox item deletions are out of scope: they are an order of magnitude more frequent and have no file semantics.",
+      "sources_required": [
+        "file_server",
+        "sharepoint",
+        "onedrive"
+      ],
+      "signals": [
+        {
+          "id": "file_delete",
+          "source_type": "sharepoint",
+          "scoring": "trigger",
+          "event_hint": "Deletion and recycle-bin operations of the collaboration platform (first and second stage, versions deleted, hard delete)"
+        },
+        {
+          "id": "file_delete_server",
+          "source_type": "file_server",
+          "scoring": "trigger",
+          "event_hint": "Windows Security 4660 / 4663 delete access where an audit rule exists"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the deleted items"
+        },
+        {
+          "id": "baseline_deviation",
+          "source_type": "sharepoint",
+          "scoring": "anomaly",
+          "event_hint": "z-score of deletions per window"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 15,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "files_deleted",
+          "type": "integer",
+          "default": 100,
+          "unit": "files",
+          "description": "Floor of files deleted in the window; the per-user baseline governs."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "INTERNE",
+          "unit": "",
+          "description": "Lowest level counted."
+        },
+        {
+          "name": "count_recycle_stages_once",
+          "type": "boolean",
+          "default": true,
+          "unit": "",
+          "description": "A file passing through first-stage recycle bin, second-stage recycle bin and hard delete counts once."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": true,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_deleted_per_window",
+        "note": "Per-user baseline, mandatory: deletions of this kind number in the tens of thousands per week on a mid-size tenant."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "share",
+        "site",
+        "backup_job"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1485",
+        "T1070.004"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Collaboration-platform deletions are already collected and need the field extraction. File servers need a delete audit rule on the chosen folders (never fleet-wide).",
+      "delivery": [
+        "m365-extension",
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-034",
+      "title": "DLP - Deletion after mass download or copy",
+      "category": "delete",
+      "description": "The same user deletes many files shortly after downloading or copying many files: possible erasure of traces after an exfiltration. Chain of the download stage and the deletion stage.",
+      "sources_required": [
+        "file_server",
+        "sharepoint",
+        "onedrive",
+        "endpoint"
+      ],
+      "signals": [
+        {
+          "id": "file_download",
+          "source_type": "sharepoint",
+          "scoring": "bulk_transfer",
+          "event_hint": "Download, synchronization or bulk read events"
+        },
+        {
+          "id": "file_delete",
+          "source_type": "sharepoint",
+          "scoring": "trigger",
+          "event_hint": "Deletion operations of the same user in the window"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the items"
+        },
+        {
+          "id": "chain_order",
+          "source_type": "sharepoint",
+          "scoring": "proximity",
+          "event_hint": "Deletion follows the download within the window"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 240,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "min_files_downloaded",
+          "type": "integer",
+          "default": 50,
+          "unit": "files",
+          "description": "Files downloaded or read in the first stage."
+        },
+        {
+          "name": "files_deleted",
+          "type": "integer",
+          "default": 20,
+          "unit": "files",
+          "description": "Files deleted in the second stage."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": true,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "files_deleted_per_window",
+        "note": "Applies to both stages."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site",
+        "backup_job"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "probable",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1070.004",
+        "T1485",
+        "T1530"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "The two stages are joined by time and user, so the observation is probable. It becomes correlated when the same file identifier or path appears in both stages.",
+      "delivery": [
+        "correlation-engine",
+        "m365-extension",
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-035",
+      "title": "DLP - Mass sharing or broken permission inheritance",
+      "category": "permission_change",
+      "description": "A user shares many items or breaks permission inheritance on many items in a short time. Inheritance-break operations are frequent in normal work, so only the per-user baseline is meaningful.",
+      "sources_required": [
+        "sharepoint",
+        "onedrive"
+      ],
+      "signals": [
+        {
+          "id": "sharing_set",
+          "source_type": "sharepoint",
+          "scoring": "trigger",
+          "event_hint": "Sharing and invitation operations"
+        },
+        {
+          "id": "inheritance_broken",
+          "source_type": "sharepoint",
+          "scoring": "trigger",
+          "event_hint": "Permission inheritance break operations"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the items"
+        },
+        {
+          "id": "baseline_deviation",
+          "source_type": "sharepoint",
+          "scoring": "anomaly",
+          "event_hint": "z-score of sharing operations per window"
+        }
+      ],
+      "window": {
+        "kind": "sliding",
+        "size_minutes": 60,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "sharing_operations",
+          "type": "integer",
+          "default": 30,
+          "unit": "operations",
+          "description": "Sharing operations in the window (floor)."
+        },
+        {
+          "name": "inheritance_breaks",
+          "type": "integer",
+          "default": 20,
+          "unit": "operations",
+          "description": "Inheritance breaks in the window (floor)."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "INTERNE",
+          "unit": "",
+          "description": "Lowest level counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": true,
+        "mandatory": true,
+        "method": "zscore",
+        "reference_days": 21,
+        "min_history_days": 7,
+        "z_threshold": 3.0,
+        "metric": "sharing_operations_per_window",
+        "note": "Per-user baseline, mandatory (several hundred inheritance breaks per week fleet-wide)."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1222",
+        "T1213.002"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "Events are collected; the recipient and item fields must be extracted by the extended collector.",
+      "delivery": [
+        "m365-extension"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-036",
+      "title": "DLP - Access granted to a guest or external account",
+      "category": "share",
+      "description": "An item or folder is shared with a guest, an external domain or an anyone link. Covers the collaboration platform and the self-hosted file-sharing platform. The recipient is kept in dlp_target_account so that views can answer \"what was shared with this account\".",
+      "sources_required": [
+        "sharepoint",
+        "onedrive",
+        "nextcloud"
+      ],
+      "signals": [
+        {
+          "id": "share_granted",
+          "source_type": "sharepoint",
+          "scoring": "trigger",
+          "event_hint": "Sharing invitations, secure-link additions, anyone-link creation"
+        },
+        {
+          "id": "share_granted_nc",
+          "source_type": "nextcloud",
+          "scoring": "trigger",
+          "event_hint": "Application audit share events and read-only polling of the sharing API"
+        },
+        {
+          "id": "target_type",
+          "source_type": "sharepoint",
+          "scoring": "target_exposure",
+          "event_hint": "Recipient type: guest, anyone link, organization link, member"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the shared item"
+        }
+      ],
+      "window": {
+        "kind": "event",
+        "size_minutes": 1,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "target_types",
+          "type": "string_list",
+          "default": [
+            "guest",
+            "anyone_link"
+          ],
+          "unit": "",
+          "description": "Recipient types that raise the rule."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "INTERNE",
+          "unit": "",
+          "description": "Lowest level counted."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Each grant of classified content to an outside party is informative; volume is handled by DLP-035."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window",
+        "path_prefix",
+        "site",
+        "target_domain"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1537",
+        "T1213"
+      ],
+      "availability": "after-collection-change",
+      "availability_note": "No recipient field exists in the stored events today: it must be extracted by the extended collector. Distinct from DLP-017, which reuses the existing external-sharing tag.",
+      "delivery": [
+        "m365-extension",
+        "nextcloud-access"
+      ],
+      "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-037",
+      "title": "DLP - Membership change of a group that grants access to classified shares",
+      "category": "permission_change",
+      "description": "A member is added to a directory group that gives access to a classified share. Fills the gap that file-server audit cannot: who was granted the right, by whom, when.",
+      "sources_required": [
+        "directory"
+      ],
+      "signals": [
+        {
+          "id": "group_member_added",
+          "source_type": "directory",
+          "scoring": "trigger",
+          "event_hint": "Security events 4728, 4732 and 4756 (member added to a global, local or universal security group)"
+        },
+        {
+          "id": "group_grants_access",
+          "source_type": "directory",
+          "scoring": "sensitive_access",
+          "event_hint": "Site mapping from group to classified share (access_groups)"
+        }
+      ],
+      "window": {
+        "kind": "event",
+        "size_minutes": 1,
+        "late_recorrelation_minutes": 0
+      },
+      "thresholds": [
+        {
+          "name": "access_groups",
+          "type": "string_list",
+          "default": [],
+          "unit": "",
+          "description": "Directory groups that give access to classified shares; empty means the rule is idle."
+        },
+        {
+          "name": "min_members_added",
+          "type": "integer",
+          "default": 1,
+          "unit": "members",
+          "description": "Members added in the window."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Membership changes are rare enough for a fixed rule."
+      },
+      "exceptions": [
+        "user",
+        "user_group",
+        "host",
+        "host_group",
+        "time_window"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "observed",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1098",
+        "T1078"
+      ],
+      "availability": "now",
+      "availability_note": "The directory events are already collected. The group-to-share mapping is site data and must be provided.",
+      "delivery": [
+        "storage-collection"
+      ],
+      "default_state": "burn_in"
+    }
+  ]
+}

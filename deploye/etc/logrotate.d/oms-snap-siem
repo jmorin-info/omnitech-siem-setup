@@ -1,0 +1,7 @@
+/var/log/oms-snap-siem.log /var/log/oms-maj-siem.log {
+    monthly
+    rotate 12
+    compress
+    missingok
+    notifempty
+}

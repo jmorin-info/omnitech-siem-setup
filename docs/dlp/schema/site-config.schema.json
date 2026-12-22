@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/omni-siem/dlp/site-config.schema.json",
+  "title": "OMNI-DLP site configuration",
+  "description": "Main site file for the DLP module (/etc/omni-siem/dlp/dlp.json): which sources are declared, per-rule overrides, retention, privacy and roles. Values that are absent fall back to the catalogue defaults. Nothing in this file can enable an action.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": { "const": 1 },
+    "sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": { "$ref": "#/$defs/source" },
+        "file_server": {
+          "allOf": [{ "$ref": "#/$defs/source" }],
+          "properties": {
+            "hosts": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "File servers in scope, replicas included."
+            }
+          }
+        },
+        "sharepoint": { "$ref": "#/$defs/source" },
+        "onedrive": { "$ref": "#/$defs/source" },
+        "nextcloud": { "$ref": "#/$defs/source" },
+        "network": { "$ref": "#/$defs/source" },
+        "directory": { "$ref": "#/$defs/source" }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "propertyNames": { "pattern": "^DLP-0(0[1-9]|[12][0-9]|3[0-7])$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": { "enum": ["disabled", "burn_in", "active"] },
+          "thresholds": { "type": "object", "description": "Overrides of the catalogue thresholds, by name." },
+          "adaptive": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "z_threshold": { "type": "number", "minimum": 2 },
+              "reference_days": { "type": "integer", "minimum": 7, "maximum": 90 }
+            }
+          },
+          "severity_max": { "enum": ["INFO", "ELEVE"] }
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interactive_logon_lookback_hours": { "type": "integer", "minimum": 1, "maximum": 72, "default": 12 },
+        "shared_host_groups": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Host groups where several users share a host (terminal servers): attribution is ambiguous there."
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pseudonymize_user_in_exports": { "type": "boolean", "default": true },
+        "pseudonymize_paths_in_logs": { "type": "boolean", "default": false },
+        "excluded_user_groups": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Directory groups never analyzed (for example staff representatives, as agreed with the privacy officer)."
+        }
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "raw_events_days": { "type": "integer", "minimum": 7, "maximum": 730, "default": 90 },
+        "derived_events_days": { "type": "integer", "minimum": 7, "maximum": 730, "default": 180 },
+        "cases_days": { "type": "integer", "minimum": 30, "maximum": 1095, "default": 365 },
+        "consultation_audit_days": { "type": "integer", "minimum": 90, "maximum": 1825, "default": 365 }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "analyst_group": { "type": "string", "description": "Console role allowed to read DLP views." },
+        "admin_group": { "type": "string", "description": "Console role allowed to change the DLP configuration." },
+        "second_admin_required_for": {
+          "type": "array",
+          "items": { "enum": ["retention", "privacy", "rule_state", "excluded_user_groups"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}

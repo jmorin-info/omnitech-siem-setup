@@ -3,20 +3,24 @@ from pathlib import Path
 import subprocess
 
 GROUPS = {
-    "core": ("Socle Graylog / OpenSearch / MongoDB", "Installation neuve automatisée", "docs/INSTALLATION.md"),
-    "console": ("Console SOC, PWA et backend", "Publication et réparation automatisées", "docs/CONSOLE-DEPLOIEMENT.md"),
-    "modules": ("WatchGuard / UniFi / Palo Alto", "Plan et installation explicite ; préversion", "docs/INTEGRATIONS-MODULAIRES.md"),
-    "updates": ("Versions et mises à jour", "Code seulement ; migrations séparées", "docs/UPDATES.md"),
-    "analytics": ("ML, XDR, graphe et triage", "Configuration et recette du site nécessaires", "docs/ALERTING-AND-TRIAGE.md"),
-    "collectors": ("Agents, pare-feu et collecteurs", "Identifiants et configuration côté sources nécessaires", "docs/DATA-SOURCES.md"),
+    "core": ("Socle Graylog / OpenSearch / MongoDB", "Installation neuve automatisée", "docs/installation.md"),
+    "console": ("Console SOC, PWA et backend", "Publication et réparation automatisées", "docs/soc-console.md"),
+    "modules": ("WatchGuard / UniFi / Palo Alto", "Plan et installation explicite ; préversion", "docs/modules.md"),
+    "updates": ("Versions et mises à jour", "Code seulement ; migrations séparées", "docs/updating.md"),
+    "analytics": ("ML, XDR, graphe et triage", "Configuration et recette du site nécessaires", "docs/triage-and-alerting.md"),
+    "collectors": ("Agents, pare-feu et collecteurs", "Identifiants et configuration côté sources nécessaires", "docs/agent-kit.md"),
     "seal": ("Contrôle d'accès physique SEAL", "SQL et droits du site nécessaires", "seal/README.md"),
-    "runtime": ("Robots, services et état déployé", "Inventaire ; aucune activation globale implicite", "docs/OPERATIONS.md"),
-    "maintenance": ("Scripts de provisioning et maintenance", "Actions historiques : revue individuelle", "docs/AUDIT-PORTABILITE-2026-11-19.md"),
-    "reference": ("Documentation, tests et ressources communes", "Référence et qualification", "docs/00-INDEX.md"),
+    "runtime": ("Robots, services et état déployé", "Inventaire ; aucune activation globale implicite", "docs/platform-operations.md"),
+    "maintenance": ("Scripts de provisioning et maintenance", "Actions historiques : revue individuelle", "docs/installation.md"),
+    "reference": ("Documentation, tests et ressources communes", "Référence et qualification", "docs/README.md"),
 }
 
 
 def group(path):
+    if path.startswith("distribution/") or path == "tools/build-release.py":
+        return "updates"
+    if path == "tools/install-linux-agent.py":
+        return "collectors"
     if path.startswith("seal/") or path == "seal_graylog_setup.py":
         return "seal"
     if path.startswith(("manager/", "omni_integrations/", "integrations/")) or path == "tools/omni-integrations.py":
@@ -39,7 +43,22 @@ def group(path):
 
 
 def inventory(source: Path):
-    files = [name for name in subprocess.check_output(["git", "-C", str(source), "ls-files", "-z"], env=None).decode().split("\0") if name]
+    try:
+        result = subprocess.run(["git", "-C", str(source), "ls-files", "-z"],
+                                capture_output=True, check=True)
+        files = [name for name in result.stdout.decode().split("\0") if name]
+    except (OSError, subprocess.CalledProcessError):
+        # Update validation runs from an extracted candidate tree without .git.
+        # In that context, inventory the candidate itself instead of failing the
+        # entire offline check. Exclude common generated trees and symlinks.
+        excluded = {".git", ".venv", "venv", "__pycache__", ".pytest_cache",
+                    ".ruff_cache", ".mypy_cache", "node_modules", "vendor"}
+        files = sorted(
+            path.relative_to(source).as_posix()
+            for path in source.rglob("*")
+            if path.is_file() and not path.is_symlink()
+            and not any(part in excluded for part in path.relative_to(source).parts)
+        )
     components = []
     for key, (name, automation, documentation) in GROUPS.items():
         members = [path for path in files if group(path) == key]

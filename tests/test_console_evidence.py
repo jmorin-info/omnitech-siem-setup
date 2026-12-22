@@ -67,9 +67,9 @@ def test_legacy_or_empty_correlation_does_not_claim_a_preserved_proof(api):
     assert api._evidence_document({"event_source":"incident"},"ref")["kind"]=="attack_group"
 
 
-def test_typed_pivots_keep_hosts_ips_and_user_domains_distinct(api):
-    assert api._identity_key("DOM1\\alice")!=api._identity_key("DOM2\\alice")
-    assert api._identity_key("adm-alice")!=api._identity_key("alice")
+def test_typed_pivots_keep_hosts_and_ips_distinct_from_users(api):
+    # users keep the unified-identity view of the console (domain and admin variants of one person)
+    assert api._identity_key("DOM1\\alice")==api._identity_key("adm-alice")==api._identity_key("alice")
     assert "source" in json.dumps(api._entity_filter("lab-fw","host"))
     assert "dest_ip" in json.dumps(api._entity_filter("192.0.2.20","ip"))
     assert "\"user\"" not in json.dumps(api._entity_filter("lab-fw","host"))

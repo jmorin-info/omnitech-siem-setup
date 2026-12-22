@@ -41,7 +41,9 @@ def api(tmp_path, monkeypatch):
                       "GRAYLOG_API=http://127.0.0.1:9000/api\n"
                       f"MOBILE_SUBS_FILE={data}/subscriptions.json\nMOBILE_CASES_FILE={data}/cases.json\n"
                       f"MOBILE_WATCH_FILE={data}/watchlist.json\nSOC_REQ_DIR={data}/soc-requests\n"
-                      f"SOC_ADMIN_DIR={data}/admin\nSOC_ADMIN_GELF_URL=\n", encoding="utf-8")
+                      f"SOC_ADMIN_DIR={data}/admin\nSOC_ADMIN_GELF_URL=\n"
+                      # configuration de site du serveur de test jamais lue (/etc/omni-siem/integrations.json)
+                      f"SOC_SITE_CONFIG={tmp_path}/site-integrations.json\n", encoding="utf-8")
     monkeypatch.setenv("MOBILE_CONFIG", str(config))
     monkeypatch.setenv("OMNI_TEST_MODE", "1")
     mod = _load_api()

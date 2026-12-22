@@ -76,7 +76,10 @@
       target.appendChild(node("h2", "", p.title || "Module"));
       if (p.description) message(target, p.description);
       message(target, "Période : " + p.days + " jour(s). Streams configurés : " + (p.stream_ids || []).length + ".");
-      if (p.graylog_dashboard_id) target.appendChild(graylogLink(p.graylog_dashboard_id));
+      (p.graylog_dashboard_ids || (p.graylog_dashboard_id ? [p.graylog_dashboard_id] : [])).forEach(function (id) {
+        var dashboard = ((state.catalog && state.catalog.dashboards) || []).find(function (item) { return item.id === id; });
+        target.appendChild(graylogLink(id, dashboard ? "Ouvrir " + dashboard.title + " dans Graylog" : "Ouvrir le dashboard Graylog"));
+      });
       var grid = node("div", "modules-widgets"); (result.widgets || []).forEach(function (w) { grid.appendChild(drawWidget(w)); });
       target.appendChild(grid); if (result.generated) message(target, "Lecture : " + result.generated);
     }).catch(function (e) { if (request === state.serial) { target.replaceChildren(); message(target, e.message, true); } });
@@ -119,19 +122,21 @@
   }
   function newPage(preset) {
     if (state.draft.pages.length >= 20) { window.alert("Vingt pages maximum."); return; }
-    var template=(state.catalog.integrations||[]).filter(function(t){return t.id===preset;})[0];
-    var name=template?template.name:preset==="vuln"?"Vulnérabilités du développement":"Nouvelle page";
-    var known=state.moduleStatus[preset]&&state.moduleStatus[preset].resources||{};
-    var id=preset+"-"+Date.now().toString(36);
-    var widgets=template?copy(template.preset.widgets):[widget("count","Événements"),widget("timeseries","Activité"),widget("terms","Sources","source"),widget("messages","Derniers journaux")];
-    var p={id:id,title:name,description:template?template.preset.description:"",enabled:true,min_role:"administrateur",
-      stream_ids:known.stream?[known.stream]:[],event_sources:[],integration_ids:template?[preset]:[],query:"",days:1,
-      graylog_dashboard_id:known.dashboard||"",widgets:widgets};
-    if(preset==="vuln"){
-      var sources=(state.catalog.streams||[]).filter(function(v){return /vuln/i.test(v.title);});
-      if(sources.length===1)p.stream_ids=[sources[0].id];
-    }
-    if(template){p.template_id=template.id;p.template_revision=template.template_revision;state.draft.schema_version=2;}
+    var template = (state.catalog.integrations || []).filter(function (t) { return t.id === preset; })[0];
+    var name = template ? template.name : preset === "vuln" ? "Vulnérabilités du développement" : "Nouvelle page";
+    var known = state.moduleStatus[preset] && state.moduleStatus[preset].resources || {};
+    var suggested = (state.catalog.streams || []).filter(function (s) {
+      var title = s.title.toLowerCase(); return preset === "vuln" ? title.indexOf("vuln") >= 0 : title.indexOf(preset) >= 0;
+    });
+    var id = preset + "-" + Date.now().toString(36);
+    var widgets = template ? copy(template.preset.widgets) : [widget("count","Événements"),widget("timeseries","Activité"),widget("terms","Sources","source"),widget("messages","Derniers journaux")];
+    var p = {id:id,title:name,description:template ? template.preset.description : "",enabled:true,min_role:"administrateur",
+      stream_ids:known.stream ? [known.stream] : suggested.length === 1 ? [suggested[0].id] : [],
+      event_sources:[],integration_ids:template ? [preset] : [],query:"",days:1,graylog_dashboard_id:known.dashboard || "",graylog_dashboard_ids:[],widgets:widgets};
+    var dashboards = (state.catalog.dashboards || []).filter(function (d) { return d.title.toLowerCase().indexOf(preset === "vuln" ? "vuln" : preset) >= 0; });
+    p.graylog_dashboard_ids = dashboards.map(function (dashboard) { return dashboard.id; });
+    if (dashboards.length === 1) p.graylog_dashboard_id = dashboards[0].id;
+    if (template) { p.template_id = template.id; p.template_revision = template.template_revision; state.draft.schema_version = 2; }
     state.draft.pages.push(p); state.preview = null; renderEditor(p.id);
   }
   function renderEditor(id) {
@@ -157,7 +162,18 @@
       input(fields,"Sources normalisées, séparées par des virgules",p.event_sources.join(", "),function (v) { p.event_sources = csv(v); });
       input(fields,"Identifiants d'intégration",p.integration_ids.join(", "),function (v) { p.integration_ids = csv(v); });
       input(fields,"Filtre Graylog/Lucene supplémentaire",p.query,function (v) { p.query = v; });
-      choice(fields,"Dashboard Graylog associé",p.graylog_dashboard_id,[["","Aucun"]].concat((state.catalog.dashboards || []).map(function (d) { return [d.id,d.title+" ("+d.widgets+" widgets)"]; })),function (v) { p.graylog_dashboard_id = v; });
+      var dashboardField = node("fieldset", "modules-streams"); dashboardField.appendChild(node("legend", "", "Dashboards Graylog natifs associés"));
+      var dashboardIds = p.graylog_dashboard_ids || (p.graylog_dashboard_id ? [p.graylog_dashboard_id] : []);
+      (state.catalog.dashboards || []).forEach(function (d) {
+        var label = node("label"), check = node("input"); check.type = "checkbox"; check.checked = dashboardIds.indexOf(d.id) >= 0;
+        check.addEventListener("change", function () {
+          p.graylog_dashboard_ids = (p.graylog_dashboard_ids || (p.graylog_dashboard_id ? [p.graylog_dashboard_id] : [])).filter(function (id) { return id !== d.id; });
+          if (check.checked) p.graylog_dashboard_ids.push(d.id);
+          p.graylog_dashboard_id = p.graylog_dashboard_ids[0] || ""; state.preview = null;
+        });
+        label.appendChild(check); label.appendChild(document.createTextNode(" " + d.title + " (" + d.widgets + " widgets)")); dashboardField.appendChild(label);
+      });
+      fields.appendChild(dashboardField);
       form.appendChild(fields); var streams = node("fieldset", "modules-streams"); streams.appendChild(node("legend","","Streams inclus dans la page"));
       (state.catalog.streams || []).forEach(function (s) {
         var label = node("label"), check = node("input"); check.type = "checkbox"; check.checked = p.stream_ids.indexOf(s.id) >= 0;
@@ -187,7 +203,10 @@
         box.appendChild(button("Retirer ce widget",function(){p.widgets.splice(index,1);state.preview=null;renderEditor(p.id);}));form.appendChild(box);
       });
       form.appendChild(button("Ajouter un widget",function(){if(p.widgets.length<12){p.widgets.push(widget());state.preview=null;renderEditor(p.id);}}));
-      form.appendChild(button("Supprimer cette page",function(){if(window.confirm("Retirer la page « "+p.title+" » de la configuration ?")){state.draft.pages=state.draft.pages.filter(function(x){return x.id!==p.id;});state.preview=null;renderEditor();}}));
+      form.appendChild(button("Supprimer cette page",function(){var drop=function(){state.draft.pages=state.draft.pages.filter(function(x){return x.id!==p.id;});state.preview=null;renderEditor();};
+        /* 21/12/2026 : confirmation commune (socAsk) ; confirm() natif seulement si elle est absente */
+        if(typeof window.socAsk==="function"){window.socAsk({title:"Supprimer la page « "+p.title+" » ?",lead:"La page est retirée du brouillon de configuration ; rien n'est publié avant l'enregistrement.",effects:["La page disparaît du menu une fois la configuration enregistrée."],okLabel:"Supprimer la page",tone:"danger",run:function(){return Promise.resolve({ok:true});}}).then(function(yes){if(yes)drop();});return;}
+        if(window.confirm("Retirer la page « "+p.title+" » de la configuration ?"))drop();}));
     } else message(form,"Créer une page ou choisir un préréglage pour commencer.");
     var save = node("section","card modules-save"); var motif=input(save,"Motif du changement","",function(){state.preview=null;});
     var feedback=node("div"); var publishButton=button("Publier ces réglages",function(){submit(false);});publishButton.disabled=true;

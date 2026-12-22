@@ -1,0 +1,11 @@
+[Unit]
+Description=OMNI - DLP : moteur de corrélation (toutes les 5 min)
+
+[Timer]
+OnBootSec=7min
+OnUnitActiveSec=5min
+RandomizedDelaySec=20
+Persistent=true
+
+[Install]
+WantedBy=timers.target

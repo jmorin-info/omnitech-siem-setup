@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/omni-siem/dlp/event.schema.json",
+  "title": "OMNI-DLP normalized event",
+  "description": "Event sent as GELF with event_source dlp. The schema is closed on purpose: no field can carry file content, a prompt, a keystroke or a screen capture, because no such field exists. Internal addresses only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_source", "timestamp", "dlp_event_id", "dlp_category", "dlp_source_type", "dlp_observation",
+               "dlp_evidence_level", "dlp_action"],
+  "properties": {
+    "event_source": { "const": "dlp" },
+    "timestamp": { "type": "string", "format": "date-time", "description": "Time of the observed activity, not of ingestion." },
+    "message": { "type": "string", "maxLength": 512 },
+    "source": { "type": "string", "description": "Emitting host." },
+
+    "user": { "type": "string", "maxLength": 128 },
+    "host_name": { "type": "string", "maxLength": 128 },
+    "src_ip": {
+      "type": "string",
+      "pattern": "^(10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}|192\\.0\\.2\\.\\d{1,3}|198\\.51\\.100\\.\\d{1,3}|203\\.0\\.113\\.\\d{1,3})$",
+      "description": "Internal addresses only. A public address is rejected by design."
+    },
+    "file_path": { "type": "string", "maxLength": 1024 },
+    "file_name": { "type": "string", "maxLength": 260 },
+    "file_hash": { "type": "string", "pattern": "^[0-9a-fA-F]{32,128}$", "description": "Hash of a file as recorded by a source. The platform never reads file content to compute one." },
+    "process_name": { "type": "string", "maxLength": 260 },
+    "url_domain": { "type": "string", "maxLength": 253, "description": "Host name only, never a full URL." },
+
+    "dlp_event_id": { "type": "string", "format": "uuid" },
+    "dlp_rule_id": { "type": "string", "pattern": "^(DLP-0(0[1-9]|[12][0-9]|3[0-7]))?$", "description": "Empty for a raw normalized event." },
+    "dlp_category": {
+      "enum": ["usb", "file_access", "archive", "download", "sync", "share", "cloud_upload", "ai_usage", "ai_transfer",
+               "tamper", "unknown_destination", "delete", "permission_change"]
+    },
+    "dlp_severity": { "enum": ["INFO", "ELEVE"] },
+    "dlp_confidence": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "dlp_evidence_level": { "enum": ["n1_connection", "n2_transfer", "n3_file_associated", "n4_content_observed"] },
+    "dlp_observation": { "enum": ["observed", "correlated", "probable", "hypothesis"] },
+    "dlp_source": { "type": "string", "maxLength": 128 },
+    "dlp_source_type": {
+      "enum": ["endpoint", "file_server", "sharepoint", "onedrive", "nextcloud", "network", "m365_co\u0070ilot", "directory"]
+    },
+    "dlp_destination": { "type": "string", "maxLength": 253 },
+    "dlp_destination_type": { "enum": ["ai", "personal_cloud", "file_sharing", "webmail", "removable", "internal", "unknown"] },
+    "dlp_destination_channel": { "enum": ["web_ui", "api", "app", "mixed"], "description": "How the destination is reached, from the catalogue: interface in a browser, programmatic API, desktop or mobile application." },
+    "dlp_ai_provider": { "type": "string", "pattern": "^([a-z0-9][a-z0-9-]{0,62})?$", "description": "Catalogue identifier of an AI service." },
+    "dlp_ai_status": {
+      "enum": ["authorized", "conditional", "personal", "unauthorized", "unknown"],
+      "description": "Catalogue status of the destination. The field name is kept from the shared contract; it applies to every destination type."
+    },
+    "dlp_file_classification": { "enum": ["PUBLIC", "INTERNE", "CONFIDENTIEL", "STRICTEMENT_CONFIDENTIEL"] },
+    "dlp_bytes_transferred": { "type": "integer", "minimum": 0 },
+    "dlp_file_count": { "type": "integer", "minimum": 0 },
+    "dlp_session_count": { "type": "integer", "minimum": 0, "description": "Firewall sessions, application-control records or DNS queries aggregated into the event (network and endpoint sources)." },
+    "dlp_correlation_id": { "type": "string", "format": "uuid" },
+    "dlp_action": { "const": "observed_only", "description": "The only value that exists. No action is defined anywhere in the platform." },
+
+    "dlp_target_account": { "type": "string", "maxLength": 256, "description": "Recipient of a share or beneficiary of a right (account, address or group name as recorded by the source). Personal data: access is audited." },
+    "dlp_target_type": { "enum": ["member", "guest", "group", "anyone_link", "org_link"], "description": "Nature of the recipient or of the link." },
+    "dlp_share_id": { "type": "string", "maxLength": 128, "description": "Identifier of the share, invitation or link as recorded by the source (never the secret part of a link)." },
+    "dlp_operation": { "type": "string", "maxLength": 128, "description": "Operation name recorded by the source, for example a recycle-bin stage or a link creation." },
+    "dlp_identity_key": { "type": "string", "maxLength": 128, "description": "Resolved logical identity (same person across directory account, cloud sign-in name and mail alias)." },
+    "dlp_signal": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Signal identifier from the rule catalogue." },
+    "dlp_service_id": { "type": "string", "pattern": "^([a-z0-9][a-z0-9-]{0,62})?$", "description": "Catalogue identifier of the destination service, for every destination type." },
+    "dlp_attribution": { "enum": ["deterministic", "ambiguous", "unknown"], "description": "How the user was attributed to the host or address." },
+    "dlp_classification_basis": { "enum": ["path", "name", "extension", "hash", "default", "none"] },
+    "dlp_score_breakdown": { "type": "string", "maxLength": 2048, "description": "Compact JSON text listing each scoring component and its points, so an analyst can reproduce the confidence." },
+    "dlp_supersedes": { "type": "string", "format": "uuid", "description": "Identifier of the earlier event of the same chain that this one replaces after a late re-correlation." },
+    "dlp_member_event_ids": { "type": "string", "maxLength": 7500, "pattern": "^[0-9a-fA-F-]{36}(,[0-9a-fA-F-]{36})*$", "description": "Rule events only: identifiers of the normalized events that make up the finding, comma separated, at most 200 (the most recent ones). Identifiers only, never a name or a path." },
+    "dlp_window_start": { "type": "string", "format": "date-time", "description": "Rule events only: time of the first activity inside the finding (timestamp is the last one)." }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "dlp_rule_id": { "type": "string", "minLength": 1 } }, "required": ["dlp_rule_id"] },
+      "then": { "required": ["dlp_severity", "dlp_confidence", "dlp_correlation_id"] }
+    },
+    {
+      "if": { "properties": { "dlp_severity": { "const": "ELEVE" } }, "required": ["dlp_severity"] },
+      "then": { "required": ["dlp_confidence"], "properties": { "dlp_confidence": { "minimum": 65 } } }
+    },
+    {
+      "if": { "properties": { "dlp_evidence_level": { "const": "n1_connection" } }, "required": ["dlp_confidence"] },
+      "then": { "properties": { "dlp_confidence": { "maximum": 40 } } }
+    },
+    {
+      "if": { "properties": { "dlp_evidence_level": { "const": "n2_transfer" } }, "required": ["dlp_confidence"] },
+      "then": { "properties": { "dlp_confidence": { "maximum": 65 } } }
+    },
+    {
+      "if": { "properties": { "dlp_observation": { "const": "probable" } }, "required": ["dlp_confidence"] },
+      "then": { "properties": { "dlp_confidence": { "maximum": 70 } } }
+    },
+    {
+      "if": { "properties": { "dlp_observation": { "const": "hypothesis" } }, "required": ["dlp_confidence"] },
+      "then": { "properties": { "dlp_confidence": { "maximum": 45 } } }
+    }
+  ]
+}

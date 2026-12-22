@@ -28,3 +28,7 @@ Microsoft-Windows-NTLM/Operational:8001,ntlm_sortant_audit
 Microsoft-Windows-NTLM/Operational:8002,ntlm_entrant_audit
 Microsoft-Windows-NTLM/Operational:8003,ntlm_domaine_audit
 Microsoft-Windows-NTLM/Operational:8004,ntlm_authentification_auditee
+Microsoft-Windows-Partition/Diagnostic:1006,peripherique_stockage_detecte
+Microsoft-Windows-DriverFrameworks-UserMode/Operational:2003,umdf_pilote_peripherique_charge
+Microsoft-Windows-DriverFrameworks-UserMode/Operational:2100,umdf_operation_pnp_debut
+Microsoft-Windows-DriverFrameworks-UserMode/Operational:2101,umdf_operation_pnp_fin

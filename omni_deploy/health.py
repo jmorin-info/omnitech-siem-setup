@@ -259,21 +259,38 @@ def evaluate(config, source: Path, probes: Probes | None = None):
         fqdn = config.get("SIEM_FQDN") or "localhost"
         ca_console = config.get("GRAYLOG_API_CA") or DEFAULT_API_CA
         ca_console = existing_ca(ca_console)
+        # nginx peut n'écouter que sur l'adresse du serveur (listen <SIEM_IP>:443) : sonder cette adresse.
+        address = (config.get("SIEM_IP") or "127.0.0.1").strip() or "127.0.0.1"
+        url = "https://" + ("[" + address + "]" if ":" in address else address) + "/soc/"
         try:
-            status, _ = probes.http("https://127.0.0.1/soc/", headers={"Host": fqdn}, server_name=fqdn,
-                                    ca=ca_console)
+            status, _ = probes.http(url, headers={"Host": fqdn}, server_name=fqdn, ca=ca_console)
             add("console:/soc/", "critique", status == 200, f"HTTP {status}, certificat vérifié pour {fqdn}")
         except ssl.SSLError:
-            status, _ = probes.http("https://127.0.0.1/soc/", headers={"Host": fqdn}, server_name=fqdn, verify=False)
+            status, _ = probes.http(url, headers={"Host": fqdn}, server_name=fqdn, verify=False)
             add("console:/soc/", "critique", status == 200, f"HTTP {status}")
             add("console:certificat", "avertissement", False, f"certificat non approuvé par cette machine pour {fqdn}")
     guarded("console:/soc/", "critique", console_page)
+
+    def console_admins():
+        # Sans administrateur, l'espace Administration de /soc/ n'apparaît pour personne.
+        path = Path(config.get("MOBILE_CONFIG") or "/etc/default/omni-mobile")
+        if not path.is_file():
+            add("console:administrateurs", "info", True, "configuration de la console absente : non contrôlé")
+            return
+        admins = ""
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.strip().startswith("SOC_ADMINS="):
+                admins = line.split("=", 1)[1].strip().strip('"').strip("'")
+        add("console:administrateurs", "avertissement", bool(admins.strip(", ")),
+            "SOC_ADMINS renseigné" if admins.strip(", ") else
+            "SOC_ADMINS vide : aucun administrateur de la console (renseigner les comptes Graylog, puis redémarrer omni-mobile-api)")
+    guarded("console:administrateurs", "avertissement", console_admins)
 
     # 7. Migration vers le dépôt canonique
     def legacy():
         found = probes.legacy_references(LEGACY_HOME)
         add("chemin-canonique", "avertissement", not found,
-            f"{len(found)} fichier(s) en service référencent encore {LEGACY_HOME} (voir docs/DEPLOYMENT.md, migration)"
+            f"{len(found)} fichier(s) en service référencent encore {LEGACY_HOME} (voir docs/updating.md, migration)"
             if found else "aucune référence à l'ancien emplacement " + LEGACY_HOME)
     guarded("chemin-canonique", "avertissement", legacy)
 
@@ -318,7 +335,7 @@ def load_site_config(path: Path):
         values = json.loads(process.stdout)
     except ValueError:
         return {}
-    keys = ("SIEM_FQDN", "GRAYLOG_API_URL", "GRAYLOG_API_CA", "GRAYLOG_ADMIN_PASS", "DATA_MOUNT", "BACKUP_DIR")
+    keys = ("SIEM_FQDN", "SIEM_IP", "GRAYLOG_API_URL", "GRAYLOG_API_CA", "GRAYLOG_ADMIN_PASS", "DATA_MOUNT", "BACKUP_DIR")
     config = {k: values[k] for k in keys if values.get(k)}
     if os.environ.get("GRAYLOG_API_TOKEN"):
         config["GRAYLOG_API_TOKEN"] = os.environ["GRAYLOG_API_TOKEN"]

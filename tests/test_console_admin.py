@@ -610,8 +610,10 @@ def test_admin_assets_are_published_and_cached_by_service_worker():
     sw = (SOC / "sw.js").read_text(encoding="utf-8")
     import re
     scripts = re.findall(r'<script src="(/soc/[^"]+)"', html)
-    assert "/soc/app-admin.js?v=2026112302" in scripts
-    assert scripts.index("/soc/app-admin.js?v=2026112302") > scripts.index("/soc/app-csp.js?v=2026112101")
+    admin = next((src for src in scripts if src.startswith("/soc/app-admin.js?v=")), None)
+    csp = next(src for src in scripts if src.startswith("/soc/app-csp.js?v="))
+    assert admin is not None
+    assert scripts.index(admin) > scripts.index(csp)
     for src in scripts:
         if "?v=" in src:
             assert f'"{src}"' in sw, src
@@ -640,7 +642,7 @@ def test_no_emoji_in_admin_deliverables():
     import re
     emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]")
     files = [SOC / "app-admin.js", ROOT / "mobile" / "omni-soc-admin-exec", Path(__file__),
-             ROOT / "docs" / "CONSOLE-SOC.md", ROOT / "docs" / "CONSOLE-SOC.en.md", ROOT / "docs" / "CONSOLE-DEPLOIEMENT.md"]
+             ROOT / "docs" / "soc-console.md", ROOT / "docs" / "attack-paths.md"]
     files += sorted((ROOT / "mobile" / "systemd").glob("omni-soc-admin-exec*"))
     for f in files:
         assert not emoji.search(f.read_text(encoding="utf-8")), f
@@ -696,3 +698,21 @@ def test_executor_refuses_production_paths_in_test_mode(tmp_path):
     r = subprocess.run([sys.executable, str(EXEC)], env=env, capture_output=True, text=True, timeout=20)
     assert r.returncode != 0 and "production refusé" in r.stderr
     assert not (tmp_path / "admin").exists()
+
+
+# --- Lot 5 : composants communs de l'administration (confirmation, tiroir, lisibilite) ---
+
+def test_admin_front_shares_confirmation_and_drawer():
+    js = (ROOT / "mobile" / "soc" / "app-admin.js").read_text(encoding="utf-8")
+    for name in ("window.socAsk", "window.socDrawer", "window.socDetail", "window.admAskOk", "window.admAskNo"):
+        assert name in js, name
+    assert "socAppearance" in js and "aria-invalid" in js      # controle de lisibilite des couleurs
+    ix = (ROOT / "mobile" / "soc" / "app-interactions.js").read_text(encoding="utf-8")
+    assert "window.socAsk" in ix and "window.socDetail" in ix
+
+
+def test_admin_stylesheet_exists_and_uses_tokens_only():
+    css = (ROOT / "mobile" / "soc" / "app-admin.css").read_text(encoding="utf-8")
+    assert ".adm-modal" in css and ".ix-card" in css
+    import re
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css), "no hard-coded colour in app-admin.css"

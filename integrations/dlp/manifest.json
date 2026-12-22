@@ -1,0 +1,71 @@
+{
+  "schema_version": 2,
+  "id": "dlp",
+  "name": "OMNI-DLP data-leakage detection (observation only)",
+  "summary": "Correlation engine for the DLP page of the SOC console: normalizes file-server audit, SharePoint/OneDrive activity and, when enabled, firewall and endpoint DNS records for the AI rules, classifies files by rule, resolves identities, evaluates the V1 catalogue rules and writes events to an isolated stream and index set. Detection only: nothing blocks, notifies or responds.",
+  "revision": 1,
+  "status": "preview",
+  "compat": {"omni_siem_min": "2026-12-17", "graylog": ">=7.0,<8.0"},
+  "depends": [],
+  "conflicts": [],
+  "provides": {"sources": ["dlp"], "features": []},
+  "site_config": {
+    "schema": {
+      "gelf_port": {"type": "integer", "default": 12236, "description": "Port of the dedicated local GELF HTTP input (bound to 127.0.0.1, bulk receiving disabled)."},
+      "index_retention_days": {"type": "integer", "default": 180, "description": "Daily indices kept by the dlp index set. Use the largest retention of dlp.json (derived events, 180 days proposed): one index set cannot purge raw and derived events separately."},
+      "opensearch_url": {"type": "string", "default": "http://127.0.0.1:9200", "pattern": "^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?$", "description": "Local OpenSearch, read with _search only."},
+      "site_dir": {"type": "string", "default": "/etc/omni-siem/dlp", "pattern": "^/[A-Za-z0-9._/-]*$", "description": "Directory of the site files (dlp.json, classification.json, exceptions.json, identity-links.json, hashes.d)."}
+    }
+  },
+  "secrets": [],
+  "inputs": [
+    {"key": "gelf", "type": "gelf_http", "default_port": 12236, "tls": false, "adopt": true, "legacy_title": "OMNI integration - DLP (GELF local 12236)"}
+  ],
+  "graylog": {
+    "streams": ["OMNI integration - DLP"],
+    "index_sets": ["dlp"],
+    "pipelines": [],
+    "rule_prefixes": [],
+    "lookups": [],
+    "event_definition_prefix": "DLP - "
+  },
+  "collectors": [
+    {"unit": "omni-dlp-engine.service", "timer": "omni-dlp-engine.timer",
+     "files": ["/usr/local/sbin/omni-dlp-engine",
+               "/usr/local/lib/omni-siem/omni_dlp/__init__.py",
+               "/usr/local/lib/omni-siem/omni_dlp/classify.py",
+               "/usr/local/lib/omni-siem/omni_dlp/common.py",
+               "/usr/local/lib/omni-siem/omni_dlp/correlate.py",
+               "/usr/local/lib/omni-siem/omni_dlp/correlate_ai.py",
+               "/usr/local/lib/omni-siem/omni_dlp/destinations.py",
+               "/usr/local/lib/omni-siem/omni_dlp/engine.py",
+               "/usr/local/lib/omni-siem/omni_dlp/identity.py",
+               "/usr/local/lib/omni-siem/omni_dlp/normalize.py",
+               "/usr/local/lib/omni-siem/omni_dlp/transport.py"],
+     "secrets": [],
+     "output": "GELF HTTP 127.0.0.1:12236 (event_source=dlp, one connection per message) + /var/lib/omni-dlp/ (state, mode 0700); reads omni-winsec_*, omni-m365_*, and (opt-in) omni-fortigate_* and omni-sysmon_* read-only, plus the DHCP address table in /etc/graylog/lookup (read only)"}
+  ],
+  "fields": ["user", "host_name", "src_ip", "file_path", "file_name", "file_hash", "process_name", "url_domain",
+             "dlp_event_id", "dlp_rule_id", "dlp_category", "dlp_severity", "dlp_confidence", "dlp_evidence_level",
+             "dlp_observation", "dlp_source", "dlp_source_type", "dlp_destination", "dlp_destination_type",
+             "dlp_destination_channel", "dlp_ai_provider", "dlp_ai_status", "dlp_file_classification", "dlp_bytes_transferred",
+             "dlp_file_count", "dlp_session_count", "dlp_correlation_id", "dlp_action", "dlp_target_account", "dlp_target_type", "dlp_share_id",
+             "dlp_operation", "dlp_identity_key", "dlp_signal", "dlp_service_id", "dlp_attribution",
+             "dlp_classification_basis", "dlp_score_breakdown", "dlp_supersedes", "dlp_member_event_ids", "dlp_window_start"],
+  "field_prefixes": ["dlp_"],
+  "derived_fields": {},
+  "detections": {"sources": []},
+  "dashboards": [],
+  "console_pages": [],
+  "checks": [
+    {"id": "entree", "type": "input_running", "input": "gelf", "severity": "critique"},
+    {"id": "flux", "type": "stream_recent", "stream": "OMNI integration - DLP", "minutes": 1440, "severity": "avertissement",
+     "may_fail_reason": "no DLP event in 24 hours: normal while every rule is in burn-in on a quiet site, or before the first pass"},
+    {"id": "champs", "type": "fields_present", "stream": "OMNI integration - DLP", "fields": ["dlp_event_id", "dlp_category"], "days": 1, "severity": "avertissement"},
+    {"id": "moteur", "type": "unit", "unit": "omni-dlp-engine.service", "severity": "avertissement"}
+  ],
+  "rollback": {"objects": "by_id", "keeps_data": true,
+               "notes": "tools/omni-dlp-module.py rollback removes, by recorded identifier, what the last apply created (event definitions, stream, input, index set); indices are kept until their retention expires."},
+  "uninstall": {"objects": "by_id", "keeps_data": true,
+                "notes": "Remove dlp from site.modules, run modules uninstall dlp, then tools/omni-dlp-module.py uninstall (simulation first). State in /var/lib/omni-dlp and the site files in /etc/omni-siem/dlp are never deleted by the module."}
+}

@@ -52,11 +52,104 @@ when
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "\\\\Device\\\\CdRom", true)
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "C:\\\\Windows", true)
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "\\\\AppData\\\\", true)
+  AND NOT ( regex("(?i)^\\\\\\\\Device\\\\\\\\HarddiskVolume[0-9]+\\\\\\\\", to_string(\$message.${WD}_ObjectName)).matches == true )
 then
   set_field("alert_tag", "file_sensitive_access");
 end
 EOF
 
+# Removable media: with the "Removable Storage" audit subcategory, 4663 carries a device path
+# (\Device\HarddiskVolumeN\..., N numeric) instead of a drive letter. Volume shadow copies
+# (\Device\HarddiskVolumeShadowCopyN\..., e.g. a copy of the directory database) and volumes mounted in a folder do
+# not match: they stay sensitive access, never removable. These events are NOT server-side
+# sensitive-folder access: they are flagged apart (file_removable) so that DLP rules can use them
+# and so that file_sensitive_access keeps meaning "a monitored folder was read".
+ensure_rule "omni-file-12-removable" <<EOF
+rule "omni-file-12-removable"
+when
+  to_string(\$message.event_source) == "windows_security"
+  AND to_long(\$message.event_id, 0) == 4663
+  AND NOT ends_with(to_string(\$message.user), "\$")
+  AND regex("(?i)^\\\\\\\\Device\\\\\\\\HarddiskVolume[0-9]+\\\\\\\\", to_string(\$message.${WD}_ObjectName)).matches == true
+then
+  set_field("file_removable", true);
+end
+EOF
+
+# DFS Replication (service binary DFSRs.exe, machine account) reads, deletes and re-secures replicated files:
+# pure noise once a SACL exists (4663 read, 4660 delete, 4670 permission change). Both conditions are
+# required (machine account AND the system DFS-R binary) so that no user or renamed process can hide
+# behind this exclusion.
+ensure_rule "omni-file-12-dfsr-noise" <<EOF
+rule "omni-file-12-dfsr-noise"
+when
+  to_string(\$message.event_source) == "windows_security"
+  AND to_long(\$message.event_id, 0) >= 4660
+  AND to_long(\$message.event_id, 0) <= 4670
+  AND ends_with(to_string(\$message.user), "\$")
+  AND ends_with(lowercase(to_string(\$message.${WD}_ProcessName)), "\\\\windows\\\\system32\\\\dfsrs.exe")
+then
+  drop_message();
+end
+EOF
+
+# Access kind of a 4663 (the AccessList carries one code per right): read data, delete, change permissions.
+# 17/12/2026 (demande jmorin) : AccessList arrive soit en codes (%%4416, %%1537, %%1539), soit en libelles
+# rendus par le poste ("ReadData (or ListDirectory)", "Lecture données (ou liste de répertoire)", "DELETE",
+# "WRITE_DAC"). Les droits standard DELETE et WRITE_DAC gardent leur nom en anglais sur un Windows francais ;
+# ils sont compares en respectant la casse pour ne pas confondre DELETE avec "DeleteChild".
+ensure_rule "omni-file-12-access-read" <<EOF
+rule "omni-file-12-access-read"
+when
+  to_string(\$message.event_source) == "windows_security"
+  AND to_long(\$message.event_id, 0) == 4663
+  AND ( contains(to_string(\$message.${WD}_AccessList), "%%4416", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "ReadData", false)
+     OR contains(to_string(\$message.${WD}_AccessList), "Lecture données", true) )
+then
+  set_field("file_access_read", true);
+end
+EOF
+ensure_rule "omni-file-12-access-delete" <<EOF
+rule "omni-file-12-access-delete"
+when
+  to_string(\$message.event_source) == "windows_security"
+  AND to_long(\$message.event_id, 0) == 4663
+  AND ( contains(to_string(\$message.${WD}_AccessList), "%%1537", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "DELETE", false) )
+then
+  set_field("file_access_delete", true);
+end
+EOF
+ensure_rule "omni-file-12-access-acl" <<EOF
+rule "omni-file-12-access-acl"
+when
+  to_string(\$message.event_source) == "windows_security"
+  AND to_long(\$message.event_id, 0) == 4663
+  AND ( contains(to_string(\$message.${WD}_AccessList), "%%1539", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "WRITE_DAC", false) )
+then
+  set_field("file_access_acl", true);
+end
+EOF
+
+# 4670 = permissions changed on an object. Old and new descriptors are SDDL strings with raw SIDs:
+# SID-to-name resolution is done by the correlation layer (directory lookup), not here.
+ensure_rule "omni-file-12-perm-change" <<EOF
+rule "omni-file-12-perm-change"
+when
+  to_string(\$message.event_source) == "windows_security"
+  AND to_long(\$message.event_id, 0) == 4670
+  AND NOT ends_with(to_string(\$message.user), "\$")
+  AND to_string(\$message.${WD}_ObjectType) == "File"
+then
+  set_field("event_category", "acces_fichier");
+  set_field("file_perm_changed", true);
+  set_field("file_path", to_string(\$message.${WD}_ObjectName));
+  set_field("file_sd_old", to_string(\$message.${WD}_OldSd));
+  set_field("file_sd_new", to_string(\$message.${WD}_NewSd));
+end
+EOF
 # Suppression de fichier sensible (AccessList contient DELETE %%1537) = signal
 # exfil/ransomware. (4660 = objet supprime ; 4663+DELETE = tentative de suppression.)
 ensure_rule "omni-file-12-delete" <<EOF
@@ -66,8 +159,10 @@ when
   AND ( to_long(\$message.event_id, 0) == 4663 OR to_long(\$message.event_id, 0) == 4660 )
   AND NOT ends_with(to_string(\$message.user), "\$")
   AND ( contains(to_string(\$message.${WD}_AccessList), "%%1537", true)
+     OR contains(to_string(\$message.${WD}_AccessList), "DELETE", false)
      OR to_long(\$message.event_id, 0) == 4660 )
   AND NOT contains(to_string(\$message.${WD}_ObjectName), "C:\\\\Windows", true)
+  AND NOT ( regex("(?i)^\\\\\\\\Device\\\\\\\\HarddiskVolume[0-9]+\\\\\\\\", to_string(\$message.${WD}_ObjectName)).matches == true )
 then
   set_field("alert_tag", "file_delete_sensible");
 end
@@ -82,6 +177,12 @@ stage 12 match either
 rule "omni-file-12-normalise"
 rule "omni-file-12-sensitive"
 rule "omni-file-12-delete"
+rule "omni-file-12-removable"
+rule "omni-file-12-dfsr-noise"
+rule "omni-file-12-access-read"
+rule "omni-file-12-access-delete"
+rule "omni-file-12-access-acl"
+rule "omni-file-12-perm-change"
 end
 EOF
 )"

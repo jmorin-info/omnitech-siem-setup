@@ -44,7 +44,7 @@ Chaque section référence le ou les contrôles de l'Annexe A qu'elle atteste.
 ## A.8.15 — Journalisation (collecte centralisée et inviolable)
 - Streams OMNI actifs : **${NSTREAM}**. Cluster OpenSearch : **${CLUSTER}**. Échecs d'indexation : **${IDXFAIL}**.
 - Sources émettant sur 24 h : ${SOURCES}
-- Rétention par paliers documentée (\`docs/securite-conformite/POLITIQUE-RETENTION.md\`) ; intégrité par chaîne HMAC (\`omni-integrity\`, \`docs/securite-conformite/PROCEDURE-INTEGRITE-PREUVE.md\`).
+- Rétention par paliers documentée (\`docs/security-model.md\`) ; intégrité par chaîne HMAC (\`omni-integrity\`, \`docs/security-model.md\`).
 
 ## A.8.16 — Surveillance des activités
 - Définitions d'événements (détections) actives : **${NDEF}**.
@@ -60,14 +60,14 @@ Chaque section référence le ou les contrôles de l'Annexe A qu'elle atteste.
 ## A.5.24 / A.5.25 / A.5.26 — Gestion, appréciation et réponse aux incidents
 - Corrélation kill-chain (oms-xdr) + scoring de risque (MITRE + UEBA 0-100).
 - Réponse : SOAR-light (blocage IP via feed FortiGate, sans creds) ; actionneurs ESET/AD en dry-run (human-in-the-loop) ; notification 2-tiers + **app mobile PWA** (alertes/push, VPN-only).
-- Procédures : \`docs/exploitation/PROCEDURE-INCIDENT.md\`, \`docs/exploitation/REPONSE-AUTOMATISEE.md\`.
+- Procédures : \`docs/response-and-soar.md\` (workflow d'incident, correspondance A.5.24 à A.5.28).
 
 ## A.8.32 — Gestion du changement / A.5.37 — Procédures d'exploitation
-- Tout le provisioning sous Git (dépôt privé) ; scripts idempotents ; procédures \`docs/securite-conformite/PRO-EXPLOITATION-SIEM.md\`.
-- **Clause 10** : registre d'amélioration continue daté & vérifié — \`docs/securite-conformite/REGISTRE-AMELIORATION-CONTINUE.md\`.
+- Tout le provisioning sous Git (dépôt privé) ; scripts idempotents ; procédures \`docs/security-model.md\`.
+- **Clause 10** : registre d'amélioration continue daté & vérifié — \`docs/security-model.md\`.
 
 ## A.8.13 — Sauvegarde / A.8.8 — Vulnérabilités
-- Sauvegarde config quotidienne chiffrée + export NAS (\`30-backup-config.sh\`), PRA \`docs/exploitation/PRA-RECONSTRUCTION-SIEM.md\`.
+- Sauvegarde config quotidienne chiffrée + export NAS (\`30-backup-config.sh\`), PRA \`docs/backup-and-restore.md\`.
 - Vulnérabilités : corrélation CISA KEV + ancienneté de patch (\`38-vuln-scan.sh\`).
 
 ---

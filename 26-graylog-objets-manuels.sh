@@ -103,19 +103,19 @@ etape_regle() {
 resoudre_definition() {
   local F="$1" RES
   RES="$(jq -n --slurpfile d "$F" --argjson s "${FLUX_JSON}" --argjson n "${NOTIF_JSON}" '
-    $d[0] as $def
-    | ([$def.flux_par_titre[] | select($s[.] == null)] + [$def.notifications_par_titre[] | select($n[.] == null)]) as $manq
+    $d[0] as $defn
+    | ([$defn.flux_par_titre[] | select($s[.] == null)] + [$defn.notifications_par_titre[] | select($n[.] == null)]) as $manq
     | if ($manq | length) > 0 then {manquants: $manq}
-      else {def: ($def
-        | .config.streams = [$def.flux_par_titre[] | $s[.]]
-        | .notifications = [$def.notifications_par_titre[] | {notification_id: $n[.], notification_parameters: null}]
+      else {definition: ($defn
+        | .config.streams = [$defn.flux_par_titre[] | $s[.]]
+        | .notifications = [$defn.notifications_par_titre[] | {notification_id: $n[.], notification_parameters: null}]
         | del(.flux_par_titre, .notifications_par_titre))}
       end')" || return 2
   if echo "${RES}" | jq -e 'has("manquants")' >/dev/null; then
     echo "${RES}" | jq -r '.manquants | join(", ")' >&2
     return 1
   fi
-  echo "${RES}" | jq -c '.def'
+  echo "${RES}" | jq -c '.definition'
 }
 
 # Sous-ensemble compare (champs logiques) ; nombres normalises (10.0 -> 10).

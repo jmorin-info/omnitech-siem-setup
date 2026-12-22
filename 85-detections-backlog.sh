@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # 85-detections-backlog.sh - Detections issues du backlog MITRE (workflow
-#   couverture, cf docs/detection/DETECTION-BACKLOG.md). Chaque requete VALIDEE sur donnees
+#   couverture, cf docs/detections.md). Chaque requete VALIDEE sur donnees
 #   reelles (champs existants + allowlist) avant ajout. Notifs : Teams (firehose)
 #   + Triage (mail si critique/pertinent). Idempotent (garde event_def_id paginee).
 #
@@ -47,7 +47,7 @@ mk_detect() {
 
 # Casse (11/2026) : les champs keyword (Image, CommandLine, Details, dns_query) sont sensibles
 # a la casse ; les jokers sont ecrits en expressions regulieres Lucene a classes [aA]
-# (insensibles a la casse, mapping inchange). Cf. docs/detection/VALIDATION-DETECTIONS.md.
+# (insensibles a la casse, mapping inchange). Cf. docs/detections.md.
 # TeamViewer retire (outil sanctionne, tools/ponctuel/fp-tuning-2026-09.sh).
 # [#4] T1219 — RAT/RMM hors RMM officiel (NinjaRMM) et hors PC hotline (bx-hl-*)
 mk_detect "OMNI - Logiciel d'acces distant non autorise (RAT/RMM) - T1219" 2 \
@@ -120,4 +120,4 @@ add_m(){ grep -q "^$1," "$CSV" 2>/dev/null || echo "$1,$2,\"$3\",\"$4\",$5,$6" >
                      add_m autorun_persist T1547.001 "Persistance autorun malveillant" "Persistence" eleve 8; }
 
 echo
-echo "=== 85 termine. 7 detections (T1219/T1572/T1621/T1203/T1078.004/T1555.004/T1518.001) + HA ops. Cf docs/detection/DETECTION-BACKLOG.md (42). ==="
+echo "=== 85 termine. 7 detections (T1219/T1572/T1621/T1203/T1078.004/T1555.004/T1518.001) + HA ops. Cf docs/detections.md (42). ==="

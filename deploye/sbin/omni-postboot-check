@@ -3,21 +3,40 @@
 #   Confirme que /data s'est dechiffre tout seul (TPM2) et que les services sont up.
 #   Journalise /var/log/omni-postboot.log + emet un GELF (event_source=siem_boot).
 #   Lance par omni-postboot-check.service (oneshot, a chaque boot).
-sleep 45   # laisser les services finir de demarrer
-CD=$([ -e /dev/mapper/cryptdata ] && echo actif || echo ABSENT)
-DM=$(mountpoint -q /data && echo monte || echo NON-MONTE)
+#   --simuler : affiche la ligne de journal et le GELF sans attendre, ecrire ni envoyer.
+SIMULER=0; [ "${1:-}" = "--simuler" ] && SIMULER=1
+site_var(){ # site_var CLE -> valeur dans 00-vars.env (sans expansion), comme oms-maj-siem
+  local f
+  for f in "${OMNI_SITE_VARS:-}" "${OMNI_SIEM_HOME:-/opt/omni-siem/repository}/00-vars.env"; do
+    [ -n "$f" ] && [ -r "$f" ] || continue
+    sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?$1=//p" "$f" | tail -1 \
+      | sed -E "s/^\"([^\"]*)\".*/\1/; s/^'([^']*)'.*/\1/; s/[[:space:]]+#.*$//; s/[[:space:]]+$//"
+    return 0
+  done
+}
+DATA="$(site_var DATA_MOUNT)"; DATA="${DATA:-/data}"
+HOTE="$(site_var SIEM_HOSTNAME)"; case "$HOTE" in ''|*'$'*) HOTE="$(hostname -s)" ;; esac
+# Volume dedie seulement s'il est declare dans fstab ; chiffrement si la source est /dev/mapper/<nom>.
+SRC="$(awk -v m="$DATA" '$1 !~ /^#/ && $2 == m {print $1}' /etc/fstab 2>/dev/null | tail -1)"
+case "$SRC" in /dev/mapper/*) MAP="${SRC#/dev/mapper/}" ;; *) MAP="" ;; esac
+[ "$SIMULER" = 1 ] || sleep 45   # laisser les services finir de demarrer
+if [ -z "$MAP" ]; then CD="sans-objet"; else CD=$([ -e "/dev/mapper/$MAP" ] && echo actif || echo ABSENT); fi
+if [ -z "$SRC" ]; then DM="sans-objet"; else DM=$(mountpoint -q "$DATA" && echo monte || echo NON-MONTE); fi
 MO=$(systemctl is-active mongod); OS=$(systemctl is-active opensearch); GL=$(systemctl is-active graylog-server)
 CL=$(curl -s --max-time 10 http://127.0.0.1:9200/_cluster/health 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["status"])' 2>/dev/null || echo injoignable)
 VERDICT="OK"
-[ "$DM" = "NON-MONTE" ] && VERDICT="DEGRADE: /data non monte (TPM ?) -> cryptsetup open + passphrase"
+[ "$DM" = "NON-MONTE" ] && VERDICT="DEGRADE: $DATA non monte (TPM ?) -> cryptsetup open + passphrase"
 [ "$GL" != "active" ] && VERDICT="DEGRADE: graylog=$GL"
-printf '%s | cryptdata=%s /data=%s mongod=%s opensearch=%s graylog=%s cluster=%s | %s\n' \
-  "$(date -u +%FT%TZ)" "$CD" "$DM" "$MO" "$OS" "$GL" "$CL" "$VERDICT" >> /var/log/omni-postboot.log
+JOURNAL=/var/log/omni-postboot.log; [ "$SIMULER" = 1 ] && JOURNAL=/dev/stdout
+printf '%s | %s=%s %s=%s mongod=%s opensearch=%s graylog=%s cluster=%s | %s\n' \
+  "$(date -u +%FT%TZ)" "${MAP:-chiffrement}" "$CD" "$DATA" "$DM" "$MO" "$OS" "$GL" "$CL" "$VERDICT" >> "$JOURNAL"
 # GELF best-effort (ne marche que si graylog est up).
 # Succes -> evenement de SANTE (health_type=boot_ok) SANS alert_tag : un boot reussi
 # est un signal POSITIF, il ne doit pas polluer le namespace de detection (alert_tag).
 # Echec -> alert_tag=siem_job_fail (vraie alerte : faute interne SIEM, alerte existante).
 # Dans les deux cas le statut reste tracable via event_source=siem_boot + boot_verdict.
 if [ "$VERDICT" = "OK" ]; then TAGF="\"_health_type\":\"boot_ok\""; else TAGF="\"_alert_tag\":\"siem_job_fail\""; fi
+GELF="{\"version\":\"1.1\",\"host\":\"${HOTE}\",\"short_message\":\"SIEM post-boot: ${VERDICT} (${DATA}=${DM}, graylog=${GL}, cluster=${CL})\",\"_event_source\":\"siem_boot\",${TAGF},\"_boot_verdict\":\"${VERDICT}\"}"
+if [ "$SIMULER" = 1 ]; then echo "GELF $GELF"; exit 0; fi
 curl -s -m 10 -X POST http://127.0.0.1:12201/gelf -H 'Content-Type: application/json' \
-  -d "{\"version\":\"1.1\",\"host\":\"bx-it-graylog-vm\",\"short_message\":\"SIEM post-boot: ${VERDICT} (/data=${DM}, graylog=${GL}, cluster=${CL})\",\"_event_source\":\"siem_boot\",${TAGF},\"_boot_verdict\":\"${VERDICT}\"}" >/dev/null 2>&1 || true
+  -d "$GELF" >/dev/null 2>&1 || true

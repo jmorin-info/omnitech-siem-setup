@@ -425,6 +425,16 @@ def corpus_depot(ctx: Contexte) -> str:
     return "\n".join(morceaux)
 
 
+def _omni_site():
+    """Bibliothèque commune des paramètres de site (dépôt ou /usr/local/lib/omni-siem)."""
+    for chemin in (Path(__file__).resolve().parents[1] / "deploye" / "lib" / "omni-siem",
+                   Path("/usr/local/lib/omni-siem")):
+        if (chemin / "omni_site.py").is_file() and str(chemin) not in sys.path:
+            sys.path.insert(0, str(chemin))
+    import omni_site
+    return omni_site
+
+
 def url_api(base: str) -> str:
     base = (base or "").rstrip("/")
     return base if base.endswith("/api") else base + "/api"
@@ -440,7 +450,8 @@ def controle_graylog(ctx: Contexte, rapport: Rapport, vars_env: Path, getter=Non
                         preuve="grep -c '^GRAYLOG_API_URL=' 00-vars.env ; api_get /system | head -c 20",
                         correctif="ajouter /api (les scripts SEAL retirent le suffixe s'il est présent : à vérifier)")
     if getter is None:
-        base = url_api(brut or (f"https://{env['SIEM_FQDN']}:9000" if env.get("SIEM_FQDN") else "http://127.0.0.1:9000"))
+        # GRAYLOG_API_URL vide : schéma du listener local (server.conf), jamais HTTPS supposé.
+        base = url_api(brut or _omni_site().graylog_api({"SIEM_FQDN": env.get("SIEM_FQDN", "")}, environ={}).url)
         auth = "Basic " + base64.b64encode(("admin:" + env.get("GRAYLOG_ADMIN_PASS", "")).encode()).decode()
         ca = env.get("GRAYLOG_API_CA") or "/etc/graylog/certs/omnitech-rootca.crt"
         sslctx = ssl.create_default_context(cafile=ca) if base.startswith("https") and os.path.exists(ca) else None

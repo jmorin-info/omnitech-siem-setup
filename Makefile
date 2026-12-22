@@ -44,7 +44,7 @@ pwa-deploy: ## RETIRÉE : /m/ redirige vers /soc/ depuis le 12/11/2026 (utiliser
 api-restart: ## Redémarre le backend de la console (refusé s'il ne tourne pas depuis ce dépôt)
 	@exe="$$(systemctl show omni-mobile-api.service -p ExecStart --value)"; \
 	 case "$$exe" in *"$(CURDIR)/mobile/omni-mobile-api.py"*) ;; \
-	 *) echo "omni-mobile-api ne tourne pas depuis $(CURDIR) (ExecStart : $$exe) : redémarrer n'appliquerait pas ce code. Voir docs/AUDIT-COHERENCE-2026-11-21.md." >&2; exit 2;; esac
+	 *) echo "omni-mobile-api ne tourne pas depuis $(CURDIR) (ExecStart : $$exe) : redémarrer n'appliquerait pas ce code. Voir docs/troubleshooting.md." >&2; exit 2;; esac
 	@python3 -m py_compile mobile/omni-mobile-api.py && systemctl restart omni-mobile-api && systemctl is-active omni-mobile-api
 
 # --- Déploiement unifié (tools/omni-deploy.py) : plan par défaut, C=composant -------

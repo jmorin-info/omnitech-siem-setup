@@ -1,6 +1,6 @@
 [Unit]
 Description=OMNI SIEM - validation hebdomadaire des detections Graylog (lecture seule, aucune injection)
-Documentation=file:///opt/omni-siem/repository/docs/detection/VALIDATION-DETECTIONS.md
+Documentation=file:///opt/omni-siem/repository/docs/detections.md
 After=graylog-server.service opensearch.service
 
 [Service]

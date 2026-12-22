@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "description": "Détections v6 (décembre 2026) : angles morts ATT&CK à forte valeur couverts par des sources déjà collectées. Requêtes génériques, aucune valeur propre au site. Mise en service en rodage (OMNI_RODAGE_REGLES, préfixe « OMNI v6 - »).",
+  "notification": "OMNI - Triage (mail critique)",
+  "definitions": [
+    {
+      "titre": "OMNI v6 - AD Contrôleur de domaine non autorisé (SPN de réplication posé par un compte utilisateur, DCShadow) - T1207",
+      "mitre": "T1207",
+      "priorite": 3,
+      "flux": ["OMNI - Windows Security"],
+      "requete": "winlogbeat_winlog_event_id:4742 AND winlogbeat_winlog_event_data_ServicePrincipalNames:(/.*[eE]3514235-4[bB]06-11[dD]1-[aA][bB]04-00[cC]04[fF][cC]2[dD][cC][dD]2.*/ OR /.*GC\\/.*/) AND NOT winlogbeat_winlog_event_data_SubjectUserName:/.*\\$/",
+      "regroupement": ["winlogbeat_winlog_event_data_TargetUserName"],
+      "seuil": 1,
+      "fenetre_min": 10,
+      "tous_les_min": 5,
+      "description": "Un compte utilisateur ajoute à un objet ordinateur un SPN de catalogue global (GC/) ou de réplication DRS (E3514235-…) : c'est l'étape d'enregistrement d'un contrôleur de domaine pirate (DCShadow). Un contrôleur légitime met à jour ses propres SPN sous son compte machine, exclu ici.",
+      "a_verifier": "Qui a modifié l'objet ordinateur (compte, poste source 4624) ? L'ordinateur cible est-il un contrôleur de domaine promu par l'équipe IT ?",
+      "remediation": "Si non prévu : retirer les SPN ajoutés, isoler l'ordinateur cible, réinitialiser le compte utilisé et vérifier la réplication (repadmin /showrepl) et les modifications d'annuaire récentes."
+    },
+    {
+      "titre": "OMNI v6 - Pare-feu Windows désactivé en ligne de commande - T1562.004",
+      "mitre": "T1562.004",
+      "priorite": 2,
+      "flux": ["OMNI - Sysmon"],
+      "requete": "winlogbeat_winlog_event_id:1 AND winlogbeat_winlog_event_data_CommandLine:(/.*[aA][dD][vV][fF][iI][rR][eE][wW][aA][lL][lL].*[sS][tT][aA][tT][eE] +[oO][fF][fF].*/ OR /.*[oO][pP][mM][oO][dD][eE] +[dD][iI][sS][aA][bB][lL][eE].*/ OR /.*[sS][eE][tT]-[nN][eE][tT][fF][iI][rR][eE][wW][aA][lL][lL][pP][rR][oO][fF][iI][lL][eE].*[fF][aA][lL][sS][eE].*/)",
+      "regroupement": ["source"],
+      "seuil": 1,
+      "fenetre_min": 10,
+      "tous_les_min": 5,
+      "description": "netsh advfirewall … state off, netsh firewall set opmode disable ou Set-NetFirewallProfile -Enabled False : coupure du pare-feu local, souvent préalable à un mouvement latéral ou à l'exécution d'un outil distant.",
+      "a_verifier": "Processus parent et compte (Sysmon 1) ; intervention IT planifiée sur ce poste ?",
+      "remediation": "Réactiver le pare-feu (Set-NetFirewallProfile -Enabled True), rechercher les connexions entrantes depuis la coupure et l'outil qui a lancé la commande."
+    },
+    {
+      "titre": "OMNI v6 - AD Désactivations ou suppressions de comptes en masse (>=10 / compte / 15 min) - T1531",
+      "mitre": "T1531",
+      "priorite": 2,
+      "flux": ["OMNI - Windows Security"],
+      "requete": "winlogbeat_winlog_event_id:(4725 OR 4726)",
+      "regroupement": ["winlogbeat_winlog_event_data_SubjectUserName"],
+      "seuil": 10,
+      "fenetre_min": 15,
+      "tous_les_min": 5,
+      "description": "Au moins 10 comptes désactivés (4725) ou supprimés (4726) par le même compte en 15 minutes : signe d'un opérateur de rançongiciel qui verrouille les administrateurs, ou d'un script de nettoyage mal ciblé.",
+      "a_verifier": "Le compte auteur mène-t-il une campagne de nettoyage planifiée ? Quels comptes sont touchés (administrateurs, comptes de service) ?",
+      "remediation": "Si non prévu : désactiver le compte auteur, réactiver les comptes légitimes depuis un compte d'urgence, rechercher l'origine de la session (4624/4648)."
+    },
+    {
+      "titre": "OMNI v6 - Service distant de type PsExec / Impacket (cmd, __output, PSEXESVC) - T1569.002",
+      "mitre": "T1569.002",
+      "priorite": 3,
+      "flux": ["OMNI - Windows Security", "OMNI - Windows autres"],
+      "requete": "(winlogbeat_winlog_event_id:4697 OR (winlogbeat_winlog_event_id:7045 AND winlogbeat_winlog_channel:System)) AND (winlogbeat_winlog_event_data_ImagePath:(/.*%[cC][oO][mM][sS][pP][eE][cC]%.*/ OR /.*__[oO][uU][tT][pP][uU][tT].*/ OR /.*\\\\\\\\127\\.0\\.0\\.1\\\\.*/ OR /.*[pP][sS][eE][xX][eE][sS][vV][cC].*/ OR /.*[pP][oO][wW][eE][rR][sS][hH][eE][lL][lL].*-[eE][nN][cC].*/) OR winlogbeat_winlog_event_data_ServiceFileName:(/.*%[cC][oO][mM][sS][pP][eE][cC]%.*/ OR /.*__[oO][uU][tT][pP][uU][tT].*/ OR /.*[pP][sS][eE][xX][eE][sS][vV][cC].*/ OR /.*[pP][oO][wW][eE][rR][sS][hH][eE][lL][lL].*-[eE][nN][cC].*/))",
+      "regroupement": ["source"],
+      "seuil": 1,
+      "fenetre_min": 10,
+      "tous_les_min": 5,
+      "description": "Service installé dont la commande est un shell (%COMSPEC%, cmd /c), une redirection vers \\\\127.0.0.1\\ADMIN$\\__output ou le service PSEXESVC : signature des outils d'exécution à distance PsExec et Impacket (psexec, smbexec).",
+      "a_verifier": "Compte et poste à l'origine (4624 type 3 juste avant) ; outil d'administration utilisé par l'équipe IT à cette heure ?",
+      "remediation": "Si non prévu : isoler le poste source, réinitialiser le compte utilisé, supprimer le service et rechercher les autres hôtes touchés par le même compte."
+    },
+    {
+      "titre": "OMNI v6 - Téléchargement ou exécution par BITS (bitsadmin) - T1197",
+      "mitre": "T1197",
+      "priorite": 2,
+      "flux": ["OMNI - Sysmon"],
+      "requete": "winlogbeat_winlog_event_id:1 AND winlogbeat_winlog_event_data_CommandLine:(/.*[bB][iI][tT][sS][aA][dD][mM][iI][nN].*\\/[tT][rR][aA][nN][sS][fF][eE][rR].*/ OR /.*[bB][iI][tT][sS][aA][dD][mM][iI][nN].*\\/[aA][dD][dD][fF][iI][lL][eE].*/ OR /.*[bB][iI][tT][sS][aA][dD][mM][iI][nN].*\\/[sS][eE][tT][nN][oO][tT][iI][fF][yY][cC][mM][dD][lL][iI][nN][eE].*/)",
+      "regroupement": ["source"],
+      "seuil": 1,
+      "fenetre_min": 10,
+      "tous_les_min": 5,
+      "description": "bitsadmin /transfer, /addfile ou /SetNotifyCmdLine : téléchargement discret ou persistance par tâche BITS (outil détourné, absent de l'usage courant d'un poste).",
+      "a_verifier": "URL et fichier téléchargés (ligne de commande), processus parent et compte.",
+      "remediation": "Supprimer la tâche (bitsadmin /reset), analyser le fichier téléchargé (antivirus, empreinte), rechercher le même domaine sur les autres postes."
+    }
+  ]
+}

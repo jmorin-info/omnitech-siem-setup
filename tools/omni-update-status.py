@@ -4,7 +4,7 @@
 Couches : code du dépôt, paquets OS et sécurité, pile Graylog/OpenSearch/MongoDB,
 dépendances Python des venvs, contenus de détection et intégrations, pré-requis
 (santé, disque, sauvegardes). N'installe, ne télécharge et ne redémarre rien.
-Schéma JSON : docs/UPDATES.md, section « Point d'entrée unique ».
+Schéma JSON : docs/updating.md, section « Point d'entrée unique ».
 """
 from __future__ import annotations
 

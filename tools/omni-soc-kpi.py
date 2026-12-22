@@ -234,7 +234,22 @@ def _tz(name):
 
 
 # ----------------------------------------------------------------- métadonnées Graylog
-def load_graylog_meta(graylog_get=None, definitions=None, streams=None, warnings=None):
+def _streams_cache_read(path):
+    data = _read_json(path, None) if path else None
+    return list(data.get("streams") or []) if isinstance(data, dict) else None
+def _streams_cache_write(path, streams):
+    """Mémorise {id, titre} des flux (écriture atomique) : sert quand l'API Graylog ne répond plus."""
+    if not path:
+        return
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"streams": [{"id": s.get("id"), "title": s.get("title")} for s in streams if s.get("id")]}, fh, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+def load_graylog_meta(graylog_get=None, definitions=None, streams=None, warnings=None, streams_cache=None):
     """Définitions d'événements et streams : API (GET) ou exports JSON déjà chargés."""
     warnings = warnings if warnings is not None else []
     meta = {"definitions": None, "streams": None, "source": "indisponible"}
@@ -260,8 +275,11 @@ def load_graylog_meta(graylog_get=None, definitions=None, streams=None, warnings
     elif graylog_get is not None and meta["source"] == "api":
         try:
             meta["streams"] = list((graylog_get("/streams") or {}).get("streams") or [])
+            _streams_cache_write(streams_cache, meta["streams"])
         except Exception as exc:
             warnings.append(f"API Graylog indisponible pour les streams ({type(exc).__name__})")
+    if meta["streams"] is None and streams_cache:
+        meta["streams"] = _streams_cache_read(streams_cache)      # derniers noms connus (21/12/2026)
     return meta
 
 
@@ -682,12 +700,12 @@ def compute_coverage(meta, mitre_csv, alerts, observed):
 def compute(search, graylog_get=None, days=None, since=None, until=None, now=None,
             log_index=DEFAULT_LOG_INDEX, cases_file=DEFAULT_CASES_FILE, admin_dir=DEFAULT_ADMIN_DIR,
             mitre_csv=DEFAULT_MITRE_CSV, tz=DEFAULT_TZ, auto_actor_regex=DEFAULT_AUTO_ACTOR,
-            definitions=None, streams=None, max_docs=500000):
+            definitions=None, streams=None, max_docs=500000, streams_cache=None):
     """Calcule tous les indicateurs. `search(index, body) -> dict` (réponse _search OpenSearch) ;
-    `graylog_get(path) -> dict` (GET API Graylog) facultatif."""
+    `graylog_get(path) -> dict` (GET API Graylog) facultatif ; `streams_cache` : fichier des derniers noms de flux connus."""
     win = make_window(days, since, until, now)
     warnings = []
-    meta = load_graylog_meta(graylog_get, definitions, streams, warnings)
+    meta = load_graylog_meta(graylog_get, definitions, streams, warnings, streams_cache)
     tzinfo = _tz(tz)
     auto_re = re.compile(auto_actor_regex or r"^\b$", re.I)
     alerts, observed = compute_alerts(search, win, meta)
