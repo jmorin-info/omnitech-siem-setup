@@ -109,12 +109,15 @@ def read_simple_env(text, keys):
         if key not in keys:
             continue
         raw = raw.strip()
+        literal = raw[:1] == "'"
         if raw[:1] in {'"', "'"}:
             quote = raw[0]
             end = raw.find(quote, 1)
             value = raw[1:end] if end > 0 else raw[1:]
         else:
             value = raw.split("#", 1)[0].strip()
-        if "$" not in value and "`" not in value:
+        # 22/12/2026 : entre guillemets simples le shell ne developpe rien ($ et ` sont litteraux) ;
+        # seules les valeurs nues ou entre guillemets doubles sont ecartees.
+        if literal or ("$" not in value and "`" not in value):
             values[key] = value
     return values
