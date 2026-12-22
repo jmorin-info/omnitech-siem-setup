@@ -21,139 +21,275 @@ install -d /usr/local/sbin
 cat > /usr/local/sbin/omni-soar <<'OMNISBIN'
 #!/usr/bin/env python3
 # =============================================================================
-# omni-soar - Service SOAR-light : recoit les webhooks Graylog (alertes VPN /
-# spraying), extrait l'IP attaquante et la publie dans une blocklist que le
-# FortiGate lit en "Threat Feed" (External Connector IP Address).
+# omni-soar - Service SOAR-light OMNITECH (v2, 11/11/2026, go jmorin)
+#   Graylog (notification HTTP "OMNI - SOAR auto-block") -> POST 127.0.0.1:8088/block
+#   -> garde-fous -> /var/lib/omni-soar/blocklist.json {ip: expiration}
+#   -> /var/www/siem-kit/soar/blocklist.txt (lu par les FortiGate BX + IV,
+#      connecteur "OMNI_SOAR_Blocklist", refus en local-in et en entree WAN)
 #
-# Architecture (decouplee, sans credential sur le firewall) :
-#   Graylog HTTP notification -> POST http://127.0.0.1:8088/block
-#     -> securites (jamais RFC1918, jamais whitelist, seuil de hits, cap, TTL)
-#     -> etat /var/lib/omni-soar/blocklist.json {ip: expiry_epoch}
-#     -> rend /var/www/siem-kit/soar/blocklist.txt (servi par nginx)
-#     -> GELF (event_source=siem_soar) -> alerte "SOAR : IP bloquee"
-#   FortiGate poll l'URL et applique une policy deny en entree WAN.
-# Expiration : omni-soar-expire (timer). Config : 00-vars.env (SOAR_*).
+# Garde-fous v2 (cause : des IP fixes de domicile de collaborateurs se faisaient bloquer) :
+#   - jamais d'IP non publique ;
+#   - jamais une IP de la liste d'exclusion : authentification reussie < 90 j (VPN IPsec/SSL,
+#     activite M365), sites, partenaires IPsec, Microsoft EOP, liste fixe
+#     (/etc/omni-soar/exclusions-statiques.txt, CIDR acceptes) ; voir omni-soar-exclusions ;
+#   - seuil d'occurrences : SOAR_MIN_HITS (5), SOAR_MIN_HITS_PAYS_NORMAL (10) pour une IP d'un
+#     pays habituel (FR et voisins) : jamais de blocage sur un echec isole ;
+#   - duree limitee (SOAR_TTL_HOURS, 24 h) + plafond (SOAR_MAX) ; expiration : omni-soar-expire ;
+#   - chaque decision est journalisee (GELF event_source=siem_soar + /var/log/omni-soar/decisions.log) ;
+#   - detection en observation : SOAR_DETECTIONS_SIMULATION (soar.env) -> "simulation", aucun blocage.
+# Deblocage : omni-soar-debloquer <ip> [--exclure "motif"]
 # =============================================================================
 import ipaddress, json, os, re, time, urllib.request
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-ENVFILE   = "/opt/omni-siem/repository/00-vars.env"
-STATE     = "/var/lib/omni-soar/blocklist.json"
-FEED      = "/var/www/siem-kit/soar/blocklist.txt"
-GELF_URL  = "http://127.0.0.1:12201/gelf"
-LISTEN    = ("127.0.0.1", 8088)
+ENVFILE  = "/opt/omni-siem/repository/00-vars.env"
+SOARENV  = "/etc/omni-soar/soar.env"
+STATE    = "/var/lib/omni-soar/blocklist.json"
+META     = "/var/lib/omni-soar/blocklist-meta.json"
+EXCL_DYN = "/var/lib/omni-soar/exclusions.json"
+EXCL_FIX = "/etc/omni-soar/exclusions-statiques.txt"
+FEED     = "/var/www/siem-kit/soar/blocklist.txt"
+DECISIONS = "/var/log/omni-soar/decisions.log"
+GELF_URL = "http://127.0.0.1:12201/gelf"
+LISTEN   = ("127.0.0.1", 8088)
+PAYS_NORMAUX_DEFAUT = "FR,BE,CH,LU,MC,ES,PT,IT,DE,GB,NL,IE,AT"
 
 def env():
     e = {}
-    try:
-        for line in open(ENVFILE):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: e[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
+    for f in (ENVFILE, SOARENV):
+        try:
+            for line in open(f):
+                m = re.match(r"\s*([A-Z_]+)=(.*)", line)
+                if m: e[m.group(1)] = m.group(2).strip().strip("'").strip('"')
+        except OSError: pass
     return e
 
-def gelf(action, ip, msg):
+def gelf(action, ip, msg, **extra):
     try:
-        data = json.dumps({"version":"1.1","host":"bx-it-graylog-vm",
-            "short_message": f"SOAR {action}: {ip} ({msg})",
-            "_event_source":"siem_soar","_event_action":action,"_soar_ip":ip}).encode()
-        urllib.request.urlopen(urllib.request.Request(GELF_URL, data=data,
-            headers={"Content-Type":"application/json"}), timeout=8)
+        d = {"version": "1.1", "host": "bx-it-graylog-vm", "short_message": f"SOAR {action}: {ip} ({msg})",
+             "_event_source": "siem_soar", "_event_action": action, "_soar_ip": ip}
+        for k, v in extra.items(): d["_soar_" + k] = v
+        urllib.request.urlopen(urllib.request.Request(GELF_URL, data=json.dumps(d).encode(),
+            headers={"Content-Type": "application/json"}), timeout=8)
     except Exception: pass
 
-def load():
-    try: return json.load(open(STATE))
-    except Exception: return {}
-def save(d):
-    # ecriture ATOMIQUE (tmp + replace) : un crash en cours d'ecriture ne corrompt
-    # plus blocklist.json -> on ne perd pas tous les blocages actifs.
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as f: json.dump(d, f)
-    os.replace(tmp, STATE)
+def journal(action, ip, **kw):
+    try:
+        os.makedirs(os.path.dirname(DECISIONS), exist_ok=True)
+        with open(DECISIONS, "a") as f:
+            f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "action": action, "ip": ip, **kw}, ensure_ascii=False) + "\n")
+    except Exception: pass
 
+def load(p=STATE):
+    """Lecture tolerante : exclusions dynamiques seulement (lecture seule, jamais reecrites ici)."""
+    try: return json.load(open(p))
+    except Exception: return {}
+# --- BEGIN blocklist-lock (22/12/2026, revue point 9 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer ; test_soar_blocklist_lock.py) ---
+# Un seul verrou (flock) et une seule ecriture atomique pour tous les ecrivains de la liste de blocage et du fichier publie.
+import fcntl, tempfile
+LOCK = "/var/lib/omni-soar/blocklist.lock"
+class EtatIllisible(Exception): pass
+class VerrouIndisponible(Exception): pass
+class verrou:
+    def __init__(self, delai=30): self.delai = delai; self.fd = None
+    def __enter__(self):
+        os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+        self.fd = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+        fin = time.monotonic() + self.delai
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB); return self
+            except OSError:
+                if time.monotonic() >= fin:
+                    os.close(self.fd); self.fd = None; raise VerrouIndisponible(LOCK)
+                time.sleep(0.05)
+    def __exit__(self, *a):
+        try: fcntl.flock(self.fd, fcntl.LOCK_UN)
+        finally: os.close(self.fd)
+def lire_etat(p):
+    """Absent = liste vide (cas normal). Illisible, vide ou pas un objet JSON = EtatIllisible : jamais {} a la place."""
+    try:
+        with open(p) as f: brut = f.read()
+    except FileNotFoundError: return {}
+    except OSError as e: raise EtatIllisible(f"{p} : {e}")
+    try: d = json.loads(brut)
+    except ValueError as e: raise EtatIllisible(f"{p} : {e}")
+    if not isinstance(d, dict): raise EtatIllisible(f"{p} : objet JSON attendu")
+    return d
+def lire_meta(p):
+    """Metadonnees (informatives) : un fichier illisible est mis de cote en .corrupt-<heure>, jamais ecrase."""
+    try: return lire_etat(p)
+    except EtatIllisible:
+        try: os.replace(p, p + ".corrupt-" + time.strftime("%Y%m%d-%H%M%S"))
+        except OSError: pass
+        return {}
+def ecrire_atomique(p, texte, mode=0o644):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix="." + os.path.basename(p) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(texte); f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp, mode); os.replace(tmp, p)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+# --- END blocklist-lock ---
+def save(d, p=STATE):
+    ecrire_atomique(p, json.dumps(d))
 def render(d):
     now = time.time()
-    lines = ["# OMNITECH SIEM SOAR blocklist - auto-genere - ne pas editer"]
-    for ip, exp in sorted(d.items()):
-        if exp > now:
-            lines.append(ip)
-    tmp = FEED + ".tmp"
-    open(tmp,"w").write("\n".join(lines) + "\n")
-    os.replace(tmp, FEED)
-
-# CGNAT RFC6598 (100.64.0.0/10) : espace partage operateur (4G/5G, CGNAT fibre). ipaddress ne le
-# classe PAS is_private -> is_public renverrait True et un teleworker derriere NAT operateur pourrait
-# etre auto-bloque au FortiGate. Le pipeline l'exclut deja (12-graylog-pipelines.sh:782) ; on aligne
-# le SOAR sur la meme protection (audit RC-N4). Fail-safe : n'empeche qu'un blocage, n'en cause jamais.
-_CGNAT = ipaddress.ip_network("100.64.0.0/10")
-
+    lines = ["# OMNITECH SIEM SOAR blocklist - auto-genere - ne pas editer"] + [ip for ip, exp in sorted(d.items()) if exp > now]
+    ecrire_atomique(FEED, "\n".join(lines) + "\n")
 def is_public(ip):
     try:
         a = ipaddress.ip_address(ip)
-        if a in _CGNAT:
-            return False
-        return not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_reserved)
+        return a.version == 4 and a.is_global
     except ValueError:
         return False
 
-def extract_ips(payload):
-    """Recupere les IP candidates depuis le backlog + l'event de l'alerte Graylog.
-    Robuste aux differentes structures du backlog (champs au niveau item, sous
-    'fields', ou sous 'message' selon la serialisation MessageSummary)."""
-    c = Counter()
-    def scan(d):
-        if isinstance(d, dict):
-            for key in ("remip", "src_ip", "srcip"):
-                v = d.get(key)
-                if v not in (None, "", "-"):
-                    c[str(v)] += 1
+def exclusions():
+    """Renvoie (dict ip->motif, liste (reseau, motif)). Lus a chaque alerte (fichiers petits)."""
+    ips, nets = {}, []
+    dyn = load(EXCL_DYN)
+    for ip, motif in (dyn.get("ips") or {}).items(): ips[ip] = motif
+    try:
+        for line in open(EXCL_FIX):
+            line = line.split("#", 1)
+            val = line[0].strip(); motif = (line[1].strip() if len(line) > 1 else "liste fixe")
+            if not val: continue
+            try:
+                n = ipaddress.ip_network(val, strict=False)
+                if n.num_addresses == 1: ips[str(n.network_address)] = "fixe : " + motif
+                else: nets.append((n, "fixe : " + motif))
+            except ValueError: pass
+    except OSError: pass
+    return ips, nets
+
+def motif_exclusion(ip, ips, nets, wl):
+    if ip in wl: return "SOAR_WHITELIST"
+    if ip in ips: return ips[ip]
+    a = ipaddress.ip_address(ip)
+    for n, m in nets:
+        if a in n: return m
+    return None
+
+AGG = re.compile(r"\b[a-z_]+\([^)]*\)\s*=\s*(\d+(?:\.\d+)?)")
+
+def extract(payload):
+    """IP candidates + nombre d'occurrences + pays.
+    12/11/2026 : l'occurrence vient de la valeur d'agregation Graylog (message de l'evenement,
+    ex. '... : 79.124.58.82 - count()=503.0') quand l'evenement est groupe sur UNE IP. Avant, chaque
+    message du backlog etait compte 2 fois (champs + message) + evenement + key_tuple, soit toujours
+    22 avec un backlog de 10. Sans agregation : nombre de messages du backlog contenant l'IP (1 par message)."""
+    c, pays = Counter(), {}
+    def scan(d, vus):
+        if not isinstance(d, dict): return
+        for key in ("remip", "src_ip", "srcip"):
+            v = d.get(key)
+            if v not in (None, "", "-"):
+                v = str(v)
+                if v not in vus: vus.add(v); c[v] += 1
+                cc = d.get(key + "_country_code") or d.get("src_country")
+                if cc: pays[v] = str(cc).upper()
     for m in (payload.get("backlog") or []):
         if isinstance(m, dict):
-            scan(m)
-            scan(m.get("fields"))
-            scan(m.get("message"))
+            vus = set(); scan(m, vus); scan(m.get("fields"), vus); scan(m.get("message"), vus)
     ev = payload.get("event") or {}
-    scan(ev.get("fields"))
-    for v in (ev.get("key_tuple") or []):
-        if isinstance(v, str):
-            c[v] += 1
-    return c
+    scan(ev.get("fields"), set(c))                      # pays seulement si l'IP est deja comptee
+    cles = [v for v in (ev.get("key_tuple") or []) if isinstance(v, str) and is_public(v)]
+    agg = AGG.search(str(ev.get("message") or ""))
+    if agg and len(cles) == 1:
+        c[cles[0]] = int(float(agg.group(1)))
+    else:
+        for v in cles: c[v] = max(c[v], 1)
+    return c, pays
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def reply(self, o, code=200):
+        self.send_response(code); self.end_headers(); self.wfile.write(json.dumps(o, ensure_ascii=False).encode())
     def do_POST(self):
         try:
             n = int(self.headers.get("Content-Length", 0))
             payload = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
-            self.send_response(400); self.end_headers(); return
+            return self.reply({"error": "json"}, 400)
         e = env()
-        ttl   = int(e.get("SOAR_TTL_HOURS","24")) * 3600
-        cap   = int(e.get("SOAR_MAX","500"))
-        minh  = int(e.get("SOAR_MIN_HITS","5"))
-        wl    = {x.strip() for x in e.get("SOAR_WHITELIST","").split(",") if x.strip()}
-        d = load(); now = time.time(); blocked = []
-        for ip, hits in extract_ips(payload).most_common():
-            if hits < minh:           continue
-            if not is_public(ip):     continue          # jamais d'IP interne
-            if ip in wl:              continue          # jamais la whitelist
-            if ip in d and d[ip] > now:
-                d[ip] = now + ttl                       # prolonge
-                continue
-            if len([1 for x,exp in d.items() if exp>now]) >= cap:
-                gelf("cap_atteint", ip, "blocklist pleine"); break
-            d[ip] = now + ttl
-            blocked.append(ip)
-            gelf("ip_bloquee", ip, f"{hits} hits, TTL {ttl//3600}h")
-        # purge expirees + rendu
-        d = {ip:exp for ip,exp in d.items() if exp > now}
-        save(d); render(d)
-        self.send_response(200); self.end_headers()
-        self.wfile.write(json.dumps({"blocked": blocked, "active": len(d)}).encode())
+        ttl = int(e.get("SOAR_TTL_HOURS", "24")) * 3600
+        cap = int(e.get("SOAR_MAX", "500"))
+        minh = int(e.get("SOAR_MIN_HITS", "5"))
+        minh_n = int(e.get("SOAR_MIN_HITS_PAYS_NORMAL", "10"))
+        normaux = {x.strip().upper() for x in e.get("SOAR_PAYS_NORMAUX", PAYS_NORMAUX_DEFAUT).split(",") if x.strip()}
+        actif = e.get("SOAR_MODE", "actif").lower() != "simulation"
+        wl = {x.strip() for x in e.get("SOAR_WHITELIST", "").split(",") if x.strip()}
+        ips_ex, nets_ex = exclusions()
+        detection = str(payload.get("event_definition_title") or (payload.get("event") or {}).get("message") or "?")[:120]
+        # 12/11/2026 : detections en observation (SOAR_DETECTIONS_SIMULATION = extraits de titre, separes par
+        # des virgules) : journalisees en "simulation", jamais bloquees, meme si SOAR_MODE=actif.
+        simu = [x.strip().lower() for x in e.get("SOAR_DETECTIONS_SIMULATION", "").split(",") if x.strip()]
+        if actif and any(x in detection.lower() for x in simu):
+            actif = False
 
+        def sous_verrou():
+            # --- blocage MANUEL (action analyste) : refuse aussi les IP exclues sauf force ---
+            if payload.get("manual") and payload.get("ip"):
+                ip = str(payload["ip"]).strip(); by = str(payload.get("by", "manuel"))[:60]
+                if not is_public(ip): return self.reply({"ok": False, "error": "IP non publique - refuse"})
+                m = motif_exclusion(ip, ips_ex, nets_ex, wl)
+                if m and not payload.get("force"): return self.reply({"ok": False, "error": f"IP exclue ({m}) - refuse (force=true pour passer outre)"})
+                d = lire_etat(STATE); now = time.time(); d[ip] = now + ttl
+                d = {i: x for i, x in d.items() if x > now}; save(d); render(d)
+                meta = lire_meta(META); meta[ip] = {"detection": f"manuel ({by})", "hits": 0, "debut": now}; save(meta, META)
+                gelf("ip_bloquee_manuel", ip, f"par {by}, TTL {ttl//3600}h", detection="manuel", par=by)
+                journal("ip_bloquee_manuel", ip, par=by, ttl_h=ttl // 3600)
+                return self.reply({"ok": True, "blocked": ip, "active": len(d), "ttl_h": ttl // 3600})
+
+            d = lire_etat(STATE); meta = lire_meta(META); now = time.time(); blocked, ignores = [], []
+            cand, pays = extract(payload)
+            for ip, hits in cand.most_common():
+                if not is_public(ip): continue
+                cc = pays.get(ip, "")
+                m = motif_exclusion(ip, ips_ex, nets_ex, wl)
+                if m:
+                    ignores.append(ip); gelf("ip_exclue", ip, m, detection=detection, hits=hits, pays=cc, motif=m)
+                    journal("ip_exclue", ip, detection=detection, hits=hits, pays=cc, motif=m); continue
+                seuil = minh_n if (cc in normaux) else minh
+                if hits < seuil:
+                    journal("sous_seuil", ip, detection=detection, hits=hits, seuil=seuil, pays=cc); continue
+                if ip in d and d[ip] > now:
+                    d[ip] = now + ttl; continue                      # prolonge
+                if len([1 for x, exp in d.items() if exp > now]) >= cap:
+                    gelf("cap_atteint", ip, "blocklist pleine"); journal("cap_atteint", ip); break
+                if not actif:
+                    gelf("simulation", ip, f"aurait ete bloquee ({hits} hits)", detection=detection, hits=hits, pays=cc)
+                    journal("simulation", ip, detection=detection, hits=hits, pays=cc); continue
+                d[ip] = now + ttl; blocked.append(ip)
+                meta[ip] = {"detection": detection, "hits": hits, "pays": cc, "debut": now}
+                gelf("ip_bloquee", ip, f"{hits} hits, TTL {ttl//3600}h, {detection}", detection=detection, hits=hits, pays=cc, ttl_h=ttl // 3600)
+                journal("ip_bloquee", ip, detection=detection, hits=hits, pays=cc, ttl_h=ttl // 3600)
+            d = {ip: x for ip, x in d.items() if x > now}
+            meta = {ip: v for ip, v in meta.items() if ip in d}
+            save(d); save(meta, META); render(d)
+            return self.reply({"blocked": blocked, "excluded": ignores, "active": len(d), "mode": "actif" if actif else "simulation"})
+        try:
+            with verrou(20):
+                return sous_verrou()
+        except VerrouIndisponible:
+            return self.reply({"ok": False, "error": "verrou de la liste indisponible - reessayer"}, 503)
+        except EtatIllisible as ex:
+            journal("etat_illisible", "-", detail=str(ex)[:200]); gelf("etat_illisible", "-", "liste de blocage illisible, aucune ecriture")
+            return self.reply({"ok": False, "error": "liste de blocage illisible - aucune ecriture"}, 500)
+
+def publier_au_demarrage():
+    """Re-publie le fichier servi a partir de l'etat ; etat illisible ou verrou pris : on ne publie rien (liste servie conservee)."""
+    try:
+        with verrou(20): render(lire_etat(STATE))
+    except (EtatIllisible, VerrouIndisponible, OSError) as ex:
+        journal("demarrage_sans_publication", "-", detail=str(ex)[:200])
 if __name__ == "__main__":
-    render(load())  # regenere le feed au demarrage
+    os.makedirs("/var/lib/omni-soar", exist_ok=True)
+    publier_au_demarrage()
     HTTPServer(LISTEN, Handler).serve_forever()
 OMNISBIN
 chmod 755 /usr/local/sbin/omni-soar
