@@ -2188,10 +2188,13 @@ class Handler(BaseHTTPRequestHandler):
         d = {k:v for k,v in d.items() if not (k.startswith("dedup:") and now - v > _ddl)}
         # purge des compteurs de velocite (vel:<entite>) dont AUCUNE entree n'est dans la
         # fenetre 7j -> evite la croissance non bornee de state.json (1 cle par entite vue).
+        # 22/12/2026 (revue de code, constat 1) : >= 2 comme velocity(), qui ecrit 3 valeurs
+        # (titre, heure, tactique) ; avec == 2 tous les compteurs etaient effaces a chaque alerte
+        # et la kill-chain ne se declenchait jamais.
         _velmax = 7 * 86400
         d = {k: v for k, v in d.items() if not (
             k.startswith("vel:") and isinstance(v, list)
-            and not any(isinstance(x, (list, tuple)) and len(x) == 2
+            and not any(isinstance(x, (list, tuple)) and len(x) >= 2
                         and (now - (x[1] or 0)) < _velmax for x in v))}
         d = {k: v for k, v in d.items() if not (k.startswith("burst:") and isinstance(v, list)
              and not any(isinstance(x, (int, float)) and now - x < 3600 for x in v))}
