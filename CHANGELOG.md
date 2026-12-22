@@ -16,6 +16,7 @@ Third review pass (21 December 2026): the DLP signal sheet no longer fails (the 
 
 DLP named look-ups (22 December 2026): a reason is required for every look-up, including a page, a filter, a tab or a signal sheet opened from a result; the console no longer keeps the reason for five minutes and the API ignores `X-DLP-Reuse`. Service worker `soc-v26-2026122201`.
 Collection health robot (22 December 2026): the hourly last-seen query no longer reads the first-seen date of every host (only for silent hosts, in a second small query), uses a day-rounded window so the shard request cache serves older indices, waits up to 180 s (`COLLECT_ES_TIMEOUT`) and retries once; it had exceeded its 60 s limit during search-engine memory pauses.
+SOAR blocklist safety (22 December 2026, code review item 9): the service, the hourly expiry and the unblock tool now share one `flock` lock (`/var/lib/omni-soar/blocklist.lock`) and one atomic write (temporary file, fsync, rename) for the state and the published feed; an unreadable, empty or non-object `blocklist.json` is refused instead of being read as an empty list, so it can no longer empty the published blocklist (service: HTTP 500 and a journal line; expiry and unblock tool: non-zero exit, nothing written); a corrupt metadata file is set aside as `.corrupt-<time>`; the installer copy of `omni-soar-expire` in `36-soar.sh` carries the same version.
 Seven work streams delivered together: platform, detections, dashboards, SOC console, response and interactions,
 compatibility, and repository with documentation.
 
