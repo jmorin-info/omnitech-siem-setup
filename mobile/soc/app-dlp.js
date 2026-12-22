@@ -275,6 +275,16 @@
   }
   /* histogramme vertical : une colonne par jour, hauteur relative, valeur exacte dans l'info-bulle */
   function histogram(days) {
+    /* 22/12/2026 (lot G) : affichage épuré = graphique SVG commun (app-charts.js), valeur exacte au survol et au clavier ; le classique garde les colonnes HTML */
+    if (window.socChart && window.socChart.enabled()) {
+      var chart = el("div", "dlp-hist dlp-hist--chart");
+      window.socChart.columns(chart, {
+        height: 168, unit: T("signal(aux)", "signal(s)"), aria: T("Signaux par jour", "Signals per day"),
+        emptyTitle: T("Rien à afficher sur la période.", "Nothing to show for the period."),
+        cols: days.map(function (d) { return { label: d.day.slice(8, 10) + "/" + d.day.slice(5, 7), title: d.day, v: d.n }; })
+      });
+      return chart;
+    }
     var box = el("div", "dlp-hist"), cols = el("div", "dlp-cols"), max = 1;
     days.forEach(function (d) { if (d.n > max) max = d.n; });
     days.forEach(function (d) {
