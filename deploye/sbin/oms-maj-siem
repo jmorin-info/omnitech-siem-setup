@@ -175,6 +175,24 @@ controle_ressources(){ # $1 = dossier de la sauvegarde (non encore cree). Une li
 }
 # Les paquets de la pile sont degeles le temps de l'operation : quoi qu'il arrive (erreur, signal), ils sont regeles.
 regeler(){ apt-mark hold $PILE_HOLD >/dev/null 2>&1; }
+# Services de la pile dans l'ordre de demarrage. ARRETES = ceux qui etaient actifs avant l'arret fait par ce script ;
+# il est pose AVANT l'arret et vide des que la relance normale (ou le redemarrage prevu de la machine) a pris le relais.
+# Tant qu'il n'est pas vide, une sortie anormale (signal, erreur, delai) relance ces services.
+SERVICES_PILE="mongod opensearch graylog-server logstash"
+ARRETES=""
+a_la_sortie(){ # piege EXIT : re-gel des paquets, puis relance des services arretes si on sort avant la relance normale
+  local rc=$? u ko=""
+  trap '' INT TERM HUP   # un second signal ne doit pas interrompre la relance
+  regeler
+  [ -n "$ARRETES" ] || return 0
+  log "ATTENTION : sortie anormale (code $rc) apres l'arret des services ; relance :$ARRETES"
+  for u in $ARRETES; do
+    if systemctl start "$u" >> "$JOURNAL" 2>&1; then log "  $u relance"; else log "  ECHEC de la relance de $u"; ko="$ko $u"; fi
+  done
+  ARRETES=""
+  log "RESULTAT : A VERIFIER (mise a jour interrompue${ko:+, relance en echec :$ko})"
+  envoyer_mail "Mise a jour hebdomadaire A VERIFIER"
+}
 : > "$RAPPORT"
 exec 9>"${OMS_MAJ_LOCK:-/run/oms-maj-siem.lock}"; flock -n 9 || { echo "deja en cours"; exit 0; }
 
@@ -202,7 +220,7 @@ printf '%s\n' "$RES" | tee -a "$JOURNAL" >> "$RAPPORT"
 if [ "$PRE" = 0 ]; then log "RESULTAT : ANNULE (prealables)"; [ "$MODE" = --simuler ] || envoyer_mail "Mise a jour hebdomadaire ANNULEE"; exit 1; fi
 
 # ---------------- 2. inventaire ----------------
-trap 'regeler' EXIT
+trap 'a_la_sortie' EXIT
 trap 'exit 130' INT TERM HUP
 apt-mark unhold $PILE_HOLD >/dev/null 2>&1
 ATTENTE=$(apt-get -s -o Dpkg::Options::=--force-confold dist-upgrade 2>/dev/null | awk '/^Inst /{print $2" "$4}' | tr -d '(' )
@@ -226,6 +244,10 @@ ls -1dt "$DATA"/backups/maj-* 2>/dev/null | tail -n +5 | xargs -r rm -rf   # gar
 
 # ---------------- 4. mise a jour ----------------
 if [ "$NB" -gt 0 ]; then
+  for u in $SERVICES_PILE; do   # uniquement ceux qui existent sur ce site et qui sont actifs
+    [ -n "$(systemctl list-unit-files "$u.service" --no-legend 2>/dev/null)" ] && [ "$(systemctl is-active "$u" 2>/dev/null)" = active ] && ARRETES="$ARRETES $u"
+  done
+  log "Services actifs avant l'arret (relances si le script est interrompu) :${ARRETES:- aucun}"
   systemctl stop graylog-server logstash
   APT_OK=1
   if apt-get -y -q -o Dpkg::Options::=--force-confold dist-upgrade >> "$JOURNAL" 2>&1; then log "Mise a jour apt OK"; else log "ECHEC apt (voir $JOURNAL)"; APT_OK=0; fi
@@ -245,9 +267,11 @@ done
 if [ -f /var/run/reboot-required ]; then
   log "Redemarrage necessaire ($(cat /var/run/reboot-required.pkgs 2>/dev/null | tr '\n' ' ')) : reboot dans 1 min, controle au demarrage"
   cp "$RAPPORT" "$ETAT/reboot-en-attente"   # recopie pour inclure la ligne ci-dessus
+  ARRETES=""   # le redemarrage prevu de la machine relance tout : pas de relance par le piege
   systemd-run --on-active=60 --unit=oms-maj-siem-reboot /bin/systemctl reboot
   exit 0
 fi
-systemctl start mongod opensearch graylog-server logstash
+systemctl start $SERVICES_PILE
+ARRETES=""   # relance normale faite : le piege de sortie n'a plus rien a relancer
 if controle_final; then log "RESULTAT : OK"; envoyer_mail "Mise a jour hebdomadaire OK"
 else log "RESULTAT : A VERIFIER"; envoyer_mail "Mise a jour hebdomadaire A VERIFIER"; fi

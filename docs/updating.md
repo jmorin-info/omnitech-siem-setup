@@ -228,6 +228,10 @@ Graylog then `mongod`; Logstash alone.
   `/var/run/reboot-required` exists. If a check or the backup fails, nothing is installed and there is no reboot.
   `--simuler` (or `--plan`) shows what would be installed and runs the resource checks (it runs `apt-get update`). After a reboot it triggered,
   `oms-maj-siem-postboot.service` runs the final check and mails the report. Log: `/var/log/oms-maj-siem.log`.
+  If the run is cut short after it stopped Graylog and Logstash (signal, unit timeout, error), its exit trap holds the
+  packages again, starts again, in order, the stack services that existed and were active before (`mongod`, `opensearch`,
+  `graylog-server`, `logstash`), logs it and sends the usual "A VERIFIER" mail. Nothing is started when the run stopped
+  nothing (`--simuler`, `--apres-boot`, refused argument, failed check or backup) or when it ends with its planned reboot.
 - A missed Sunday run is not caught up. `omni-update-status.py --layer os` flags a last real run older than 8 days.
 
 ### Version and status reporting
