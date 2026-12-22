@@ -763,7 +763,7 @@
     (p.per_day || []).forEach(function (x) { if (x && x.day && (first === null || x.day < first)) first = x.day; });
     if (!window.socTrend || !window.socTrend.covers(first, d.days)) {
       Object.keys(s).forEach(function (k) { s[k].textContent = ""; });
-      if (s.signals && window.socTrend) s.signals.appendChild(el("span", "dlp-trend dlp-trend--flat", window.socTrend.note()));
+      if (s.signals && window.socTrend) s.signals.appendChild(el("span", "dlp-trend dlp-trend--flat dlp-trend--none", window.socTrend.note()));
       return;
     }
     function put(key, cur, prior, upBad) {

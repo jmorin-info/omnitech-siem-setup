@@ -178,3 +178,6 @@ html:not([data-ui="classic"]) #p-dlp .dlp-form--row .ui-btn { justify-self: star
   html:not([data-ui="classic"]) .dlp-lines-table .dlp-c-sev { width: auto; }
   html:not([data-ui="classic"]) #p-dlp .dlp-form--row { grid-template-columns: minmax(0, 1fr); }
 }
+/* intégration (22/12/2026) : « pas de période de comparaison » peut passer à la ligne dans une colonne étroite */
+html:not([data-ui="classic"]) .dlp-trend--none { white-space: normal; font-weight: var(--fw-regular); }
+html:not([data-ui="classic"]) .dlp-stat .dlp-trendslot:has(.dlp-trend--none) { display: block; }

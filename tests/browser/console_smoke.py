@@ -299,6 +299,11 @@ with sync_playwright() as p:
    page.locator('#detFeed .inc').first.click();page.wait_for_selector('.ui-drawer')
    assert 'sample message' in page.locator('.ui-drawer').inner_text()
    page.keyboard.press('Escape')
+   if page.viewport_size['width']<=640:
+      # phone: the display switch, period, reset and CSV sit behind "More filters" (integration, 22/12/2026)
+      assert page.locator('#detGroup').is_hidden() and page.locator('#fWin').is_hidden()
+      page.locator('#detMoreBtn').click();page.wait_for_timeout(150)
+      assert page.locator('#detGroup').is_visible() and page.locator('#fWin').is_visible()
    page.locator('#detGroup button[data-g="0"]').click();page.wait_for_timeout(250)
    assert det_groups[-1]=='0', det_groups
    page.locator('#detGroup button[data-g="1"]').click();page.wait_for_timeout(250)
