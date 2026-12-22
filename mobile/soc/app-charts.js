@@ -211,6 +211,33 @@
       band.setAttribute("x", r1(pad.l + slotW * i)); band.setAttribute("visibility", on ? "visible" : "hidden");
     } };
   }
+  /* ---------- barres classées (répartitions) : une ligne par valeur, piste fine, nombre abrégé ----------
+   * La largeur est une géométrie SVG (attribut), jamais un style : le résultat survit à une sérialisation HTML (tiroir commun)
+   * et respecte la CSP. items : [{ label, v, tone? }] ; tone : base (défaut), ok, bad, warn, crit, med, info. */
+  function bars(host, o) {
+    if (!host || !o) return null;
+    var items = (o.items || []).map(function (x) { return { label: x && x.label != null ? String(x.label) : "", v: clean(x && x.v), tone: (x && x.tone) || "" }; });
+    host.textContent = "";
+    if (host.className.indexOf("sc-bars") < 0) host.className = (host.className ? host.className + " " : "") + "sc-bars";
+    host.setAttribute("role", "list");
+    if (o.aria) host.setAttribute("aria-label", o.aria);
+    if (!items.length) { host.removeAttribute("role"); emptyState(host, o); return host; }
+    var max = Math.max.apply(null, items.map(function (x) { return x.v; }));
+    if (!(max > 0)) max = 1;
+    items.forEach(function (x) {
+      var full = x.label + " : " + exact(x.v) + (o.unit ? " " + o.unit : "");
+      var row = el("div", "sc-brow"); row.setAttribute("role", "listitem"); row.title = full;
+      row.appendChild(el("span", "sc-blab", x.label));
+      var svg = sv("svg", { viewBox: "0 0 100 6", preserveAspectRatio: "none", focusable: "false", "aria-hidden": "true" }, "sc-btrack");
+      svg.appendChild(sv("rect", { x: 0, y: 0, width: 100, height: 6, rx: 1.5, ry: 3 }, "sc-bbg"));
+      if (x.v > 0) svg.appendChild(sv("rect", { x: 0, y: 0, width: r1(Math.max(2, 100 * x.v / max)), height: 6, rx: 1.5, ry: 3 }, "sc-bfill sc-tone-" + (x.tone || "base")));
+      row.appendChild(svg);
+      var num = el("span", "sc-bnum", abbr(x.v)); num.title = exact(x.v);
+      row.appendChild(num);
+      host.appendChild(row);
+    });
+    return host;
+  }
   /* ---------- infobulle : souris, toucher, clavier ---------- */
   function wire(host, S, art) {
     var slots = art.slots, tip = el("div", "sc-tip"), live = el("span", "sc-sr");
@@ -314,6 +341,7 @@
   window.socChart = {
     area: function (host, o) { return mount(host, "area", o); },
     columns: function (host, o) { return mount(host, "columns", o); },
+    bars: bars,
     abbr: abbr, niceTicks: niceTicks, trend: trend,
     /* « épuré » = hors affichage classique (réglage socUi, app-theme.js) */
     enabled: function () { return !(window.socUi && window.socUi.classic && window.socUi.classic()); }

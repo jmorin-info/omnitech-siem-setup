@@ -139,3 +139,4 @@ html:not([data-ui="classic"]) details.modules-integration-catalog > summary::bef
 html:not([data-ui="classic"]) details.modules-integration-catalog[open] > summary::before { transform: rotate(90deg); }
 html[data-theme]:not([data-ui="classic"]) .card.modules-integration { background: transparent !important; border: 0; border-top: var(--hairline); border-radius: 0; box-shadow: none; padding: 16px 0; margin: 0; }
 
+html:not([data-ui="classic"]) .pf-bars { margin-top: 10px; }

@@ -268,6 +268,17 @@
     return wrap;
   }
   function bars(items, label, fillCls) {
+    /* 22/12/2026 (intégration) : affichage épuré = barres du module commun (aperçu, IA, partages, destinations) ; le classique garde les barres HTML */
+    if (window.socChart && window.socChart.bars && window.socChart.enabled()) {
+      var tones = { a_regarder: "crit", normale: "med", information: "info" };
+      return window.socChart.bars(el("div", "dlp-bars"), {
+        emptyTitle: T("Rien à afficher sur la période.", "Nothing to show for the period."),
+        items: items.map(function (i) {
+          var m = fillCls ? /dlp-fill--(\w+)/.exec(fillCls(i) || "") : null;
+          return { label: label(i), v: i.n, tone: m ? (tones[m[1]] || "") : "" };
+        })
+      });
+    }
     var box = el("div", "dlp-bars"), max = 1;
     items.forEach(function (i) { if (i.n > max) max = i.n; });
     items.forEach(function (i) {

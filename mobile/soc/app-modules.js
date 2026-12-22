@@ -75,7 +75,23 @@
       var buckets = data.buckets || [], max = Math.max.apply(null, [1].concat(buckets.map(function (b) { return b.count; })));
       if(data.availability==="field_absent")message(card,"Le champ du widget est absent des messages sélectionnés.",true);
       else if (!buckets.length) message(card, "Aucune donnée pour ce widget.");
-      buckets.forEach(function (b) {
+      /* 22/12/2026 (intégration) : affichage épuré = courbe (évolution) ou barres (répartition) du module commun ; le classique garde les jauges */
+      var drawn = false;
+      if (buckets.length && data.availability !== "field_absent" && window.socChart && window.socChart.enabled()) {
+        if (widget.type === "timeseries") {
+          var pts = buckets.map(function (b) { return { t: new Date(b.key).getTime(), v: b.count }; }).filter(function (p) { return isFinite(p.t); });
+          if (pts.length === buckets.length) {
+            var ch = node("div", "modules-chart"); card.appendChild(ch);
+            window.socChart.area(ch, { points: pts, height: 170, aria: widget.title, unit: "" });
+            drawn = true;
+          }
+        } else {
+          var bx = node("div", "modules-bars"); card.appendChild(bx);
+          window.socChart.bars(bx, { aria: widget.title, items: buckets.map(function (b) { return { label: String(b.key), v: b.count }; }) });
+          drawn = true;
+        }
+      }
+      if (!drawn) buckets.forEach(function (b) {
         var row = node("div", "modules-bucket"), label = String(b.key);
         if (widget.type === "timeseries") { var date = new Date(b.key); if (!isNaN(date.getTime())) label = date.toLocaleString("fr"); }
         row.appendChild(node("span", "modules-bucket-label", label));

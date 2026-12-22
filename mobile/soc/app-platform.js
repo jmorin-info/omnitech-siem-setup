@@ -158,6 +158,23 @@
     host.appendChild(sec);
     return sec;
   }
+  /* répartition en barres (module commun du lot G) ; repli sur la liste si le module est absent */
+  function barList(pairs, title) {
+    var box = node("div", "pf-bars");
+    if (window.socChart && window.socChart.bars) {
+      window.socChart.bars(box, { aria: title || "", items: pairs.map(function (p) { return { label: p[0], v: p[1] }; }) });
+      return box;
+    }
+    return kv(pairs.map(function (p) { return [p[0], nbr(p[1])]; }));
+  }
+  function barsSection(host, title, pairs, id) {
+    var sec = node("section", "pf-sec");
+    if (id) sec.setAttribute("data-pf-id", id);
+    sec.appendChild(node("h3", "pf-h", title));
+    sec.appendChild(barList(pairs, title));
+    host.appendChild(sec);
+    return sec;
+  }
   function empty(host, title, text) {
     var box = node("div", "pf-empty");
     host.appendChild(box);
@@ -506,9 +523,9 @@
       return { name: String(x.host), tone: "ok", state: "", when: "", value: nbr(x.n), open: function () { var b = node("div"); b.appendChild(kv([[T("Poste", "Host"), String(x.host)], [T("Événements", "Events"), nbr(x.n)]])); var a = node("div", "pf-actions"); a.appendChild(actionBtn(T("Ouvrir le dossier", "Open the dossier"), "entity", String(x.host), true)); b.appendChild(a); drawer(String(x.host), T("Poste FortiClient", "FortiClient endpoint"), b); } };
     });
     if (hosts.length) section(w, T("Postes les plus bavards", "Busiest endpoints"), hosts, { inlineMax: 6, okLabel: function (n) { return plural(n, "poste", "postes", "endpoint", "endpoints"); } });
-    var types = (d.subtypes || []).map(function (x) { return { name: String(x.k), tone: "ok", state: "", when: "", value: nbr(x.n) }; });
-    /* lot G : « Types d'événements » est une répartition (barres) à brancher sur le composant du lot G */
-    if (types.length) section(w, T("Types d'événements", "Event types"), types, { okLabel: function (n) { return plural(n, "type d'événement", "types d'événements", "event type", "event types"); } });
+    var types = (d.subtypes || []).map(function (x) { return [String(x.k), Number(x.n) || 0]; });
+    /* 22/12/2026 (intégration) : « Types d'événements » est une répartition : barres du module commun */
+    if (types.length) barsSection(w, T("Types d'événements", "Event types"), types);
   }
 
   /* ================================================================ Réseau et infra */
@@ -548,8 +565,8 @@
     var rows = [
       srcRow("net-aruba", T("Switches Aruba", "Aruba switches"), A, function (b) {
         var subs = A.subsystems || [], cli = A.clients || [];
-        if (subs.length) { b.appendChild(node("h4", "pf-h2", T("Sous-systèmes", "Subsystems"))); b.appendChild(kv(subs.map(function (x) { return [String(x.k), nbr(x.n)]; }))); }   /* lot G : répartition à brancher sur les barres */
-        if (cli.length) { b.appendChild(node("h4", "pf-h2", T("IP clientes (sessions et authentification)", "Client IPs (sessions and auth)"))); b.appendChild(kv(cli.map(function (x) { return [String(x.k), nbr(x.n)]; }))); }
+        if (subs.length) { b.appendChild(node("h4", "pf-h2", T("Sous-systèmes", "Subsystems"))); b.appendChild(barList(subs.map(function (x) { return [String(x.k), Number(x.n) || 0]; }), T("Sous-systèmes", "Subsystems"))); }
+        if (cli.length) { b.appendChild(node("h4", "pf-h2", T("IP clientes (sessions et authentification)", "Client IPs (sessions and auth)"))); b.appendChild(barList(cli.map(function (x) { return [String(x.k), Number(x.n) || 0]; }), T("IP clientes", "Client IPs"))); }
       }),
       srcRow("net-linux", "Linux", L), srcRow("net-dns", "DNS (DC)", N)
     ];
