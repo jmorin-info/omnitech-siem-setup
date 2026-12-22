@@ -495,9 +495,20 @@ function guidanceForMitre(mitreStr){
   return `<div class="blk"><div class="lbl">${t("g_title")}</div>`+tags.map(tag=>`<div class="pbcard"><div class="pbhd"><b>${nice(tag)}</b><span class="srcb">${esc(GUIDANCE[tag].technique)}</span></div>${guidanceBlock(tag)}</div>`).join("")+`</div>`;}
 // --- Page Entités : recherche comptes/machines -> dossier 360° ---
 let ENTB={users:[],machines:[]},ENTS=[];
-function loadEntities(){loadWatchlist();j("/entities").then(d=>{ENTB=d||{users:[],machines:[]};
-  $("#entUsers").innerHTML=(ENTB.users||[]).map((e,i)=>entRow(e,'u',i)).join("")||'<div class="muted gpad">—</div>';
-  $("#entMachines").innerHTML=(ENTB.machines||[]).map((e,i)=>entRow(e,'m',i)).join("")||'<div class="muted gpad">—</div>';}).catch(()=>{});}
+/* 22/12/2026 (lot E2) : en affichage épuré, huit entités par colonne, la raison principale du score en clair, le reste derrière « Afficher les autres » */
+let entAll=false;
+function entRender(){const E=LANG==="en",u=$("#entUsers"),m=$("#entMachines");if(!u||!m)return;
+  const fill=(host,list,k)=>{
+    if(!list.length){if(epureOn()&&typeof window.socEmpty==="function")socEmpty(host,{title:E?"No entity":"Aucune entité",text:E?"Nothing to show for the period.":"Rien à afficher sur la période."});else host.innerHTML='<div class="muted gpad">—</div>';return;}
+    const cut=epureOn()&&!entAll&&list.length>8;
+    host.innerHTML=list.slice(0,cut?8:list.length).map((e,i)=>entRow(e,k,i)).join("")+(cut?`<button type="button" class="stb entmore" data-onclick="socEntAll()">${E?"Show the other ":"Afficher les "}${list.length-8}${E?"":" autres"}</button>`:"");};
+  fill(u,ENTB.users||[],'u');fill(m,ENTB.machines||[],'m');}
+window.socEntAll=function(){entAll=true;entRender();};
+document.addEventListener("soc:ui",()=>{const p=$("#p-entities");if(p&&p.classList.contains("on"))entRender();});
+function loadEntities(){loadWatchlist();j("/entities").then(d=>{ENTB=d||{users:[],machines:[]};entRender();}).catch(()=>{});}
+function entWhy(e){const r=e&&e.risk;if(!r||!r.main||!epureOn())return "";const E=LANG==="en",sc=r.score||0;
+  if(sc<15)return E?"Nothing notable":"Rien de notable";
+  return {ml:E?"Unusual behaviour (ML)":"Comportement inhabituel (ML)",ueba:E?"Behavioural risk (UEBA)":"Risque comportemental (UEBA)",detection:sc>=60?(E?"Serious recent detections":"Détections graves récentes"):(E?"Recent detections":"Détections récentes")}[r.main]||"";}
 let WATCHL=[];
 function loadWatchlist(){var w=$("#entWatch");if(!w)return;
   j("/watchlist").then(d=>{WATCHL=(d&&d.watchlist)||[];
@@ -511,7 +522,7 @@ function toggleWatch(){var who=(ENT_CUR&&(ENT_CUR.full||ENT_CUR.label));if(!who)
   }).catch(()=>{});}
 function rkChip(r){if(!r||r.score==null)return '';var c=r.score>=80?"rk-c":r.score>=60?"rk-h":r.score>=35?"rk-m":"rk-l";
   return '<span class="rkchip '+c+'" title="'+t("risk_"+(r.label||"minimal"))+' — '+t("risk_fused")+'">'+r.score+'</span>';}
-function entRow(e,k,i){return '<div class="entrow" data-onclick="openEntB(\''+k+'\','+i+')">'+rkChip(e.risk)+'<span class="entk">'+(k==='m'?ic("cpu"):'👤')+'</span><span class="entn mono">'+esc(e.entity)+(e.watched?' <span class="weye" title="'+t("watch_on")+'">👁</span>':'')+'</span><span class="entn2 mono">'+((e.n||0).toLocaleString('fr'))+'</span></div>';}
+function entRow(e,k,i){return '<div class="entrow" data-onclick="openEntB(\''+k+'\','+i+')">'+rkChip(e.risk)+'<span class="entk">'+(k==='m'?ic("cpu"):'👤')+'</span><span class="entn mono">'+esc(e.entity)+(e.watched?' <span class="weye" title="'+t("watch_on")+'">👁</span>':'')+'</span>'+(entWhy(e)?'<span class="entwhy">'+esc(entWhy(e))+'</span>':'')+'<span class="entn2 mono">'+((e.n||0).toLocaleString('fr'))+(epureOn()?' '+socT("dét.","det."):'')+'</span></div>';}
 function openEntB(k,i){const e=(k==='m'?ENTB.machines:ENTB.users)[i];if(e)openEntity(e.entity,e.entity,20,k==='m'?"host":"user");}
 function openEntS(i){const e=ENTS[i];if(e)openEntity(e.entity,e.entity,20,e.kind||"user");}
 function entSearchDo(q){q=(q||"").trim();const r=$("#entResults");if(!r)return;
@@ -604,7 +615,7 @@ function ovGo(key){
   if(key==="kev")return socGo("detections",{tag:"vuln_kev",kind:"all",w:1});
   return goNav("detections");
 }
-function renderKpis(k){k=k||{};
+function renderKpis(k){k=k||{};window.SOC_OVST=k;
   const E=LANG==="en",box=$("#kpis");if(!box)return;
   const sit=k.situations,ueba=k.ueba,kev=k.kev,ti=k.ti,det=k.detections||{};
   const NA=E?"not configured on this site":"non configuré sur ce site";
@@ -1620,23 +1631,28 @@ function renderHealth(d){d=d||{};const rb=d.robots||{},sl=d.sla||{},mt=d.mainten
 const DET_PAGE=50,DET_OFFSET_MAX=900,DET_KINDS=["behavior","ti","all"];
 let DETI=[],DETV=[],detF={tactic:"",source:"",technique:"",tag:""},detQ="",detW=1,detKind="behavior",detSort="recent";
 let detTok=0,detTotal=0,detOff=0,detErr=false,detLoaded=false,detTacs=[],detSrcs=[],detTimer=0;
+/* 22/12/2026 (console épurée, lot E2) : l'affichage épuré regroupe les détections identiques (API group=1) et propose la liste à plat ;
+   l'affichage classique demande toujours la liste à plat (group=0), comme avant le regroupement côté API. */
+const epureOn=()=>{try{return !(window.socUi&&window.socUi.classic());}catch(e){return true;}};
+let detFlat=false,detGrouped=false,detMoreOpen=false;try{detFlat=localStorage.getItem("soc.det.flat")==="1";}catch(e){}
+const detGroupOn=()=>epureOn()&&!detFlat;
 function detEnc(v){return encodeURIComponent(v||"");}
 function detSevOf(x){return x.sev?sevClass(x.sev):(x.priority==3?"critical":x.priority==2?"high":"medium");}
 function detWinLabel(){const E=LANG==="en";return detW===7?(E?"7 days":"7 jours"):detW===3?(E?"3 days":"3 jours"):"24 h";}
 /* adresse partageable de la vue (seulement sur action de l'utilisateur : l'actualisation automatique ne doit pas réécrire l'adresse) */
 function detSync(){if(window.socHashReplace)window.socHashReplace("detections",{kind:detKind==="behavior"?"":detKind,w:detW===1?"":detW,tactic:detF.tactic,source:detF.source,technique:detF.technique,tag:detF.tag,q:detQ,sort:detSort==="score"?"score":""});}
-function detShell(){const c=document.querySelector("#p-detections .card");if(!c||c.getAttribute("data-shell")===LANG)return;c.setAttribute("data-shell",LANG);
+function detShell(){const c=document.querySelector("#p-detections .card");const SK=LANG+(epureOn()?"e":"c");if(!c||c.getAttribute("data-shell")===SK)return;c.setAttribute("data-shell",SK);
   const E=LANG==="en";
   const kinds=[["behavior",E?"Behaviour":"Comportement",E?"Rules and analytics on what happens":"Règles et analyses sur ce qui se passe"],["ti",E?"Threat intelligence":"Renseignement",E?"Traffic with listed addresses":"Trafic avec des adresses listées"],["all",E?"All":"Toutes",E?"Both types":"Les deux types"]];
   c.innerHTML=`<h3>${ic("target")} <span>${E?"Detections":"Détections"}</span><span class="tag" id="detCount"></span></h3>
-    <div class="det-kinds"><span class="ui-seg" id="detKinds" role="group" aria-label="${E?"Type of detection":"Type de détection"}">${kinds.map(k=>`<button type="button" data-kind="${k[0]}" aria-pressed="false" title="${k[2]}" data-onclick="detSetKind('${k[0]}')">${k[1]}</button>`).join("")}</span></div>
+    <div class="det-kinds"><span class="ui-seg" id="detKinds" role="group" aria-label="${E?"Type of detection":"Type de détection"}">${kinds.map(k=>`<button type="button" data-kind="${k[0]}" aria-pressed="false" title="${k[2]}" data-onclick="detSetKind('${k[0]}')">${k[1]}</button>`).join("")}</span>${epureOn()?`<span class="ui-seg" id="detGroup" role="group" aria-label="${E?"Display":"Affichage"}"><button type="button" data-g="1" aria-pressed="true" data-onclick="socDetGroup('1')" title="${E?"One row per identical detection, with a counter":"Une ligne par détection identique, avec un compteur"}">${E?"Grouped":"Regroupées"}</button><button type="button" data-g="0" aria-pressed="false" data-onclick="socDetGroup('0')" title="${E?"Every occurrence on its own row":"Chaque occurrence sur sa ligne"}">${E?"Flat list":"Liste à plat"}</button></span>`:""}</div>
     <div class="dfilter">
       <input id="detSearch" class="search" type="search" data-oninput="applyDetSearch()" placeholder="${E?"Search: tag, entity, technique, message…":"Rechercher : balise, entité, technique, message…"}" aria-label="${E?"Search detections":"Rechercher dans les détections"}" autocomplete="off" style="flex:1;min-width:200px;margin:0">
       <select id="fWin" data-onchange="onFilter()" aria-label="${E?"Period":"Période"}"><option value="1">24 h</option><option value="3">${E?"3 days":"3 jours"}</option><option value="7">${E?"7 days":"7 jours"}</option></select>
-      <select id="fTactic" data-onchange="onFilter()" aria-label="${E?"Tactic":"Tactique"}"><option value="">${E?"All tactics":"Toutes tactiques"}</option></select>
-      <select id="fSource" data-onchange="onFilter()" aria-label="Source"><option value="">${E?"All sources":"Toutes sources"}</option></select>
-      <select id="fSort" data-onchange="onFilter()" aria-label="${E?"Sort":"Tri"}"><option value="recent">${E?"Most recent":"Plus récentes"}</option><option value="score">${E?"Highest score":"Score le plus élevé"}</option></select>
-      <button type="button" class="ui-btn ui-btn--sm" data-onclick="clearFilter()">${E?"Reset":"Réinitialiser"}</button>
+      <select id="fTactic"${epureOn()?' class="dfmore"':""} data-onchange="onFilter()" aria-label="${E?"Tactic":"Tactique"}"><option value="">${E?"All tactics":"Toutes tactiques"}</option></select>
+      <select id="fSource"${epureOn()?' class="dfmore"':""} data-onchange="onFilter()" aria-label="Source"><option value="">${E?"All sources":"Toutes sources"}</option></select>
+      <select id="fSort"${epureOn()?' class="dfmore"':""} data-onchange="onFilter()" aria-label="${E?"Sort":"Tri"}"><option value="recent">${E?"Most recent":"Plus récentes"}</option><option value="score">${E?"Highest score":"Score le plus élevé"}</option></select>
+      ${epureOn()?`<button type="button" class="ui-btn ui-btn--sm" id="detMoreBtn" aria-expanded="false" data-onclick="socDetMore()"></button>`:""}<button type="button" class="ui-btn ui-btn--sm" data-onclick="clearFilter()">${E?"Reset":"Réinitialiser"}</button>
       <button type="button" class="ui-btn ui-btn--sm" data-onclick="exportDetections()" title="${E?"Export the rows loaded below to CSV":"Exporter en CSV les lignes chargées ci-dessous"}">CSV</button>
     </div>
     <div class="det-sum" id="detSum" aria-live="polite"></div>
@@ -1646,7 +1662,17 @@ function detControls(){
   const set=(id,v)=>{const el=$(id);if(!el)return;if(el.tagName==="SELECT"&&v&&![].some.call(el.options,o=>o.value===v))el.add(new Option(v,v));if(el.value!==v)el.value=v;};
   [["#fTactic",detTacs],["#fSource",detSrcs]].forEach(p=>{const el=$(p[0]);if(!el)return;p[1].forEach(v=>{if(![].some.call(el.options,o=>o.value===v))el.add(new Option(v,v));});});
   set("#detSearch",detQ);set("#fTactic",detF.tactic);set("#fSource",detF.source);set("#fWin",String(detW));set("#fSort",detSort);
-  document.querySelectorAll("#detKinds button").forEach(b=>b.setAttribute("aria-pressed",String(b.getAttribute("data-kind")===detKind)));}
+  document.querySelectorAll("#detKinds button").forEach(b=>b.setAttribute("aria-pressed",String(b.getAttribute("data-kind")===detKind)));
+  document.querySelectorAll("#detGroup button").forEach(b=>b.setAttribute("aria-pressed",String((b.getAttribute("data-g")==="1")===detGroupOn())));
+  const df=document.querySelector("#p-detections .dfilter"),mb=$("#detMoreBtn"),mo=epureOn()&&(detMoreOpen||!!detF.tactic||!!detF.source||detSort==="score");
+  if(df)df.classList.toggle("dfilter--more",mo);
+  if(mb){mb.setAttribute("aria-expanded",String(mo));mb.textContent=mo?(LANG==="en"?"Fewer filters":"Moins de filtres"):(LANG==="en"?"More filters":"Plus de filtres");}}
+window.socDetGroup=function(g){detFlat=g==="0";try{localStorage.setItem("soc.det.flat",detFlat?"1":"0");}catch(e){}detControls();loadDetections();};
+window.socDetMore=function(){const df=document.querySelector("#p-detections .dfilter");const forced=!!detF.tactic||!!detF.source||detSort==="score";
+  if(forced&&df&&df.classList.contains("dfilter--more")){detF.tactic="";detF.source="";detSort="recent";detMoreOpen=false;detSync();detControls();loadDetections();return;}
+  detMoreOpen=!detMoreOpen;detControls();};
+window.detShowFlat=function(){const x=DRAWDET;if(!x)return;socDrawerCloseAll();detFlat=true;detF.tag=x.tag||"";detControls();detSync();loadDetections();};
+document.addEventListener("soc:ui",()=>{const c=document.querySelector("#p-detections .card");if(!c||!c.getAttribute("data-shell"))return;detShell();renderDetRows();loadDetections();});
 function onFilter(){detF.tactic=($("#fTactic")||{}).value||"";detF.source=($("#fSource")||{}).value||"";detF.technique="";detF.tag="";
   detW=parseInt(($("#fWin")||{}).value,10)||1;detSort=(($("#fSort")||{}).value)==="score"?"score":"recent";detSync();loadDetections();}
 function clearFilter(){detF={tactic:"",source:"",technique:"",tag:""};detQ="";detW=1;detKind="behavior";detSort="recent";detControls();detSync();loadDetections();}
@@ -1666,11 +1692,11 @@ function loadDetections(append){const more=append===true;
   if(!more&&detOff>0&&QUIET_RELOAD)return;     // l'actualisation automatique ne défait pas les pages déjà chargées
   detShell();const tok=++detTok;if(!more)detOff=0;detErr=false;
   const qs="tactic="+detEnc(detF.tactic)+"&source="+detEnc(detF.source)+"&technique="+detEnc(detF.technique)+"&tag="+detEnc(detF.tag)+
-    "&days="+detW+"&offset="+detOff+"&size="+DET_PAGE+"&q="+detEnc(detQ)+"&kind="+detKind+"&sort="+detSort;
+    "&days="+detW+"&offset="+detOff+"&size="+DET_PAGE+"&q="+detEnc(detQ)+"&kind="+detKind+"&sort="+detSort+"&group="+(detGroupOn()?1:0);
   return j("/detections?"+qs).then(d=>{if(tok!==detTok)return;renderDetections(d,more);}).catch(e=>{
     if(tok!==detTok||e==="auth")return;detErr=true;renderDetRows();});}
 function renderDetections(d,more){d=d||{};const items=d.items||[];detLoaded=true;
-  DETI=more?DETI.concat(items):items;detTotal=d.total||0;window.socDetEvents=d.total_events||0;detOff=(d.offset||0)+items.length;
+  DETI=more?DETI.concat(items):items;detGrouped=!!d.grouped;detTotal=d.total||0;window.socDetEvents=d.total_events||0;detOff=(d.offset||0)+items.length;
   (d.tactics||[]).forEach(t=>{if(detTacs.indexOf(t)<0)detTacs.push(t);});(d.sources||[]).forEach(s=>{if(detSrcs.indexOf(s)<0)detSrcs.push(s);});
   detControls();renderDetRows();}
 function detChips(){const E=LANG==="en",chips=[];
@@ -1682,7 +1708,10 @@ function renderDetRows(){
   const kindLbl={behavior:E?"behaviour detections":"détections de comportement",ti:E?"threat-intelligence matches":"correspondances de renseignement",all:E?"detections (all types)":"détections (tous types)"}[detKind];
   const cnt=$("#detCount");if(cnt)cnt.textContent=detLoaded&&!detErr?detTotal.toLocaleString("fr")+" · "+detWinLabel():"";
   const sum=$("#detSum");
-  if(sum)sum.innerHTML=detErr||!detLoaded?"":`<span class="det-sum__n">${E?"Showing":"Affichées"} <b>${DETV.length.toLocaleString("fr")}</b> ${E?"of":"sur"} <b>${detTotal.toLocaleString("fr")}</b> ${kindLbl}${window.socDetEvents>detTotal?(E?" (grouped, ":" (regroupées, ")+window.socDetEvents.toLocaleString("fr")+(E?" occurrences)":" occurrences)"):""} · ${detWinLabel()}</span>${detChips()}`;
+  const nf=v=>v.toLocaleString("fr"),nEv=window.socDetEvents||0;
+  const sumHtml=(detGrouped&&detGroupOn())?`<span class="det-sum__n"><b>${nf(DETV.length)}</b> ${E?"of":"sur"} <b>${nf(detTotal)}</b> ${E?(detTotal>1?"groups":"group"):(detTotal>1?"groupes":"groupe")} · <b>${nf(nEv)}</b> ${nEv>1?"occurrences":"occurrence"} · ${kindLbl} · ${detWinLabel()}</span>`
+    :`<span class="det-sum__n">${E?"Showing":"Affichées"} <b>${nf(DETV.length)}</b> ${E?"of":"sur"} <b>${nf(detTotal)}</b> ${kindLbl}${nEv>detTotal?(E?" (grouped, ":" (regroupées, ")+nf(nEv)+(E?" occurrences)":" occurrences)"):""} · ${detWinLabel()}</span>`;
+  if(sum)sum.innerHTML=detErr||!detLoaded?"":sumHtml+detChips();
   const more=$("#detMore");
   if(more){more.innerHTML="";
     if(!detErr&&DETV.length<detTotal){more.innerHTML=detOff>DET_OFFSET_MAX?`<div class="muted">${E?"Display limited to the first ":"Affichage limité aux "}${DETV.length.toLocaleString("fr")}${E?" rows: narrow the search, the period or the type.":" premières lignes : affinez la recherche, la période ou le type."}</div>`
@@ -1690,6 +1719,8 @@ function renderDetRows(){
   if(detErr){feed.innerHTML=`<div class="empty"><div>${E?"Detections could not be loaded.":"Les détections n'ont pas pu être chargées."}</div><button type="button" class="ui-btn ui-btn--sm" style="margin-top:10px" data-onclick="loadDetections()">${E?"Retry":"Réessayer"}</button></div>`;return;}
   if(!detLoaded){feed.innerHTML=`<div class="empty">${E?"Loading detections…":"Chargement des détections…"}</div>`;return;}
   const SEV={critical:"CRIT",high:E?"HIGH":"HAUT",medium:E?"MED":"MOY",low:E?"LOW":"BAS"};
+  if(!DETV.length&&epureOn()&&typeof window.socEmpty==="function"){const f=!!(detF.tactic||detF.source||detF.technique||detF.tag||detQ);
+    socEmpty(feed,{title:E?"No detection":"Aucune détection",text:f?(E?"Nothing matches these filters.":"Rien ne correspond à ces filtres."):(E?"Nothing raised over this period.":"Rien n'a été levé sur cette période."),action:f?{label:E?"Reset filters":"Réinitialiser les filtres",run:clearFilter}:null});return;}
   feed.innerHTML=DETV.length?DETV.map((x,i)=>{const c=detSevOf(x);const who=((x.entity||"")+"").split("\\").pop();
     const dt=detTime(x.ts),clock=dt?dt.toLocaleTimeString(E?"en-GB":"fr-FR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
     const msg=detSummary(x);
@@ -1697,7 +1728,7 @@ function renderDetRows(){
       <span class="ui-sev ui-sev--${c}" title="${esc(detSevWhy(x,c))}">${SEV[c]||esc((c||"").toUpperCase())}</span>
       <span class="chip">${esc((x.source||"").toUpperCase())}</span>
       <span class="ttl">${nice(x.tag)}</span>${x.count>1?`<span class="chip det-count" title="${esc((E?"Occurrences in the period: ":"Occurrences sur la période : ")+x.count+(x.first_ts?(E?" · first ":" · première ")+socTime(x.first_ts):""))}">×${x.count.toLocaleString("fr")}</span>`:""}${x.score?`<span class="mono det-score" title="${E?"Risk score (0 to 100) computed by the SIEM":"Score de risque (0 à 100) calculé par le SIEM"}">${E?"score":"score"} ${x.score}</span>`:""}<span class="ts" title="${esc(dt?dt.toISOString().replace("T"," ").slice(0,19)+" UTC":"")}">${esc(socTime(x.ts))} · ${ago(x.ts)}</span></div>
-      <div class="meta">${[x.tech,x.tactic,who].filter(Boolean).map(esc).join(" · ")}${x.entity?`<button type="button" class="ui-btn ui-btn--sm dgbtn" data-onclick="event.stopPropagation();markFP(${i})" title="${E?"Mute the non-critical mail of this detection for this entity (critical alerts stay)":"Mettre en sourdine le mail non critique de cette détection pour cette entité (les alertes critiques restent)"}">${E?"Mark as false positive":"Marquer comme faux positif"}</button>`:""}</div>
+      <div class="meta">${[x.tech,x.tactic,who].filter(Boolean).map(esc).join(" · ")}${x.count>1&&x.first_ts?`<span class="det-first" title="${esc((E?"First occurrence: ":"Première occurrence : ")+socTime(x.first_ts))}">${E?"since ":"depuis "}${esc(socTime(x.first_ts))}</span>`:""}${x.entity?`<button type="button" class="ui-btn ui-btn--sm dgbtn" data-onclick="event.stopPropagation();markFP(${i})" title="${E?"Mute the non-critical mail of this detection for this entity (critical alerts stay)":"Mettre en sourdine le mail non critique de cette détection pour cette entité (les alertes critiques restent)"}">${E?"Mark as false positive":"Marquer comme faux positif"}</button>`:""}</div>
       ${msg?`<div class="det-msg">${esc(msg.length>220?msg.slice(0,220)+"…":msg)}</div>`:""}</div>`;}).join(""):'<div class="empty">'+t("empty_det")+'</div>';}
 /* 22/12/2026 : résumé lisible d'une détection, tiré des champs du message (processus, commande, compte, poste) ; le message brut reste dans le tiroir */
 function detSummary(x){const E=LANG==="en",f=x.fields||{};
@@ -1817,11 +1848,13 @@ function detDrawer(x){DRAWDET=x;
   const near=x.entity?DETV.filter(r=>r!==x&&r.entity===x.entity&&r.id&&/^[\w-]+$/.test(r.id)).slice(0,6):[];
   const nearHtml=near.length?`<ul class="ui-timeline">${near.map(r=>{const d2=detTime(r.ts);return `<li style="--ui-dot:var(--sev-${detSevOf(r)})"><time>${d2?esc(d2.toLocaleString(loc)):""}</time><a href="#" data-onclick="event.preventDefault();detOpenId('${r.id}')">${nice(r.tag)}</a></li>`;}).join("")}</ul>`:"";
   const sec=(h,b)=>b?`<section class="ui-drawer__section"><h3>${h}</h3>${b}</section>`:"";
-  const body=sec(E?"Summary":"Résumé",summary)+sec(E?"Message":"Message",message)+sec(E?"Context fields":"Champs de contexte",fields)
+  const occ=x.count>1?sec("Occurrences",`<dl class="ui-kv">${kv("Total",esc(x.count.toLocaleString("fr")))}${kv(E?"First":"Première",esc(socTime(x.first_ts)))}${kv(E?"Last":"Dernière",esc(socTime(x.last_ts||x.ts)))}</dl>`
+    +((x.samples||[]).length?`<ul class="ui-timeline">${x.samples.map(s=>`<li style="--ui-dot:var(--sev-${c})"><time>${esc(socTime(s.ts))}</time><span class="det-sample">${esc(s.msg||"")}</span></li>`).join("")}</ul>`:"")):"";
+  const body=sec(E?"Summary":"Résumé",summary)+occ+sec(E?"Message":"Message",message)+sec(E?"Context fields":"Champs de contexte",fields)
     +sec(E?"What to do":"Conduite à tenir",guide)+sec(E?"Other detections on the same entity (loaded)":"Autres détections de la même entité (chargées)",nearHtml);
   const gl=x.id&&x.index&&/^[\w.-]+$/.test(x.index)&&/^[\w-]+$/.test(x.id)?`<a class="ui-btn" href="/messages/${encodeURIComponent(x.index)}/${encodeURIComponent(x.id)}" target="_blank" rel="noopener">${E?"Open in Graylog":"Ouvrir dans Graylog"}</a>`:"";
   const foot=gl+(x.ref?`<button type="button" class="ui-btn" data-onclick="detEvidence()">${E?"Details and provenance":"Détails et provenance"}</button>`:"")+`<button type="button" class="ui-btn" data-onclick="detCopyMsg()">${E?"Copy message":"Copier le message"}</button>`
-    +(x.entity?`<button type="button" class="ui-btn" data-onclick="detFP()">${E?"Mark false positive":"Marquer comme faux positif"}</button>`:"");
+    +(x.count>1?`<button type="button" class="ui-btn" data-onclick="detShowFlat()">${E?"This rule, flat list":"Cette règle, à plat"}</button>`:"")+(x.entity?`<button type="button" class="ui-btn" data-onclick="detFP()">${E?"Mark false positive":"Marquer comme faux positif"}</button>`:"");
   const dsub=esc(x.source||"")+(who?" · "+esc(who):"");socDrawer({title:detLabel(x),subtitle:dsub,sub:dsub,body:body,foot:foot,onClose:()=>{DRAWDET=null;if(window.socCrumb)window.socCrumb("");}});
   if(window.socCrumb)window.socCrumb((x.tag?String(x.tag).replace(/_/g," "):"")+(who?" · "+who:""));}
 function detEntity(){const x=DRAWDET;if(!x||!x.entity)return;socDrawerCloseAll();openEntity(x.entity,((x.entity||"")+"").split("\\").pop(),20,x.entity_kind||"user");}
@@ -1841,7 +1874,7 @@ let PALDET=[],PALDETQ="",palDetTok=0;
 function palDetBox(){let b=$("#palDet");if(!b){const l=$("#palList");if(!l)return null;b=document.createElement("div");b.id="palDet";l.insertAdjacentElement("afterend",b);}return b;}
 function palDetSearch(q){const b=palDetBox();if(!b)return;q=(q||"").trim();const tok=++palDetTok;
   if(q.length<2){b.innerHTML="";PALDET=[];return;}
-  j("/detections?q="+encodeURIComponent(q.slice(0,120))+"&days=7&size=5&kind=all").then(d=>{if(tok!==palDetTok)return;
+  j("/detections?q="+encodeURIComponent(q.slice(0,120))+"&days=7&size=5&kind=all&group="+(detGroupOn()?1:0)).then(d=>{if(tok!==palDetTok)return;
     PALDET=(d&&d.items)||[];PALDETQ=q;const E=LANG==="en",n=(d&&d.total)||0;
     if(!PALDET.length){b.innerHTML="";return;}
     b.innerHTML='<div class="muted" style="padding:8px 12px 4px;font-size:10px;letter-spacing:1px">'+(E?"DETECTIONS · ":"DÉTECTIONS · ")+n.toLocaleString("fr")+(E?" (7 d)":" (7 j)")+'</div>'

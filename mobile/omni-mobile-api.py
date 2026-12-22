@@ -1625,7 +1625,9 @@ def _fused_risk(scores, sev_all, total_det, sev_recent=None):
     fused = min(100, round(base + boost))
     label = ("critical" if fused >= 80 else "high" if fused >= 60 else
              "moderate" if fused >= 35 else "low" if fused >= 15 else "minimal")
-    return {"score": fused, "label": label, "components": comps,
+    # 22/12/2026 (console épurée, lot E2) : signal dominant, pour dire en clair pourquoi une entité est classée haut
+    main = max(comps, key=lambda k: (comps[k], {"detection": 2, "ueba": 1, "ml": 0}[k])) if base > 0 else ""
+    return {"score": fused, "label": label, "components": comps, "main": main,
             "corroboration": elevated, "n_detections": int(total_det or 0)}
 
 
@@ -2067,7 +2069,7 @@ def get_entities_browse(days=7):
                   "ueba": {"score": ue_map.get(bare) if is_user else None}}
             fr = _fused_risk(sc, sev, b["doc_count"], sevr)
             out.append({"entity": _rd(b["key"]), "n": b["doc_count"],
-                        "risk": {"score": fr["score"], "label": fr["label"]},
+                        "risk": {"score": fr["score"], "label": fr["label"], "main": fr["main"]},
                         "watched": _watch_key(b["key"]) in wk})
         out.sort(key=lambda e: -e["risk"]["score"])
         return out

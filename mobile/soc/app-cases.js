@@ -22,6 +22,10 @@ var QUERY = LS.get("soc.inc.q", "");
 var PAD_MS = 15 * 60000;
 var CSS_HREF = (function () { try { var s = document.currentScript && document.currentScript.src; return s ? new URL("app-cases.css?v=2026122101", s).href : "/soc/app-cases.css?v=2026122101"; } catch (e) { return "/soc/app-cases.css?v=2026122101"; } })();
 
+/* 22/12/2026 (console épurée, lot E2) : l'affichage épuré (par défaut) ; « Affichage classique » garde la liste et les libellés d'avant */
+function epure() { try { return !(window.socUi && window.socUi.classic()); } catch (e) { return true; } }
+function pl(n, fr1, frN, en1, enN) { return n + " " + (n > 1 ? T(frN, enN) : T(fr1, en1)); }
+var MORE = false, SECOND = ["new", "mine", "closed"];   // filtres rangés sous « Plus de filtres » en affichage épuré
 function curPage() { var a = q1("#nav a.on"); return a ? a.getAttribute("data-p") : "overview"; }
 function sev(g) { return sevClass(g.severity); }
 function hot(g) { var s = sev(g); return s === "critical" || s === "high"; }
@@ -115,8 +119,12 @@ function sorted(list) {
 function chipsHtml() {
   var L = { todo: T("À traiter", "To handle"), hot: T("Critiques + élevés", "Critical + high"), "new": T("Non qualifiés", "Untriaged"),
             mine: T("Mes incidents", "Mine"), closed: T("Clos", "Closed"), all: T("Tous", "All") };
-  return FILTERS.map(function (f) { return '<button type="button" class="fchip" aria-pressed="' + (f === F) + '" data-onclick="socIncFilter(\'' + f + '\')">' + esc(L[f]) + '</button>'; }).join("");
+  var ep = epure(), open = ep && moreOpen();
+  var html = FILTERS.map(function (f) { return '<button type="button" class="fchip' + (ep && SECOND.indexOf(f) >= 0 ? " fchip--more" : "") + '" aria-pressed="' + (f === F) + '" data-onclick="socIncFilter(\'' + f + '\')">' + esc(L[f]) + '</button>'; }).join("");
+  if (ep) html += '<button type="button" class="fchip fchip--toggle" aria-expanded="' + open + '" data-onclick="socIncMore()">' + esc(open ? T("Moins de filtres", "Fewer filters") : T("Plus de filtres", "More filters")) + '</button>';
+  return html;
 }
+function moreOpen() { return MORE || SECOND.indexOf(F) >= 0; }
 var ALLNEW = false;   // 21/12/2026 : tous les groupes sont « Nouveau » : le badge n'apporte rien et disparaît
 /* Entité vide ou locale : libellée au lieu d'être affichée telle quelle (« Aucun », 127.0.0.1). Null = à ne pas afficher. */
 function entLabel(e) {
@@ -232,7 +240,7 @@ function rowHtml(g, i) {
 function bulkHtml() {
   var keys = Object.keys(SEL); if (!keys.length) return "";
   var n = 0; keys.forEach(function (k) { var g = byKey(k); if (g) n += targetIds(g).length; });
-  return '<b>' + keys.length + T(" groupe(s) · ", " group(s) · ") + n + T(" incident(s)", " incident(s)") + '</b>' +
+  return '<b>' + pl(keys.length, "groupe", "groupes", "group", "groups") + " · " + pl(n, "incident", "incidents", "incident", "incidents") + '</b>' +
     '<input id="incBulkNote" class="ui-input motif" maxlength="300" placeholder="' + esc(T("Motif (facultatif, ajouté aux incidents)", "Reason (optional, added to the incidents)")) + '" aria-label="' + esc(T("Motif", "Reason")) + '">' +
     '<button type="button" class="ui-btn ui-btn--sm" data-onclick="socCaseBulk(\'take\')">' + esc(T("Prendre en charge", "Take")) + '</button>' +
     '<button type="button" class="ui-btn ui-btn--sm ui-btn--strong" data-onclick="socCaseBulk(\'fp\')">' + esc(T("Clore comme faux positif…", "Close as false positive…")) + '</button>' +
@@ -251,26 +259,37 @@ function render() {
   VIEW = sorted(GROUPS.filter(match));
   var sum = q1("#incSum");
   if (sum && CG) {
-    var txt = (CG.incidents || 0) + T(" incident(s) sur ", " incident(s) over ") + (CG.window_days || 7) + T(" j · ", " d · ") + GROUPS.length + T(" groupe(s) · ", " group(s) · ") +
-      (CG.open_groups || 0) + T(" à traiter (", " to handle (") + (CG.open_incidents || 0) + T(" incidents)", " incidents)") + " · " + T("affichés : ", "shown: ") + VIEW.length +
-      (READ_AT ? " · " + T("lu à ", "read at ") + clock(READ_AT) : "");
+    var nInc = pl(CG.open_incidents || 0, "incident", "incidents", "incident", "incidents"), win = (CG.window_days || 7) + T(" j", " d");
+    var txt = epure()
+      ? pl(CG.open_groups || 0, "situation à traiter", "situations à traiter", "situation to handle", "situations to handle") + " · " + nInc + " · " + win +
+        (VIEW.length !== (CG.open_groups || 0) ? " · " + T("affichées : ", "shown: ") + VIEW.length : "")
+      : pl(CG.incidents || 0, "incident", "incidents", "incident", "incidents") + T(" sur ", " over ") + win + " · " + pl(GROUPS.length, "groupe", "groupes", "group", "groups") + " · " +
+        (CG.open_groups || 0) + T(" à traiter (", " to handle (") + nInc + ")" + " · " + T("affichés : ", "shown: ") + VIEW.length +
+        (READ_AT ? " · " + T("lu à ", "read at ") + clock(READ_AT) : "");
     sum.textContent = txt;
     if (CG.truncated) { var w = document.createElement("div"); w.className = "incwarn"; w.textContent = T("Fenêtre limitée aux " + CG.limit + " incidents les plus récents : les plus anciens ne sont pas affichés.", "Window limited to the " + CG.limit + " most recent incidents: older ones are not shown."); sum.appendChild(w); }
     if (CG.legacy) { var l = document.createElement("div"); l.className = "incwarn"; l.textContent = T("Backend antérieur : 50 incidents au plus, sans regroupement.", "Older backend: at most 50 incidents, not grouped."); sum.appendChild(l); }
   }
   var tag = q1("#incWin"); if (tag && CG) tag.textContent = (CG.window_days || 7) + T(" j · regroupés par règle et entités", " d · grouped by rule and entities");
   var bulk = q1("#incBulk"); if (bulk) { var bh = bulkHtml(); bulk.hidden = !bh; if (bh) { var note = q1("#incBulkNote"); var keepNote = note ? note.value : ""; bulk.innerHTML = bh; if (keepNote) q1("#incBulkNote").value = keepNote; } }
-  if (!GROUPS.length) { feed.innerHTML = '<div class="empty">' + esc(T("Aucun incident corrélé sur la période.", "No correlated incident over the period.")) + '</div>'; badges(); return; }
-  feed.innerHTML = VIEW.length ? VIEW.map(rowHtml).join("") :
-    '<div class="empty">' + esc(T("Aucun groupe pour ce filtre.", "No group for this filter.")) + ' <button type="button" class="ui-btn ui-btn--sm" data-onclick="socIncFilter(\'all\',true)">' + esc(T("Tout afficher", "Show all")) + '</button></div>';
+  var bar = q1(".incbar"); if (bar) bar.classList.toggle("incbar--more", epure() && moreOpen());
+  var ep = epure() && typeof window.socEmpty === "function";
+  if (!GROUPS.length) {
+    if (ep) socEmpty(feed, { title: T("Aucun incident", "No incident"), text: T("Aucun incident corrélé sur la période.", "No correlated incident over the period.") });
+    else feed.innerHTML = '<div class="empty">' + esc(T("Aucun incident corrélé sur la période.", "No correlated incident over the period.")) + '</div>';
+    badges(); return;
+  }
+  if (VIEW.length) feed.innerHTML = VIEW.map(rowHtml).join("");
+  else if (ep) socEmpty(feed, { title: T("Rien dans ce filtre", "Nothing in this filter"), text: T("Aucune situation ne correspond.", "No situation matches."), action: { label: T("Tout afficher", "Show all"), run: function () { window.socIncFilter("all", true); } } });
+  else feed.innerHTML = '<div class="empty">' + esc(T("Aucun groupe pour ce filtre.", "No group for this filter.")) + ' <button type="button" class="ui-btn ui-btn--sm" data-onclick="socIncFilter(\'all\',true)">' + esc(T("Tout afficher", "Show all")) + '</button></div>';
   badges();
 }
 function badges() {
   var n = GROUPS.filter(function (g) { return g.open && hot(g); }).length;
   var b = q1("#bbInc");
-  if (b) { b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n); b.setAttribute("aria-label", n + T(" groupe(s) critique(s) ou élevé(s) à traiter", " critical or high group(s) to handle")); }
+  if (b) { b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n); b.setAttribute("aria-label", pl(n, "groupe critique ou élevé à traiter", "groupes critiques ou élevés à traiter", "critical or high group to handle", "critical or high groups to handle")); }
   var a = q1('#nav a[data-p="incidents"]');
-  if (a) { var s = a.querySelector(".navbadge"); if (n) { if (!s) { s = document.createElement("span"); s.className = "navbadge"; a.appendChild(s); } s.textContent = n > 99 ? "99+" : String(n); s.title = n + T(" groupes critiques ou élevés à traiter ; ", " critical or high groups to handle; ") + (CG && CG.open_groups != null ? CG.open_groups + T(" groupes à traiter en tout (", " groups to handle in total (") + (CG.open_incidents || 0) + T(" incidents, tous niveaux)", " incidents, all levels)") : ""); } else if (s) s.remove(); }
+  if (a) { var s = a.querySelector(".navbadge"); if (n) { if (!s) { s = document.createElement("span"); s.className = "navbadge"; a.appendChild(s); } s.textContent = n > 99 ? "99+" : String(n); s.title = pl(n, "groupe critique ou élevé à traiter", "groupes critiques ou élevés à traiter", "critical or high group to handle", "critical or high groups to handle") + T(" ; ", "; ") + (CG && CG.open_groups != null ? pl(CG.open_groups, "groupe à traiter en tout (", "groupes à traiter en tout (", "group to handle in total (", "groups to handle in total (") + pl(CG.open_incidents || 0, "incident", "incidents", "incident", "incidents") + T(", tous niveaux)", ", all levels)") : ""); } else if (s) s.remove(); }
   try { if (navigator.setAppBadge) { if (n) navigator.setAppBadge(n); else navigator.clearAppBadge(); } } catch (e) { /* non pris en charge */ }
   window.SOC_HOT_GROUPS = n;
   var t = document.title.replace(/^\(\d+\+?\) /, "");
@@ -300,6 +319,8 @@ window.socCaseOpenNotified = function () { var g = byKey(NOTIFY_KEY); if (!g) re
 
 /* ---------- interactions de la liste ---------- */
 window.socIncFilter = function (f, clear) { if (FILTERS.indexOf(f) < 0) return; F = f; LS.set("soc.inc.filter", f); if (clear) { QUERY = ""; LS.set("soc.inc.q", ""); var qi = q1("#incQ"); if (qi) qi.value = ""; } render(); };
+window.socIncMore = function () { if (moreOpen() && SECOND.indexOf(F) >= 0) { F = "todo"; LS.set("soc.inc.filter", F); MORE = false; } else MORE = !MORE; render(); };
+document.addEventListener("soc:ui", function () { if (CG) render(); });
 window.socIncSort = function (s) { SORT = s; LS.set("soc.inc.sort", s); render(); };
 window.socIncQuery = function (v) { QUERY = String(v || ""); LS.set("soc.inc.q", QUERY); render(); };
 window.socCaseSel = function (ev, i) { if (ev) ev.stopPropagation(); var g = VIEW[i]; if (!g) return; if (SEL[g.key]) delete SEL[g.key]; else SEL[g.key] = true; render(); focusRow(i); };
@@ -350,7 +371,7 @@ function closeConfirm(result) {
   c.resolve(result);
   return true;
 }
-function titlesOf(groups) { var t = groups.slice(0, 6).map(function (g) { return titleOf(g) + ((g.entities || []).length ? " — " + g.entities.slice(0, 2).join(", ") : "") + (g.count > 1 ? " (×" + g.count + ")" : ""); }); if (groups.length > 6) t.push("+ " + (groups.length - 6) + T(" autre(s) groupe(s)", " more group(s)")); return t; }
+function titlesOf(groups) { var t = groups.slice(0, 6).map(function (g) { return titleOf(g) + ((g.entities || []).length ? " — " + g.entities.slice(0, 2).join(", ") : "") + (g.count > 1 ? " (×" + g.count + ")" : ""); }); if (groups.length > 6) t.push("+ " + pl(groups.length - 6, "autre groupe", "autres groupes", "more group", "more groups")); return t; }
 function closeAsk(verdict, groups, n, note, askNote) {
   var fp = verdict === "false_positive";
   return confirmDialog({ title: fp ? T("Clore comme faux positif ?", "Close as false positive?") : T("Clore comme vrai positif traité ?", "Close as handled true positive?"),
@@ -456,7 +477,7 @@ function summaryHtml(g) {
     [T("Postes et comptes visés", "Hosts and accounts targeted"), targetHtml(g)],
     [T("Premier incident", "First incident"), timeHtml(g.first_ts) + ' <span class="ui-muted">(' + esc(ago(g.first_ts)) + ')</span>'],
     [T("Dernier incident", "Last incident"), timeHtml(g.last_ts) + ' <span class="ui-muted">(' + esc(ago(g.last_ts)) + ')</span>'],
-    [T("Incidents du groupe", "Group incidents"), g.count + T(" dont ", " of which ") + g.open + T(" ouvert(s)", " open") + (dl.length ? " · " + esc(dl.join(", ")) : "")],
+    [T("Incidents du groupe", "Group incidents"), g.count + T(" dont ", " of which ") + g.open + T(g.open > 1 ? " ouverts" : " ouvert", " open") + (dl.length ? " · " + esc(dl.join(", ")) : "")],
     [T("Fenêtre analysée", "Analysed window"), win ? '<span class="ui-muted">' + esc(winLabel(win)) + '</span>' : ""]
   ]);
 }
@@ -612,7 +633,7 @@ function refreshCase(g) {
   var c = sev(g), pos = VIEW.findIndex(function (x) { return x.key === g.key; });
   setHtml(q1("#csBadges"), sevUi(c) + " " + stPill(g.status, g.open && g.open < g.count ? g.open + "/" + g.count : ""));
   var t = q1("#csTitle"); if (t) t.textContent = titleOf(g);
-  var sub = q1("#csSub"); if (sub) sub.textContent = [g.rule || "", techList(g.mitre).join(", "), g.count + T(" incident(s)", " incident(s)") + " · " + g.open + T(" ouvert(s)", " open")].filter(Boolean).join(" · ");
+  var sub = q1("#csSub"); if (sub) sub.textContent = [g.rule || "", techList(g.mitre).join(", "), pl(g.count, "incident", "incidents", "incident", "incidents") + " · " + g.open + T(g.open > 1 ? " ouverts" : " ouvert", " open")].filter(Boolean).join(" · ");
   var back = q1("#csBack"); if (back) back.hidden = STACK.length < 2;
   var pv = q1("#csPrev"), nx = q1("#csNext"); if (pv) pv.setAttribute("aria-disabled", pos <= 0 ? "true" : "false"); if (nx) nx.setAttribute("aria-disabled", (pos < 0 || pos >= VIEW.length - 1) ? "true" : "false");
   var take = q1("#cgTake"); if (take && !take.getAttribute("aria-busy")) { take.hidden = !g.open; setHtml(take, esc(T("Prendre en charge", "Take")) + (ME ? " (" + esc(ME) + ")" : "") + ' <kbd class="cs-kbd">t</kbd>'); }

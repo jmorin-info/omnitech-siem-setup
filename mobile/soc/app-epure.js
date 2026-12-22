@@ -48,6 +48,22 @@
     return box;
   };
 
+  /* ---------- vue d'ensemble : la posture Sentinel passe derrière « Plus de détails » (lot E2) ---------- */
+  /* Rien n'est supprimé : la carte garde son identifiant et son contenu ; elle change seulement de place dans la page.
+     En affichage classique elle revient à sa place d'origine (avant les deux blocs de la tête de page). */
+  function placeSentinel() {
+    var card = doc.getElementById("sentinelCard"), more = doc.getElementById("ovMore"), page = doc.getElementById("p-overview");
+    if (!card || !more || !page) return;
+    var after = doc.getElementById("kpisMore");
+    if (!classic()) {
+      if (card.parentNode !== more && after) more.insertBefore(card, after.nextSibling);
+    } else if (card.parentNode === more) {
+      var anchor = doc.getElementById("ovScope") || page.querySelector(".grid.cols");
+      if (anchor && anchor.parentNode === page) page.insertBefore(card, anchor);
+    }
+  }
+  placeSentinel();
+  doc.addEventListener("soc:ui", placeSentinel);
   /* ---------- menu « compte » ---------- */
   var button = doc.getElementById("acctBtn");
   if (!button) return;

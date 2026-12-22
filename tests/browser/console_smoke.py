@@ -46,7 +46,7 @@ with sync_playwright() as p:
   for theme in ['dark','light']:
    context=browser.new_context(viewport={'width':width,'height':height},service_workers='block')
    context.add_init_script('localStorage.setItem("soc_theme",'+json.dumps(theme)+');localStorage.setItem("soc_lang","fr");')
-   page=context.new_page(); errors=[]; mode={'value':'ok'}; geo_requests=[]; delayed=[]
+   page=context.new_page(); errors=[]; mode={'value':'ok'}; geo_requests=[]; delayed=[]; det_groups=[]
    page.on('pageerror',lambda e:errors.append(str(e)))
    def route(r):
     path=urlsplit(r.request.url).path
@@ -60,6 +60,11 @@ with sync_playwright() as p:
      if mode['value']=='geo_delayed' and hours==24:
       delayed.append((r,data));return
      return r.fulfill(content_type='application/json',body=json.dumps(data))
+    if path=='/m/api/detections':
+     grp=parse_qs(urlsplit(r.request.url).query).get('group',[''])[0];det_groups.append(grp)
+     item={'id':'d1','index':'omni-x_1','tag':'powershell_suspect','source':'sysmon','entity':'demo-account','sev':'moyen','score':5,'ts':'2026-11-20 08:12:00.000','msg':'sample message'}
+     if grp=='1':item.update({'count':3,'first_ts':'2026-11-19 08:12:00.000','last_ts':'2026-11-20 08:12:00.000','group_key':'a0504cf424ab','samples':[{'id':'d1','ts':'2026-11-20 08:12:00.000','msg':'sample message'}]})
+     return r.fulfill(content_type='application/json',body=json.dumps({'grouped':grp=='1','total':1,'total_events':3 if grp=='1' else 1,'offset':0,'size':50,'items':[item]}))
     if path.startswith('/m/api/'):
      if mode['value']=='error' and path=='/m/api/risk':return r.fulfill(status=503,content_type='application/json',body='{"available":false}')
      if mode['value']=='network_error' and path=='/m/api/network':return r.fulfill(status=503,content_type='application/json',body='{"available":false}')
@@ -218,6 +223,28 @@ with sync_playwright() as p:
    mode['value']='cached';page.locator('#refBtn').click();page.wait_for_timeout(180)
    assert page.locator('body').evaluate('(e)=>e.classList.contains("data-stale")')
    assert 'cached' in page.locator('.pro-context').inner_text().lower()
+   mode['value']='ok'
+   # lot E2: dense incident rows with the secondary filters folded, grouped detections with a flat switch, classic display asks for the flat list
+   page.evaluate('goNav("incidents")');page.wait_for_selector('#incFeed .inc.grp')
+   assert page.locator('#incChips .fchip--toggle').is_visible()
+   assert page.locator('#incChips .fchip--more').first.is_hidden()
+   page.locator('#incChips .fchip--toggle').click()
+   assert page.locator('#incChips .fchip--more').first.is_visible()
+   page.locator('#incChips .fchip--toggle').click()
+   page.evaluate('goNav("detections")');page.wait_for_selector('#detFeed .inc')
+   assert det_groups and det_groups[-1]=='1', det_groups
+   assert '\u00d73' in page.locator('#detFeed').inner_text().replace(' ','')
+   page.locator('#detFeed .inc').first.click();page.wait_for_selector('.ui-drawer')
+   assert 'sample message' in page.locator('.ui-drawer').inner_text()
+   page.keyboard.press('Escape')
+   page.locator('#detGroup button[data-g="0"]').click();page.wait_for_timeout(250)
+   assert det_groups[-1]=='0', det_groups
+   page.locator('#detGroup button[data-g="1"]').click();page.wait_for_timeout(250)
+   page.evaluate('socUi.set(true)');page.wait_for_timeout(350)
+   assert det_groups[-1]=='0' and page.locator('#detGroup').count()==0, det_groups
+   page.evaluate('goNav("incidents")');page.wait_for_selector('#incFeed .inc.grp')
+   assert page.locator('#incChips .fchip--toggle').count()==0
+   page.evaluate('socUi.set(false)');page.wait_for_timeout(250)
    mode['value']='ok'
    page.evaluate('goNav("globe")')
    page.wait_for_function('document.querySelector("#globeKpis").textContent.includes("3 h")')
