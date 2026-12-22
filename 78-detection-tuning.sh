@@ -28,7 +28,7 @@ SYS="$(get_stream_id 'OMNI - Sysmon')"
 [[ -n "$SYS" ]] || die "stream 'OMNI - Sysmon' introuvable"
 NF="$(jq -n --arg m "$NMAIL" --arg tm "$NTEAMS" '[{notification_id:$m,notification_parameters:null}]+(if $tm=="" or $tm=="null" then [] else [{notification_id:$tm,notification_parameters:null}] end)')"
 mk_a() { local T="$1" Q="$2" ST="$3"
-  api_get "/events/definitions?per_page=300" | jq -e --arg t "$T" '.event_definitions[]|select(.title==$t)' >/dev/null && { skip "alerte '$T'"; return; }
+  event_def_exists "$T" && { skip "alerte '$T'"; return; }
   jq -n --arg t "$T" --arg q "$Q" --arg st "$ST" --argjson n "$NF" '{title:$t,description:"78-detection-tuning.sh",priority:3,alert:true,
     config:{type:"aggregation-v1",query:$q,query_parameters:[],streams:[$st],group_by:[],series:[{id:"count()",type:"count"}],
       conditions:{expression:{expr:">=",left:{expr:"number-ref",ref:"count()"},right:{expr:"number",value:1}}},

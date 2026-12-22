@@ -20,6 +20,26 @@
 #         --etat (resume des snapshots).
 # =============================================================================
 set -u
+usage(){
+  cat <<'EOF'
+Usage: oms-snap-siem [--simuler | --plan | --etat | --test-restauration [--gros] [--choix] | --aide]
+  (sans argument)       snapshot selectif reel + controle + rotation (mode du timer)
+  --simuler/--plan      liste ce qui serait sauvegarde ; rien n'est modifie
+  --etat                resume des snapshots
+  --test-restauration   restaure un index sous oms-restoretest-*, compare, supprime (--gros, --choix)
+  --aide                cet aide (rien n'est execute)
+EOF
+}
+# Arguments valides AVANT tout effet de bord : un argument inconnu (« --help » par exemple) ne doit jamais
+# declencher un snapshot reel.
+case "${1:-}" in
+  ""|--simuler|--etat) ;;
+  --plan) set -- --simuler "${@:2}" ;;
+  --test-restauration) for a in "${@:2}"; do case "$a" in --gros|--choix) ;; *) echo "oms-snap-siem : option inconnue '$a' ; rien n'a ete execute." >&2; usage >&2; exit 2 ;; esac; done ;;
+  -h|--help|--aide) usage; exit 0 ;;
+  *) echo "oms-snap-siem : argument inconnu '$1' ; rien n'a ete execute." >&2; usage >&2; exit 2 ;;
+esac
+case "${1:-}" in ""|--test-restauration) ;; *) [ "$#" -le 1 ] || { echo "oms-snap-siem : un seul argument est accepte ; rien n'a ete execute." >&2; usage >&2; exit 2; } ;; esac
 export LANG=C.UTF-8
 OS=http://127.0.0.1:9200
 # Emplacements surchargeables pour les tests hors ligne uniquement.

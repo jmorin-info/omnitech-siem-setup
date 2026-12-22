@@ -365,7 +365,7 @@ NOTIFS="$(jq -n --arg e "${NOTIF_ID}" --arg t "${TEAMS_ID}" '[{notification_id:$
 
 ev_vs() { # titre prio query group series cond grace within every
   local TITLE="$1" PRIO="$2" QUERY="$3" GB="$4" SE="$5" CO="$6" GRACE="$7" WITHIN="$8" EVERY="$9"
-  [[ -n "$(event_def_id "${TITLE}")" ]] && { skip "evenement '${TITLE}' existe"; return 0; }
+  event_def_exists "${TITLE}" && { skip "evenement '${TITLE}' existe"; return 0; }
   jq -n --arg t "${TITLE}" --argjson p "${PRIO}" --arg q "${QUERY}" --arg st "${ST_VS}" \
         --argjson gb "${GB}" --argjson se "${SE}" --argjson co "${CO}" \
         --argjson w "$(( WITHIN*60000 ))" --argjson e "$(( EVERY*60000 ))" --argjson g "$(( GRACE*60000 ))" --argjson n "${NOTIFS}" '{

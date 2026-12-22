@@ -211,7 +211,7 @@ install -m 644 "$CSV" /etc/graylog/lookup/mitre-attack.csv; chown root:graylog /
 ok "MITRE aruba_*"
 NMAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"
 NF="$(jq -n --arg m "$NMAIL" '[{notification_id:$m,notification_parameters:null}]')"
-if [[ -n "$ST" ]] && ! api_get "/events/definitions?per_page=300" | jq -e '.event_definitions[]|select(.title=="OMNI - Brute force admin switch (Aruba)")' >/dev/null; then
+if [[ -n "$ST" ]] && ! event_def_exists "OMNI - Brute force admin switch (Aruba)"; then
   jq -n --arg st "$ST" --argjson n "$NF" '{title:"OMNI - Brute force admin switch (Aruba)",description:"93-aruba.sh",priority:2,alert:true,
     config:{type:"aggregation-v1",query:"alert_tag:aruba_auth_fail",query_parameters:[],streams:[$st],group_by:["aruba_client_ip"],series:[{id:"count()",type:"count"}],
       conditions:{expression:{expr:">",left:{expr:"number-ref",ref:"count()"},right:{expr:"number",value:5}}},
@@ -224,7 +224,7 @@ else skip "alerte brute-force admin switch existe"; fi
 mk_tag_alert() {  # TITRE  TAG  PRIORITE
   local T="$1" TAG="$2" PR="${3:-2}"
   [[ -z "$ST" ]] && return
-  api_get "/events/definitions?per_page=300" | jq -e --arg t "$T" '.event_definitions[]|select(.title==$t)' >/dev/null && { skip "alerte $T existe"; return; }
+  event_def_exists "$T" && { skip "alerte $T existe"; return; }
   jq -n --arg st "$ST" --arg t "$T" --arg q "alert_tag:$TAG" --argjson n "$NF" --argjson pr "$PR" \
     '{title:$t,description:"93-aruba.sh",priority:$pr,alert:true,
       config:{type:"aggregation-v1",query:$q,query_parameters:[],streams:[$st],group_by:["source"],series:[{id:"count()",type:"count"}],
@@ -237,7 +237,7 @@ mk_tag_alert "OMNI - Changement config switch (Aruba)" "aruba_config_change" 2
 mk_tag_alert "OMNI - Violation port-security (Aruba)"  "aruba_port_security" 2
 mk_tag_alert "OMNI - Boucle reseau / STP (Aruba)"      "aruba_stp_loop"      2
 # Port-flap agrege (pas de tag : requete sur le contenu) : >5 'off-line' / port / 10 min.
-if [[ -n "$ST" ]] && ! api_get "/events/definitions?per_page=300" | jq -e '.event_definitions[]|select(.title=="OMNI - Port-flap switch (Aruba)")' >/dev/null; then
+if [[ -n "$ST" ]] && ! event_def_exists "OMNI - Port-flap switch (Aruba)"; then
   jq -n --arg st "$ST" --argjson n "$NF" '{title:"OMNI - Port-flap switch (Aruba)",description:"93-aruba.sh : lien instable / boucle",priority:1,alert:true,
     config:{type:"aggregation-v1",query:"event_source:aruba AND message:\"is now off-line\"",query_parameters:[],streams:[$st],group_by:["source","aruba_port"],series:[{id:"count()",type:"count"}],
       conditions:{expression:{expr:">",left:{expr:"number-ref",ref:"count()"},right:{expr:"number",value:5}}},

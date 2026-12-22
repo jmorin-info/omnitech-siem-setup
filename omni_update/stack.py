@@ -52,6 +52,19 @@ PRERELEASE = versions.PRERELEASE_PATTERN
 VERSION_SYNTAX = re.compile(r"[0-9][A-Za-z0-9.+~:-]{0,63}")
 
 
+def local_graylog_api(system, conf=SERVER_CONF):
+    """API URL of the local Graylog, as server.conf declares it (same rule as oms-maj-siem).
+
+    The updater used to assume plain HTTP on 127.0.0.1:9000, which is wrong as soon as http_enable_tls is true: every
+    API check then failed and a host with TLS on its API could never pass the prerequisites of a stack upgrade."""
+    text = system.read(conf) or ""
+    bind = re.search(r"(?m)^\s*http_bind_address\s*=\s*(\S+)", text)
+    tls = re.search(r"(?mi)^\s*http_enable_tls\s*=\s*true\s*$", text) is not None
+    host, _, port = (bind[1] if bind else "").rpartition(":")
+    if host in ("", "0.0.0.0", "::", "[::]"):
+        host = "127.0.0.1"
+    port = port if port.isdigit() else "9000"
+    return ("https" if tls else "http") + "://" + host + ":" + port + "/api"
 class StackError(RuntimeError):
     pass
 
@@ -69,7 +82,7 @@ def _check(name, ok, detail, blocking=True):
 
 class StackUpgrade:
     def __init__(self, system, component, target, *, source=ROOT, state_dir=STATE_DIR, backup_dir=None,
-                 graylog_api=GRAYLOG_API, opensearch=OPENSEARCH, policy=None, allow_prerelease=False,
+                 graylog_api=None, opensearch=OPENSEARCH, policy=None, allow_prerelease=False,
                  allow_series_change=False, accept_no_package_rollback=False, wait_scale=1.0):
         if component not in COMPONENTS:
             raise StackError("Composant inconnu : choisir parmi " + ", ".join(sorted(COMPONENTS)))
@@ -78,7 +91,7 @@ class StackUpgrade:
         self.system, self.component, self.target = system, component, target
         self.definition = COMPONENTS[component]
         self.source, self.state_dir = Path(source), Path(state_dir)
-        self.graylog_api, self.opensearch = graylog_api.rstrip("/"), opensearch.rstrip("/")
+        self.graylog_api, self.opensearch = (graylog_api or local_graylog_api(system)).rstrip("/"), opensearch.rstrip("/")
         self.policy = policy or load_policy()
         self.allow_prerelease, self.allow_series_change = allow_prerelease, allow_series_change
         self.accept_no_package_rollback = accept_no_package_rollback

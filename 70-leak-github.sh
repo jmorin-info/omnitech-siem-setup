@@ -129,7 +129,7 @@ install -m 644 "$CSV" /etc/graylog/lookup/mitre-attack.csv; chown root:graylog /
 NMAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"
 NTEAMS="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Teams SOC")|.id')"
 T="OMNI - Fuite potentielle sur GitHub (données OMNITECH)"
-if api_get "/events/definitions?per_page=300" | jq -e --arg t "$T" '.event_definitions[]|select(.title==$t)' >/dev/null; then
+if event_def_exists "$T"; then
   skip "alerte fuite GitHub existe"
 else
   NF="$(jq -n --arg m "$NMAIL" --arg tm "$NTEAMS" '[{notification_id:$m,notification_parameters:null}]+(if $tm=="" or $tm=="null" then [] else [{notification_id:$tm,notification_parameters:null}] end)')"

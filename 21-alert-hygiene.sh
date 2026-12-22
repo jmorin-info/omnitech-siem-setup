@@ -25,7 +25,7 @@ require_api
 
 echo "==> [1/2] Tuning grace / cle / requete des definitions existantes"
 
-DEFS="$(all_event_defs)"
+DEFS="$(all_event_defs)" || die_defs
 
 # Format : TITRE|grace_ms|key_spec_json|query ("-" = requete inchangee)
 while IFS='|' read -r TITLE GRACE KEYS QUERY; do
@@ -117,7 +117,7 @@ fi
 echo "==> [3/3] Alerte Veeam : job de sauvegarde en echec / avertissement"
 
 TITLE_VEEAM="OMNI - Veeam : job en échec ou avertissement"
-EXIST="$(event_def_id "${TITLE_VEEAM}")"
+EXIST="$(event_def_id "${TITLE_VEEAM}")" || die_defs
 if [[ -n "${EXIST}" && "${EXIST}" != "null" ]]; then
   skip "definition '${TITLE_VEEAM}' existe deja"
 else
@@ -229,7 +229,7 @@ NOTIF_MAIL="$(api_get "/events/notifications?per_page=100" \
 ensure_def_simple() {  # TITLE QUERY COND_JSON WITHIN_MS EXEC_MS GRACE_MS
   local TITLE="$1" QUERY="$2" COND="$3" WITHIN="$4" EXEC="$5" GRACE="$6"
   local EXIST NEWID
-  EXIST="$(event_def_id "${TITLE}")"
+  EXIST="$(event_def_id "${TITLE}")" || die_defs
   if [[ -n "${EXIST}" && "${EXIST}" != "null" ]]; then skip "definition '${TITLE}' existe deja"; return; fi
   NEWID="$(jq -n --arg t "${TITLE}" --arg q "${QUERY}" --arg st "${ST_INTERNE}" \
               --arg n "${NOTIF_MAIL}" --argjson co "${COND}" \
@@ -273,7 +273,7 @@ ensure_def_simple "OMNI - Sauvegarde quotidienne SIEM en échec" \
 ensure_def_simple "OMNI - Snapshot OpenSearch absent (>26h)" \
   'event_action:backup_daily_ok AND backup_outil:"oms-snap-siem"' "${COND_LT1}" 93600000 21600000 43200000
 OBSOLETE="OMNI - Sauvegarde quotidienne SIEM absente (>26h)"
-OBS_ID="$(event_def_id "${OBSOLETE}")"
+OBS_ID="$(event_def_id "${OBSOLETE}")" || die_defs
 if [[ -n "${OBS_ID}" && "${OBS_ID}" != "null" ]]; then
   OBS_ETAT="$(api_get "/events/definitions/${OBS_ID}" | jq -r '.state // "?"')"
   if [[ "${OBS_ETAT}" == "DISABLED" ]]; then
@@ -313,7 +313,7 @@ for T in "OMNI - Backup config SIEM en échec" "OMNI - Backup config SIEM absent
          "OMNI - Sauvegarde quotidienne SIEM en échec" "OMNI - Snapshot OpenSearch absent (>26h)" \
          "OMNI - Disque SIEM >80% (/data)" "OMNI - PURGE D'URGENCE retention (disque presque plein)" \
          "OMNI - Rapport hebdomadaire en échec"; do
-  ID="$(event_def_id "${T}")"
+  ID="$(event_def_id "${T}")" || die_defs
   [[ -z "${ID}" || "${ID}" == "null" ]] && continue
   REP="$(api_get "/events/definitions/${ID}" \
     | jq --arg st "${ST_INTERNE}" \

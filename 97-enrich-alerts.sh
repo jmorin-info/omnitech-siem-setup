@@ -29,8 +29,9 @@ fs_from_fields() {  # $@ = champs ; sort un objet JSON
 # remplace group_by + key_spec + field_spec d'une alerte (par titre) puis PUT
 set_alert_fields() {  # TITRE  champ1 champ2 ...
   local TITLE="$1"; shift
-  local DEF ID FARR FS NEW
-  DEF="$(api_get '/events/definitions?per_page=400' | jq -c --arg t "$TITLE" '.event_definitions[]|select(.title==$t)')"
+  local DEF ID FARR FS NEW DEFS_NOW
+  DEFS_NOW="$(all_event_defs)" || die_defs
+  DEF="$(jq -c --arg t "$TITLE" '.event_definitions[]|select(.title==$t)' <<<"$DEFS_NOW")"
   [[ -z "$DEF" || "$DEF" == "null" ]] && { warn "absente: $TITLE"; return; }
   ID="$(jq -r '.id' <<<"$DEF")"
   FARR="$(printf '%s\n' "$@" | jq -R . | jq -s .)"
@@ -43,13 +44,14 @@ set_alert_fields() {  # TITRE  champ1 champ2 ...
 }
 
 echo "==> [1/2] Passe generique : field_spec=group_by sur les alertes OMNI agregees au field_spec vide"
-api_get '/events/definitions?per_page=400' \
+ALL_DEFS="$(all_event_defs)" || die_defs
+printf '%s\n' "$ALL_DEFS" \
   | jq -r '.event_definitions[] | select(.title|startswith("OMNI"))
            | select(.config.type=="aggregation-v1")
            | select((.field_spec|length)==0 and (.config.group_by|length)>0)
            | .title' | sort -u | while read -r T; do
   [[ -z "$T" ]] && continue
-  GB="$(api_get '/events/definitions?per_page=400' | jq -r --arg t "$T" '.event_definitions[]|select(.title==$t)|.config.group_by[]' | tr '\n' ' ')"
+  GB="$(jq -r --arg t "$T" '.event_definitions[]|select(.title==$t)|.config.group_by[]' <<<"$ALL_DEFS" | tr '\n' ' ')"
   set_alert_fields "$T" $GB
 done
 
@@ -69,7 +71,8 @@ echo "==> [3/3] Alertes de PRESENCE (group_by vide) : field_spec contexte SANS t
 # contexte (template-v1, require_values:false) sans modifier query/group_by/condition (PUT verifie sur).
 CTX_FIELDS=(host user src_ip net_segment alert_tag mitre_technique event_action)
 FS_CTX="$(fs_from_fields "${CTX_FIELDS[@]}")"
-api_get '/events/definitions?per_page=500' \
+ALL_DEFS="$(all_event_defs)" || die_defs
+printf '%s\n' "$ALL_DEFS" \
   | jq -r '.event_definitions[] | select(.title|startswith("OMNI"))
            | select(.config.type=="aggregation-v1")
            | select((.field_spec|length)==0 and ((.config.group_by // [])|length)==0)

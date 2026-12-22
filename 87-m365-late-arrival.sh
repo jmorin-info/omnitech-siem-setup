@@ -29,6 +29,7 @@ WIN_MIN="${M365_LATE_WINDOW_MIN:-180}"
 SID="$(get_stream_id "OMNI - M365")"; [[ -n "${SID}" ]] || die "stream 'OMNI - M365' not found"
 BK="${OMNI_BACKUP_DIR:-/var/backups/siem}/m365-late-arrival-$(date +%Y%m%d-%H%M%S)"
 N=0
+DEFS_ALL="$(all_event_defs)" || die_defs
 while IFS= read -r ID; do
   CUR="$(api_get "/events/definitions/${ID}")"
   TITLE="$(jq -r .title <<<"${CUR}")"
@@ -43,12 +44,12 @@ while IFS= read -r ID; do
   jq --arg q "${NQ}" --argjson w "$(( WIN_MIN * 60000 ))" \
      '.config.query=$q | .config.search_within_ms=$w | del(.updated_at,.matched_at,._scope)' <<<"${CUR}" \
     | api_put "/events/definitions/${ID}?schedule=true" >/dev/null && ok "updated" || warn "update failed: ${TITLE}"
-done < <(api_get "/events/definitions?per_page=1000" | jq -r --arg s "${SID}" --argjson w "$(( WIN_MIN * 60000 ))" '
+done < <(jq -r --arg s "${SID}" --argjson w "$(( WIN_MIN * 60000 ))" '
   .event_definitions[]
   | select(.config.type == "aggregation-v1")
   | select((.config.streams // []) == [$s])
   | select(.config.search_within_ms < $w and .config.execute_every_ms <= 3600000)
   | select(((.config.query // "") | contains("gl2_receive_timestamp")) | not)
-  | .id')
+  | .id' <<<"${DEFS_ALL}")
 if (( DRY )); then echo "    dry run: ${N} definition(s) would change"; else
   (( N )) && ok "${N} definition(s) adjusted (backup ${BK})" || skip "no M365 definition to adjust"; fi

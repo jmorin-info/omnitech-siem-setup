@@ -25,7 +25,9 @@
 
 ## Overview
 
-A new site is installed by one entry point, `install.sh`, which runs `tools/install-platform.py`. The installer reads
+A new site is installed by one entry point, `install.sh`, which runs `tools/install-platform.py`. An existing host is never
+reprovisioned: it is updated through its own single entry point, `update.sh` (read-only plan first), described in
+[Updating](updating.md#0-plan-the-whole-update-single-entry-point). The installer reads
 the [site configuration](glossary.md#site-configuration) file `00-vars.env`, checks the host, prints a plan, and on
 `--apply` runs the core provisioning scripts in a fixed order. It installs the `core-soc` profile:
 

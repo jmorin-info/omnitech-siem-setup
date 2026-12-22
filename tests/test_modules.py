@@ -234,6 +234,84 @@ def test_apply_upgrade_and_rollback(tmp_path):
     assert not (root / "etc/omni-siem/modules.d").exists()
 
 
+class FakeSystemctl:
+    """Runner with a real state per unit: answers is-enabled / is-active and applies enable, disable, start, stop."""
+    simulate = False
+    def __init__(self, enabled=(), active=()):
+        self.enabled, self.active, self.calls = set(enabled), set(active), []
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        verb = argv[1]
+        units = [a for a in argv[2:] if not a.startswith("--")]
+        now = "--now" in argv
+        for unit in units:
+            if verb == "is-enabled":
+                return 0 if unit in self.enabled else 1
+            if verb == "is-active":
+                return 0 if unit in self.active else 3
+            if verb == "enable":
+                self.enabled.add(unit)
+                if now:
+                    self.active.add(unit)
+            elif verb == "disable":
+                self.enabled.discard(unit)
+                if now:
+                    self.active.discard(unit)
+            elif verb == "start":
+                self.active.add(unit)
+            elif verb == "stop":
+                self.active.discard(unit)
+        return 0
+TIMER = "omni-fortidhcp-fetch.timer"
+def _timer_root(tmp_path):
+    root = tmp_path / "root"
+    _secret(root)
+    unit = root / "etc/systemd/system" / TIMER
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Timer]\n", encoding="utf-8")
+    return root
+def _mutations(runner):
+    return [c for c in runner.calls if c[1] in ("enable", "disable", "start", "stop")]
+def test_rollback_does_not_stop_a_collector_that_was_already_running(tmp_path):
+    root, state = _timer_root(tmp_path), tmp_path / "state"
+    runner = FakeSystemctl(enabled={TIMER}, active={TIMER})
+    applied = mod.apply(MULTISITE, root=root, state_dir=state, apply=True, runner=runner)
+    journal = json.loads((state / "transactions" / (applied["transaction"] + ".json")).read_text(encoding="utf-8"))
+    entry = next(t for t in journal["timers"] if t["timer"] == TIMER)
+    assert entry["before_enabled"] is True and entry["before_active"] is True and entry["changed"] is False
+    before = len(runner.calls)
+    plan = mod.rollback(applied["transaction"], root=root, state_dir=state)
+    assert any("inchange" in s.get("action", "") for s in plan["steps"] if s.get("timer") == TIMER)
+    mod.rollback(applied["transaction"], root=root, state_dir=state, apply=True, runner=runner)
+    assert _mutations(type("R", (), {"calls": runner.calls[before:]})) == []
+    assert TIMER in runner.enabled and TIMER in runner.active
+def test_rollback_disables_a_timer_that_the_apply_enabled(tmp_path):
+    root, state = _timer_root(tmp_path), tmp_path / "state"
+    runner = FakeSystemctl()
+    applied = mod.apply(MULTISITE, root=root, state_dir=state, apply=True, runner=runner)
+    assert TIMER in runner.enabled and TIMER in runner.active
+    mod.rollback(applied["transaction"], root=root, state_dir=state, apply=True, runner=runner)
+    assert TIMER not in runner.enabled and TIMER not in runner.active
+def test_rollback_restores_an_enabled_but_stopped_timer(tmp_path):
+    root, state = _timer_root(tmp_path), tmp_path / "state"
+    runner = FakeSystemctl(enabled={TIMER})
+    applied = mod.apply(MULTISITE, root=root, state_dir=state, apply=True, runner=runner)
+    assert TIMER in runner.active
+    mod.rollback(applied["transaction"], root=root, state_dir=state, apply=True, runner=runner)
+    assert TIMER in runner.enabled and TIMER not in runner.active
+def test_journal_is_written_before_the_first_change(tmp_path):
+    root, state = _timer_root(tmp_path), tmp_path / "state"
+    class Failing(FakeSystemctl):
+        def __call__(self, argv):
+            if argv[1] == "enable":
+                raise RuntimeError("interrupted")
+            return super().__call__(argv)
+    with pytest.raises(RuntimeError):
+        mod.apply(MULTISITE, root=root, state_dir=state, apply=True, runner=Failing())
+    journals = list((state / "transactions").glob("*.json"))
+    assert len(journals) == 1
+    data = json.loads(journals[0].read_text(encoding="utf-8"))
+    assert data["status"] == "applying" and data["timers"][0]["timer"] == TIMER
 def test_switching_profile_disables_and_uninstall_requires_site_change(tmp_path):
     root = tmp_path / "root"
     _secret(root)
@@ -348,8 +426,10 @@ def test_apply_reloads_systemd_enables_timers_and_reports_real_state(tmp_path):
     timer.write_text("[Timer]\n", encoding="utf-8")
     stub = _SystemctlStub()
     report = mod.apply(MULTISITE, root=root, state_dir=tmp_path / "etat", apply=True, runner=stub)
-    assert stub.calls[0] == ["systemctl", "daemon-reload"]
-    assert stub.calls[1] == ["systemctl", "enable", "--now", "omni-fortidhcp-fetch.timer"]
+    changing = [c for c in stub.calls if c[1] not in ("is-enabled", "is-active")]  # state queries are read-only
+    assert changing[0] == ["systemctl", "daemon-reload"]
+    assert changing[1] == ["systemctl", "enable", "--now", "omni-fortidhcp-fetch.timer"]
+    assert stub.calls[0][1] == "is-enabled", "the state of each timer is read before anything changes"
     assert report["timers"] == [{"timer": "omni-fortidhcp-fetch.timer", "action": "enable", "rc": 0, "ok": True,
                                  "etat": "actif, activé"}] and report["timer_failures"] == []
     broken = _SystemctlStub(broken={"omni-fortidhcp-fetch.timer"})

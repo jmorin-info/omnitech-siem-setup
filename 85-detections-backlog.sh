@@ -27,7 +27,7 @@ NOTIFS="$(jq -nc --arg t "$TEAMS_ID" --arg tr "$TRIAGE_ID" \
 # mk_detect <titre> <prio> <query> <stream> <group_by_json> <seuil> <within_ms> <every_ms> <grace_ms> <desc>
 mk_detect() {
   local T="$1" P="$2" Q="$3" S="$4" GB="$5" TH="$6" W="$7" E="$8" G="$9" D="${10}"
-  if [[ -n "$(event_def_id "${T}")" ]]; then skip "detection '${T}' existe"; return; fi
+  if event_def_exists "${T}"; then skip "detection '${T}' existe"; return; fi
   local ID
   ID="$(jq -n --arg t "$T" --argjson p "$P" --arg q "$Q" --arg s "$S" --argjson gb "$GB" \
         --argjson th "$TH" --argjson w "$W" --argjson e "$E" --argjson g "$G" --arg d "$D" --argjson n "$NOTIFS" \

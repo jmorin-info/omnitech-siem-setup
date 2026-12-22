@@ -82,7 +82,7 @@ BW_STREAM="$(get_stream_id 'OMNI - BunkerWeb')"
 TITLE="OMNI - WAF : IP attaquante (>=20 blocages / IP / 6h) -> SOAR"
 [[ -n "${SOAR_NID}" ]] || die "notification SOAR absente (lancer 36-soar.sh d'abord)"
 [[ -n "${BW_STREAM}" ]] || die "stream BunkerWeb absent"
-EXIST="$(api_get "/events/definitions?per_page=300" | jq -r --arg t "$TITLE" '.event_definitions[]?|select(.title==$t)|.id')"
+EXIST="$(event_def_id "$TITLE")" || die_defs
 if [[ -n "${EXIST}" ]]; then
   skip "alerte WAF->SOAR existe (${EXIST})"
 else
@@ -115,7 +115,7 @@ echo "==> [C] Alerte WAF scanner 404 RECIDIVISTE -> SOAR (>=150 erreurs 404 / sr
 # TTL 24h cote omni-soar, renouvele tant que le scan continue -> blocage de fait
 # permanent pour un scanner persistant, auto-nettoye des qu'il s'arrete.
 TITLE_R="OMNI - WAF : scanner 404 récidiviste (>=150 / IP / 6h) -> SOAR"
-EXIST_R="$(api_get "/events/definitions?per_page=300" | jq -r --arg t "$TITLE_R" '.event_definitions[]?|select(.title==$t)|.id')"
+EXIST_R="$(event_def_id "$TITLE_R")" || die_defs
 if [[ -n "${EXIST_R}" ]]; then
   skip "alerte 404-recidiviste->SOAR existe (${EXIST_R})"
 elif [[ -n "${SOAR_NID}" && -n "${BW_STREAM}" ]]; then

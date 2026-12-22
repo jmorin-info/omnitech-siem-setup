@@ -98,7 +98,8 @@ echo "==> [3/4] Triage = gardien UNIVERSEL du mail (couvre toutes les defs OMNI)
 # est remailee par le triage. Teams reste cable (firehose). Pagine (cf doublons).
 MAIL_NID="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"
 n=0
-for id in $(all_event_defs | jq -r '.event_definitions[] | select(.title|startswith("OMNI")) | .id'); do
+DEFS_ALL="$(all_event_defs)" || die_defs
+for id in $(jq -r '.event_definitions[] | select(.title|startswith("OMNI")) | .id' <<<"${DEFS_ALL}"); do
   DEF="$(api_get "/events/definitions/${id}")"
   # ne PUT que si un changement est necessaire (idempotent, evite le bruit)
   echo "${DEF}" | jq -e --arg m "$MAIL_NID" --arg tr "$TRIAGE_NID" \
@@ -114,7 +115,8 @@ done
 ok "${n} definitions (re)cablees vers le Triage"
 
 echo "==> [4/4] Verification"
-MAILDIR="$(all_event_defs | jq -r --arg m "$MAIL_NID" '[.event_definitions[]|select(.notifications[]?.notification_id==$m)]|length')"
+DEFS_ALL="$(all_event_defs)" || die_defs
+MAILDIR="$(jq -r --arg m "$MAIL_NID" '[.event_definitions[]|select(.notifications[]?.notification_id==$m)]|length' <<<"${DEFS_ALL}")"
 echo "    definitions avec mail DIRECT restant : ${MAILDIR} (cible 0)"
 echo
 echo "=== 38 termine. Triage actif : Teams=firehose, Mail=critique trie. ==="

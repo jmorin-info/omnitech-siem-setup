@@ -168,7 +168,7 @@ echo "  Notifications MAIL detectees (retirees pour 'console') : $(echo "${ALL_N
 echo
 
 # --- Cache de toutes les defs (pagine) pour resolution par titre -------------
-ALLDEFS="$(all_event_defs)"
+ALLDEFS="$(all_event_defs)" || die_defs
 
 # notif_titles <def-json> : liste lisible des titres de notifs attachees
 notif_titles() {
