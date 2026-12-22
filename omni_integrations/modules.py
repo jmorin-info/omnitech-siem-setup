@@ -606,7 +606,7 @@ def apply(site_path=SITE_CONFIG, *, root="/", catalog_root=CATALOG, repo_root=No
         report["refused"] = "défauts bloquants : rien n'est appliqué"
         return report
     changes, journal = [], {"transaction": uuid.uuid4().hex, "date": _now(), "root": str(root),
-                            "markers": {}, "timers": [], "created_dir": False}
+                            "markers": {}, "timers": [], "created_dir": False, "status": "applying"}
     for item in report["modules"]:
         mid, marker = item["id"], read_marker(root, item["id"])
         if item["action"] in ("activer", "reconfigurer") or item["action"].startswith("mettre à niveau"):
@@ -627,6 +627,13 @@ def apply(site_path=SITE_CONFIG, *, root="/", catalog_root=CATALOG, repo_root=No
         directory.mkdir(parents=True, mode=0o755)
         journal["created_dir"] = True
     by_id = {item["id"]: item for item in report["modules"]}
+    # The journal is written BEFORE anything changes, with the state each timer has right now, so that an
+    # interrupted run can still be undone and a rollback restores exactly what was there (it must not stop
+    # collectors that were already running before the apply).
+    timer_changes = [(o, a) for k, o, a in changes if k == "timer"]
+    journal["timers"] = _timer_entries(timer_changes, root, runner)
+    state = _state_dir(root, state_dir)
+    _write_atomic(state / "transactions" / (journal["transaction"] + ".json"), json.dumps(journal, indent=2) + "\n", 0o600)
     for kind, obj, action in changes:
         if kind == "marker" and action == "écrire":
             item = by_id[obj]
@@ -635,15 +642,49 @@ def apply(site_path=SITE_CONFIG, *, root="/", catalog_root=CATALOG, repo_root=No
                  "date": journal["date"], "transaction": journal["transaction"]}, sort_keys=True) + "\n")
         elif kind == "marker":
             _marker_path(root, obj).unlink(missing_ok=True)
-    report["timers"] = _apply_timers([(o, a) for k, o, a in changes if k == "timer"], root, runner, journal)
+    report["timers"] = _apply_timers(timer_changes, root, runner, journal)
     report["timer_failures"] = [t["timer"] for t in report["timers"] if not t["ok"]]
-    state = _state_dir(root, state_dir)
+    journal["status"] = "applied"
     _write_atomic(state / "transactions" / (journal["transaction"] + ".json"), json.dumps(journal, indent=2) + "\n", 0o600)
     report["transaction"] = journal["transaction"]
     report["commands"] = runner.calls
     return report
 
 
+def _timer_entries(timer_changes, root, runner):
+    """Journal entries for the timers whose unit exists, with their state before the change.
+
+    ``before_enabled`` / ``before_active`` are None under a simulating runner (nothing real to read) and for
+    journals written before this field existed; rollback then falls back to the inverse action.
+    ``changed`` says whether the requested action would alter that state: only those are restored.
+    """
+    entries = []
+    simulated = getattr(runner, "simulate", False)
+    for timer, action in timer_changes:
+        if not _under(root, "/etc/systemd/system/" + timer).is_file():
+            continue
+        entry = {"timer": timer, "action": action, "before_enabled": None, "before_active": None, "changed": True}
+        if not simulated:
+            enabled = runner(["systemctl", "is-enabled", "--quiet", timer]) == 0
+            active = runner(["systemctl", "is-active", "--quiet", timer]) == 0
+            wanted = action == "enable"
+            entry.update(before_enabled=enabled, before_active=active, changed=enabled != wanted or active != wanted)
+        entries.append(entry)
+    return entries
+def _restore_timer(item, runner):
+    """Put one timer back exactly as it was before the transaction (no-op when the apply did not change it)."""
+    reverse = {"enable": "disable", "disable": "enable"}
+    if item.get("before_enabled") is None:
+        runner(["systemctl", reverse[item["action"]], "--now", item["timer"]])  # legacy journal or simulation
+        return
+    if not item.get("changed", True):
+        return
+    if item["before_enabled"]:
+        runner(["systemctl", "enable"] + (["--now"] if item["before_active"] else []) + [item["timer"]])
+        if not item["before_active"]:
+            runner(["systemctl", "stop", item["timer"]])
+    else:
+        runner(["systemctl", "disable"] + (["--now"] if not item["before_active"] else []) + [item["timer"]])
 def _apply_timers(timer_changes, root, runner, journal):
     """daemon-reload, enable/disable --now, puis état réel de chaque timer (jamais un simple recopiage du plan)."""
     results, present = [], []
@@ -657,7 +698,6 @@ def _apply_timers(timer_changes, root, runner, journal):
         runner(["systemctl", "daemon-reload"])
     simulated = getattr(runner, "simulate", False)
     for timer, action in present:
-        journal["timers"].append({"timer": timer, "action": action})
         rc = runner(["systemctl", action, "--now", timer])
         if simulated:
             results.append({"timer": timer, "action": action, "rc": rc, "ok": True, "etat": "simulation"})
@@ -679,7 +719,14 @@ def rollback(transaction, *, root="/", state_dir=None, apply=False, runner=None)
     for mid, previous in journal["markers"].items():
         steps.append({"marker": mid, "restore": "absent" if previous is None else f"rév. {previous.get('revision')}"})
     reverse = {"enable": "disable", "disable": "enable"}
-    steps += [{"timer": t["timer"], "action": reverse[t["action"]]} for t in journal["timers"]]
+    for t in journal["timers"]:
+        if t.get("before_enabled") is None:
+            steps.append({"timer": t["timer"], "action": reverse[t["action"]], "note": "etat anterieur inconnu (journal ancien ou simulation)"})
+        elif t.get("changed", True):
+            steps.append({"timer": t["timer"], "action": "restaurer", "etat_anterieur":
+                          ("actif" if t["before_active"] else "inactif") + ", " + ("active" if t["before_enabled"] else "desactive")})
+        else:
+            steps.append({"timer": t["timer"], "action": "inchange (deja dans cet etat avant la transaction)"})
     result = {"mode": "rollback" if apply else "simulation", "transaction": transaction, "steps": steps}
     if not apply:
         return result
@@ -690,7 +737,7 @@ def rollback(transaction, *, root="/", state_dir=None, apply=False, runner=None)
         else:
             _write_atomic(_marker_path(root, mid), json.dumps(previous, sort_keys=True) + "\n")
     for item in reversed(journal["timers"]):
-        runner(["systemctl", reverse[item["action"]], "--now", item["timer"]])
+        _restore_timer(item, runner)
     if journal.get("created_dir"):
         directory = _under(root, MODULES_DIR)
         if directory.is_dir() and not any(directory.iterdir()):
@@ -718,11 +765,10 @@ def uninstall(module_id, site_path=SITE_CONFIG, *, root="/", catalog_root=CATALO
     runner = runner or Runner(simulate=Path(root) != Path("/"))
     journal = {"transaction": uuid.uuid4().hex, "date": _now(), "root": str(root),
                "markers": {module_id: read_marker(root, module_id)}, "timers": [], "created_dir": False}
+    journal["timers"] = _timer_entries([(t, "disable") for t in timers], root, runner)
     _marker_path(root, module_id).unlink(missing_ok=True)
-    for timer in timers:
-        if _under(root, "/etc/systemd/system/" + timer).is_file():
-            journal["timers"].append({"timer": timer, "action": "disable"})
-            runner(["systemctl", "disable", "--now", timer])
+    for item in journal["timers"]:
+        runner(["systemctl", "disable", "--now", item["timer"]])
     _write_atomic(_state_dir(root, state_dir) / "transactions" / (journal["transaction"] + ".json"),
                   json.dumps(journal, indent=2) + "\n", 0o600)
     result["transaction"], result["commands"] = journal["transaction"], runner.calls
