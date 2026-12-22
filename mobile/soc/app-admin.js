@@ -192,6 +192,7 @@
   function drawerRender() {
     var host = drawerHost();
     if (!host) return;
+    var scrolls = [].map.call(host.querySelectorAll(".ui-drawer__body"), function (b) { return b.scrollTop; });   // 22/12/2026 : un nouvel empilement ne remet pas les couches du dessous en haut
     host.innerHTML = DR.map(function (L, k) {
       var top = k === DR.length - 1, nested = k > 0;
       return '<div class="ui-scrim' + (nested ? " ui-scrim--nested" : "") + '" role="presentation" tabindex="-1" data-onclick="admDrawerClose()"></div>' +
@@ -203,6 +204,7 @@
         '<div class="ui-drawer__body">' + L.body + "</div>" +
         (L.foot ? '<div class="ui-drawer__foot">' + L.foot + "</div>" : "") + "</div>";
     }).join("");
+    [].forEach.call(host.querySelectorAll(".ui-drawer__body"), function (b, k) { if (scrolls[k]) b.scrollTop = scrolls[k]; });
     var tops = host.querySelectorAll(".ui-drawer");
     var topEl = tops[tops.length - 1];
     if (topEl) { var f = topEl.querySelector(".ui-drawer__head .ui-btn:last-child") || topEl; try { f.focus(); } catch (e) { /* focus impossible */ } }
@@ -210,6 +212,7 @@
   /* o = { title, sub (HTML sûr), body (HTML sûr), foot (HTML sûr) } */
   function drawerOpen(o) {
     o.opener = document.activeElement;
+    o.openerKey = o.opener && o.opener.getAttribute ? o.opener.getAttribute("data-onclick") : null;   // la couche du dessous est redessinée : on retrouve le bouton d'origine par son gestionnaire
     DR.push(o);
     drawerRender();
   }
@@ -218,6 +221,11 @@
     drawerRender();
     if (!DR.length && typeof window.socCrumb === "function") window.socCrumb("");   // le dernier niveau du fil d'Ariane suit le dernier tiroir
     if (L && L.opener && !DR.length) { try { L.opener.focus(); } catch (e) { /* élément disparu */ } }
+    else if (L && L.openerKey && DR.length && !(L.opener && L.opener.isConnected)) {
+      var tl = document.querySelectorAll("#admDrawerHost .ui-drawer"), tel = tl[tl.length - 1], again = null;
+      if (tel) [].forEach.call(tel.querySelectorAll("[data-onclick]"), function (x) { if (!again && x.getAttribute("data-onclick") === L.openerKey) again = x; });
+      if (again) { try { again.focus(); } catch (e) { /* élément disparu */ } }
+    }
   }
   function drawerCloseAll() {
     var first = DR[0];

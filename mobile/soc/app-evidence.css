@@ -1,0 +1,11 @@
+/* Evidence layer of the common drawer: only what the shared classes (.ui-*) do not cover. Colours come from tokens. */
+.evidence-utc{display:block;color:var(--text-3);font-size:var(--fs-xs);font-family:var(--font-mono)}
+.evidence-pre{margin:0;padding:var(--sp-3);background:var(--surface-sunken);border:1px solid var(--border);border-radius:var(--r-md);color:var(--text);font:var(--fw-regular) var(--fs-xs)/var(--lh-body) var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.ui-drawer__section > p.ui-muted{margin:var(--sp-2) 0 0}
+.evidence-limits{margin:var(--sp-2) 0 0;padding-left:var(--sp-5);font-size:var(--fs-sm);line-height:var(--lh-body);color:var(--text-2)}
+.evidence-raw{margin-top:var(--sp-3)}
+.evidence-raw summary{cursor:pointer;color:var(--accent);font-size:var(--fs-sm);margin-bottom:var(--sp-2)}
+.evidence-links,.evidence-pivots{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-2)}
+.evidence-links .ui-btn{max-width:100%;white-space:normal;text-align:left;text-decoration:none;overflow-wrap:anywhere}
+.evidence-pivot{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.evidence-open{margin-top:var(--sp-2)}
