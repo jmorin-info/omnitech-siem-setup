@@ -57,6 +57,11 @@
       global_window: text("Fenêtre globale", "Global window"), unknown: text("Non précisé", "Not specified") };
     return m[k] || (empty(k) ? text("Non précisé", "Not specified") : k);
   }
+  var REDUNDANT_ROLE = /^(account|compte|user|utilisateur|host|hostname|poste|machine|ip|address|adresse)$/i;
+  function entityKind(k) {
+    var m = { user: text("Utilisateur", "User"), host: text("Poste", "Host"), ip: text("Adresse IP", "IP address") };
+    return m[k] || k;
+  }
   function section(parent, title) {
     var s = node("section", "ui-drawer__section"); s.appendChild(node("h3", "", title)); parent.appendChild(s); return s;
   }
@@ -124,7 +129,11 @@
     var s6 = section(out, text("Entités liées", "Related entities")), box = node("div", "evidence-pivots"), n = 0;
     (Array.isArray(d.entities) ? d.entities : []).forEach(function (en2) {
       if (["user", "host", "ip"].indexOf(en2.kind) < 0 || typeof en2.value !== "string" || !en2.value) return;
-      var b2 = node("button", "ui-btn ui-btn--sm evidence-pivot", en2.kind + " · " + en2.value + (en2.role ? " · " + en2.role : "")); b2.type = "button";
+      // 22/12/2026 : le type est dit une seule fois, par un mot lisible ; le rôle n'est ajouté que s'il apprend quelque chose
+      var b2 = node("button", "ui-btn ui-btn--sm evidence-pivot"); b2.type = "button";
+      b2.appendChild(node("span", "evidence-pivot__kind", entityKind(en2.kind)));
+      b2.appendChild(node("span", "evidence-pivot__value", en2.value));
+      if (en2.role && !REDUNDANT_ROLE.test(String(en2.role))) b2.appendChild(node("span", "evidence-pivot__role", en2.role));
       b2.setAttribute("data-evi-kind", en2.kind); b2.setAttribute("data-evi-value", en2.value); box.appendChild(b2); n++;
     });
     if (n) s6.appendChild(box); else s6.appendChild(node("p", "ui-muted", text("Aucune entité typée fournie.", "No typed entity supplied.")));
