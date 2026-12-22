@@ -74,6 +74,7 @@ def main(argv=None):
     rollback.add_argument("--apply", action="store_true")
     rollback.add_argument("--force", action="store_true", help="écraser aussi les fichiers modifiés depuis la transaction")
     commands.add_parser("history", help="transactions enregistrées")
+    commands.add_parser("unlock", help="supprimer un verrou orphelin (processus disparu) après un arrêt brutal")
     commands.add_parser("verify", help="contrôle de santé (lecture seule)")
     commands.add_parser("components", help="liste des composants")
     for command in commands.choices.values():
@@ -87,6 +88,14 @@ def main(argv=None):
                         emit=None if args.json else (lambda line: print("  " + line, flush=True)))
     if args.command == "verify":
         return verify(Path(deployer.home), args.json)
+    if args.command == "unlock":
+        result = deployer.unlock()
+        print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else
+              ("Verrou supprimé (processus " + str(result["pid"]) + " absent)." + (
+               " Transactions interrompues à examiner : " + ", ".join(result["interrupted_transactions"])
+               + " (rollback <id> puis plan) " if result["interrupted_transactions"] else "") if result["removed"]
+               else "Aucun verrou."))
+        return 0
     if args.command == "history":
         entries = deployer.history()
         if args.json:
