@@ -96,6 +96,16 @@ def test_an_episode_spans_at_most_four_hours_or_the_rule_window_when_longer():
     assert cor._episode_s("DLP-028") == 24 * 3600                    # a daily rule keeps one episode per day
 
 
+def test_an_informational_ai_signal_gets_no_version_for_its_growth_alone():
+    from omni_dlp.correlate import EVALUATED
+    cor = Correlator(settings(), None, {})
+    spec = EVALUATED["DLP-003"]
+    episode = {"conf": 0, "sev": "INFO", "lvl": 0, "m": 1, "pn": 4}
+    finding = {"m": 1, "lvl": 0, "thr": 1}
+    assert cor._grew(spec, episode, finding, 0, "INFO", 40) == (False, False)        # confidence 0: an ordinary use
+    assert cor._grew(spec, dict(episode, conf=20), finding, 20, "INFO", 4)[0]          # scored: its growth is published
+
+
 # --------------------------------------------------------------------------- recipients accumulated over the episode
 def test_each_version_carries_all_recipients_of_the_episode_and_the_state_keeps_a_bounded_list():
     e = new_engine()

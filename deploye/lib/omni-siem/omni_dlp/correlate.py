@@ -796,7 +796,10 @@ class Correlator:
         if spec["mode"] == "event":
             need = 1
         elif spec["mode"] == "ai":
-            need = max(AI_MIN_NEW_MEMBERS, published)
+            # an informational AI signal (confidence 0 before and now) gets no version for its growth alone: its members
+            # are 15-minute aggregates, so their number is the duration of an ordinary use (replay of 23/12/2026: 239 of
+            # the 258 growth versions of DLP-003 were at confidence 0)
+            need = max(AI_MIN_NEW_MEMBERS, published) if (confidence or episode["conf"]) else float("inf")
         else:
             need = max(MIN_NEW_MEMBERS, -(-published // 2))
         last = episode.get("m") or 0
