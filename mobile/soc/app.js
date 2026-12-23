@@ -465,10 +465,12 @@ async function loadAll(opts){
   try{
     // Chaque bloc s'affiche dès que sa lecture répond : un point d'API lent ne bloque plus toute la page,
     // et une lecture en échec n'affiche « indisponible » que pour son propre bloc.
+    /* 23/12/2026 : une réponse demandée pour une portée quittée entre-temps n'est plus dessinée (elle s'affichait sous le titre de la nouvelle portée). */
+    const sc=window.socScope||"behavior",inScope=show=>d=>{if((window.socScope||"behavior")===sc)show(d);};
     const parts=[
       // 21/12/2026 : indicateurs en objets distincts (/overview-stats) ; courbe, tactiques et top suivent la portée choisie
-      ["/overview-stats",k=>renderKpis(k),"#kpis"],["/timeseries?scope="+(window.socScope||"behavior"),ts=>renderTs(ts)],["/by-tactic?scope="+(window.socScope||"behavior"),tac=>renderTac(tac)],
-      ["/top-detections?scope="+(window.socScope||"behavior"),det=>renderDet(det)],["/top-sources",src=>renderSrc(src)],["/case-groups",inc=>renderCases(inc)],
+      ["/overview-stats",k=>renderKpis(k),"#kpis"],["/timeseries?scope="+sc,inScope(ts=>renderTs(ts))],["/by-tactic?scope="+sc,inScope(tac=>renderTac(tac))],
+      ["/top-detections?scope="+sc,inScope(det=>renderDet(det))],["/top-sources",src=>renderSrc(src)],["/case-groups",inc=>renderCases(inc)],
       ["/attack-matrix",mtx=>renderMatrix(mtx.matrix)],["/health",h=>renderHealth(h),"health"],["/risk",r=>renderRisk(r),"risk"]];
     const out=await Promise.all(parts.map(([u,show])=>j(u).then(d=>{show(d);return {ok:true,d:d};}).catch(e=>({ok:false,e:e}))));
     if(out.some(x=>x.e==="auth"))throw"auth";
@@ -694,9 +696,10 @@ function setScope(s){
   window.socScope=s;try{localStorage.setItem("soc.scope",s);}catch(e){}
   ovScopeBar();
   const q="?scope="+s;
-  j("/timeseries"+q).then(d=>renderTs(d)).catch(()=>{});
-  j("/by-tactic"+q).then(d=>renderTac(d)).catch(()=>{});
-  j("/top-detections"+q).then(d=>renderDet(d)).catch(()=>{});
+  const cur=show=>d=>{if(window.socScope===s)show(d);};   // deux clics rapprochés : seule la dernière portée choisie est dessinée
+  j("/timeseries"+q).then(cur(renderTs)).catch(()=>{});
+  j("/by-tactic"+q).then(cur(renderTac)).catch(()=>{});
+  j("/top-detections"+q).then(cur(renderDet)).catch(()=>{});
 }
 /* Évolution : une clé explicite par tuile, « nouveau » quand la période précédente était vide. */
 var KTREND={},KTREND_FROM=null;
@@ -1146,7 +1149,9 @@ const M365CODE={
 function codeLabel(c){return (M365CODE[LANG]||M365CODE.fr)[String(c)]||("code "+esc(String(c)));}
 function loadInvestigation(who,kind){const w=$("#invWrap");if(!w)return;
   w.innerHTML=`<div class="blk inv"><div class="lbl">${ic("globe")} ${t("inv_title")}</div><div class="muted">${t("inv_analyzing")}</div></div>`;
-  j("/investigate?kind="+encodeURIComponent(kind||"user")+"&u="+encodeURIComponent(who)+"&days=14").then(renderInvestigation).catch(()=>{const x=$("#invWrap");
+  /* 23/12/2026 : la réponse d'un dossier remplacé entre-temps par un autre n'est plus écrite dans le dossier affiché. */
+  const tok=ENT_TOK;
+  j("/investigate?kind="+encodeURIComponent(kind||"user")+"&u="+encodeURIComponent(who)+"&days=14").then(d=>{if(tok===ENT_TOK)renderInvestigation(d);}).catch(()=>{if(tok!==ENT_TOK)return;const x=$("#invWrap");
     if(x)x.innerHTML='<div class="blk inv"><div class="lbl">'+ic("globe")+' '+t("inv_title")+'</div><div class="muted">'+(LANG==="en"?"Investigation data unavailable.":"Données d’investigation indisponibles.")+'</div></div>';});}
 const LTYPE={"2":"Interactive","3":"Network","4":"Batch","5":"Service","7":"Unlock","8":"NetworkCleartext","9":"NewCredentials","10":"RDP","11":"CachedInteractive"};
 function ltype(k){return (LTYPE[String(k)]||"type")+" ("+esc(String(k))+")";}
