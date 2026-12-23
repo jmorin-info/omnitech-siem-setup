@@ -198,3 +198,12 @@ def test_static_french_labels_found_in_english_mode_are_translated():
     meta = piece(app, "var TOAST_META={", "};")
     assert meta.count("title:") == 4 and meta.count("en:") == 4
     assert 'toastWarn("Session expirée — reconnexion à la console SOC' not in app
+
+
+def test_entity_actions_never_leave_one_button_alone_on_a_phone():
+    css = read("app-epure.css")
+    block = piece(css, "@media (max-width: 480px){\n  html:not([data-ui=\"classic\"]) #emc:not(.cs-case) .ent-acts{", "\n}\n")
+    assert "grid-template-columns: 1fr 1fr" in block and "grid-auto-flow: dense" in block
+    assert '[data-cs-act="respond-ent"]{ grid-column: 1 / -1; }' in block
+    # the button it targets is the one the dossier builds
+    assert 'respondBtn("respond-ent")' in read("app-cases.js")
