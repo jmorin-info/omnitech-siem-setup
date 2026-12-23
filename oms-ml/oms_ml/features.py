@@ -63,7 +63,9 @@ def extract(os_url: str, index: str, group_by: str, window: str,
     peer = PEER.get(group_by, "source")
     body = {
         "size": 0,
-        "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": f"now-{window}"}}}]}},
+        # 23/12/2026 : borne arrondie à l'heure + cache de requêtes des shards (les index des jours révolus sont réutilisés
+        # d'un passage horaire à l'autre ; seule la tranche active est recalculée).
+        "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": f"now-{window}/h"}}}]}},
         "aggs": {
             "ent": {
                 "terms": {"field": group_by, "size": size},
@@ -72,7 +74,7 @@ def extract(os_url: str, index: str, group_by: str, window: str,
         },
     }
     try:
-        r = requests.post(f"{os_url.rstrip('/')}/{index}/_search", json=body, timeout=120)
+        r = requests.post(f"{os_url.rstrip('/')}/{index}/_search?request_cache=true", json=body, timeout=120)
         r.raise_for_status()
         buckets = r.json().get("aggregations", {}).get("ent", {}).get("buckets", [])
     except requests.RequestException as exc:
