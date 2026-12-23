@@ -119,7 +119,10 @@ self.addEventListener("fetch", (e) => {
     const hit = await c.match(req, { ignoreSearch: !/^\/soc\/app[\w-]*\.(?:js|css)$/.test(u.pathname) });
     if (hit) return hit;
     const r = await fetch(req);
-    if (r && r.ok && r.type === "basic" && !/\.(html)$/.test(u.pathname)) c.put(req, r.clone());
+    // 23/12/2026 : un app*.js / app*.css versionné absent de la coquille signifie que la page et ce service worker sont de versions
+    // différentes : on sert le réseau mais on ne le garde pas (sinon le contenu récent serait rangé sous l'ancien numéro, état mixte durable).
+    const versioned = /^\/soc\/app[\w-]*\.(?:js|css)$/.test(u.pathname) && u.search;
+    if (r && r.ok && r.type === "basic" && !versioned && !/\.(html)$/.test(u.pathname)) c.put(req, r.clone());
     return r;
   })());
 });
