@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.com/omni-siem/dlp/rules-catalogue.schema.json",
   "title": "OMNI-DLP rule catalogue",
-  "description": "Versioned catalogue of detection rules DLP-001 to DLP-037. Data file only: nothing in the platform executes it as code. Severity is limited to INFO and ELEVE, and no rule can declare an action.",
+  "description": "Versioned catalogue of detection rules DLP-001 to DLP-038. Data file only: nothing in the platform executes it as code. Severity is limited to INFO and ELEVE, and no rule can declare an action.",
   "type": "object",
   "additionalProperties": false,
   "required": ["catalogue_version", "classification_levels", "rules"],
@@ -41,7 +41,7 @@
                    "adaptive_threshold", "exceptions", "max_evidence_level", "max_observation", "severity", "mitre",
                    "availability", "availability_note", "delivery", "default_state"],
       "properties": {
-        "id": { "type": "string", "pattern": "^DLP-0(0[1-9]|[12][0-9]|3[0-7])$" },
+        "id": { "type": "string", "pattern": "^DLP-0(0[1-9]|[12][0-9]|3[0-8])$" },
         "title": { "type": "string", "pattern": "^DLP - .{8,}$" },
         "category": {
           "enum": ["usb", "file_access", "archive", "download", "sync", "share", "cloud_upload", "ai_usage",

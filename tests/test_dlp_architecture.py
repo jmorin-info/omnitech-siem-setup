@@ -33,9 +33,9 @@ def catalogue():
     return load(DLP / "rules-catalogue.json")["rules"]
 
 
-def test_catalogue_has_the_37_rules_once():
+def test_catalogue_has_the_38_rules_once():
     ids = [r["id"] for r in catalogue()]
-    assert ids == [f"DLP-{n:03d}" for n in range(1, 38)]
+    assert ids == [f"DLP-{n:03d}" for n in range(1, 39)]
 
 
 def test_catalogue_rules_are_well_formed_and_detection_only():
@@ -155,7 +155,7 @@ def test_dlp_documents_are_public_safe():
 
 def test_design_document_lists_every_rule():
     text = (DLP / "OMNI-DLP-TECHNICAL-DESIGN.md").read_text(encoding="utf-8")
-    for n in range(1, 38):
+    for n in range(1, 39):
         assert f"| DLP-{n:03d} |" in text, n
 
 

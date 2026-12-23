@@ -27,7 +27,7 @@
     "url_domain": { "type": "string", "maxLength": 253, "description": "Host name only, never a full URL." },
 
     "dlp_event_id": { "type": "string", "format": "uuid" },
-    "dlp_rule_id": { "type": "string", "pattern": "^(DLP-0(0[1-9]|[12][0-9]|3[0-7]))?$", "description": "Empty for a raw normalized event." },
+    "dlp_rule_id": { "type": "string", "pattern": "^(DLP-0(0[1-9]|[12][0-9]|3[0-8]))?$", "description": "Empty for a raw normalized event." },
     "dlp_category": {
       "enum": ["usb", "file_access", "archive", "download", "sync", "share", "cloud_upload", "ai_usage", "ai_transfer",
                "tamper", "unknown_destination", "delete", "permission_change"]

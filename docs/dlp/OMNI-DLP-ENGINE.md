@@ -64,12 +64,13 @@ Only the rules the two available sources can compute. All start in burn-in.
 | DLP-014 | First read of a CONFIDENTIEL share by a user with at least 7 days of history | n1 / observed |
 | DLP-015 | Files downloaded or synchronized from SharePoint/OneDrive in 15 minutes (500), adaptive baseline | n3 / observed |
 | DLP-016 | Organization or anonymous links created in 60 minutes (10) | n3 / observed |
-| DLP-017 | Share with an external recipient or an anonymous link | n3 / observed |
+| DLP-017 | Share with an external recipient or an anonymous link; the shares of one person less than 15 minutes apart make one signal | n3 / observed |
 | DLP-022 | **Partial**: the download or synchronization stage only (200 files in 360 minutes). The destination and volume stages are not V1 sources, so the chain is a hypothesis and a missing-source penalty applies | n1 / hypothesis |
 | DLP-033 | Files deleted in 15 minutes (100), counted once per file across recycle-bin stages, server and platform | n3 / observed |
-| DLP-034 | At least 50 files downloaded then at least 20 deleted within 240 minutes; `correlated` when a file appears in both stages, `probable` otherwise | n3 / probable or correlated |
+| DLP-034 | At least 50 files downloaded, synchronized or read on a file server (the copy half of a move), then at least 20 deleted within 240 minutes; `correlated` when a file appears in both stages, `probable` otherwise | n3 / probable or correlated |
 | DLP-035 | Sharing operations (30) or inheritance breaks (20) in 60 minutes | n3 / observed |
-| DLP-036 | Access granted to a guest or an anyone link | n3 / observed |
+| DLP-036 | Access granted to a guest or an anyone link, grouped like DLP-017 | n3 / observed |
+| DLP-038 | At least 50 distinct files downloaded, synchronized or read, then within 240 minutes a share with an external recipient or an anyone link, or at least 5 MiB sent to a personal cloud, file-sharing or unlisted service (or to an AI service whose status is personal, unauthorized or unknown). `correlated` when the shared file is one of the collected files | n3 / probable or correlated; n2 for an upload |
 
 ## AI sources and rules
 
@@ -152,12 +153,16 @@ The engine applies the [confidence model](OMNI-DLP-TECHNICAL-DESIGN.md#confidenc
 
 ## Member events and console views
 
+Rule events also carry, when the member events of the pass name them, the recipients of the shares (`dlp_target_account`: distinct, in order, cut at 256 characters) and the most frequent host of the members (`host_name`). This context is read from the events of the current pass only and is never written to the state, which keeps holding no names; a later version of a signal whose members came in an earlier pass carries no context, and the console reads it from the member events.
+
 Each correlated event now carries `dlp_member_event_ids` (comma-separated identifiers of the raw events that formed it, at most 200, most recent kept) and `dlp_window_start` (start of the observation window; the event `timestamp` is its end). The per-user buffer stores only the identifier (`ei`) next to the hashed record, so it still holds no names or paths. Events emitted before this change have no member list; the console then reconstructs the members from the identity and the rule window and flags the list as reconstructed.
 
 The console reads these through GET-only routes `/m/api/dlp/signals`, `/signal`, `/people`, `/files` (named views: analyst role, written reason in the `X-DLP-Motif` header, chained journal entry `dlp_consult_<view>` written before any data is returned; paging, filters and sheets each ask for a new reason) and `/rules` (rule book, not named). The priority shown in the console (`a_regarder`, `normale`, `information`) is calculated from the file classification and its basis, the destination status and type, the share target and the attribution; it is independent of the engine severity.
 
 ## Late events and re-correlation
-Microsoft 365 events arrive up to about five hours late. The engine keeps a 13-hour buffer of compact records per user (no names of files, no paths: a short hash identifies a file) and, at each pass, evaluates again every user who received a new record, over the whole buffer. A chain keeps its `dlp_correlation_id`. When the new result differs by at least 5 points, or changes level or severity, a new event is written with `dlp_supersedes` set to the previous event. Earlier events are never edited or deleted; the console shows the latest version.
+Microsoft 365 events arrive up to about five hours late. The engine keeps a 13-hour buffer of compact records per user (no names of files, no paths: a short hash identifies a file) and, at each pass, evaluates again every user who received a new record, over the whole buffer. A chain keeps its `dlp_correlation_id`. When the new result is higher by at least 5 points, or raises the level or the severity, a new event is written with `dlp_supersedes` set to the previous event. Earlier events are never edited or deleted; the console shows the latest version.
+
+**One signal per episode.** Findings of one rule and one person that are less than one window apart belong to one episode: they are folded into the strongest of them (earliest start, latest end, union of the member events, highest level and exposure) before they are compared with the episode. A result that falls (records leaving the buffer, a weaker neighbouring window) is counted as `lower_kept_silent` and produces no new version: the signal keeps its highest assessment. Before this rule, two neighbouring windows of one person took turns as the new version of their shared episode at every pass; on a production SIEM one chain of the AI transfer rule was re-emitted 221 times in 26 hours and 84 % of that rule's events were such versions.
 
 ## Passive guarantee
 - The package imports the standard library only, executes no command, deletes nothing, and sends nothing but HTTP GET `_search` requests to the local search backend and GELF messages to the local dedicated input.

@@ -3287,6 +3287,115 @@
         "storage-collection"
       ],
       "default_state": "burn_in"
+    },
+    {
+      "id": "DLP-038",
+      "title": "DLP - Mass collection followed by an outbound transfer",
+      "category": "share",
+      "description": "The same person collects many files (downloads, synchronizations or file-server reads) and then, within the window, shares a file with an external recipient or an anyone link, or sends data to a personal cloud, file-sharing or unlisted service, or to an AI service whose status is personal, unauthorized or unknown. Chain of a collection stage and an outbound stage joined by person and time.",
+      "sources_required": [
+        "sharepoint",
+        "onedrive",
+        "file_server",
+        "network"
+      ],
+      "signals": [
+        {
+          "id": "file_download",
+          "source_type": "sharepoint",
+          "scoring": "bulk_transfer",
+          "event_hint": "Downloads, synchronizations and file-server reads of the person before the outbound transfer"
+        },
+        {
+          "id": "external_share",
+          "source_type": "sharepoint",
+          "scoring": "target_exposure",
+          "event_hint": "Share with an external recipient or an anyone link"
+        },
+        {
+          "id": "session_bytes",
+          "source_type": "network",
+          "scoring": "outbound_volume",
+          "event_hint": "Bytes sent to a personal cloud, file-sharing or unlisted service, or to an AI service that is neither authorized nor conditional"
+        },
+        {
+          "id": "destination_status",
+          "source_type": "network",
+          "scoring": "destination_policy",
+          "event_hint": "Status of the destination in the service catalogue"
+        },
+        {
+          "id": "chain_order",
+          "source_type": "sharepoint",
+          "scoring": "proximity",
+          "event_hint": "The outbound transfer follows the collection within the window"
+        },
+        {
+          "id": "sensitive_path",
+          "source_type": "sharepoint",
+          "scoring": "sensitive_access",
+          "event_hint": "Classification of the collected items"
+        }
+      ],
+      "window": {
+        "kind": "chain",
+        "size_minutes": 240,
+        "late_recorrelation_minutes": 360
+      },
+      "thresholds": [
+        {
+          "name": "min_files_collected",
+          "type": "integer",
+          "default": 50,
+          "unit": "files",
+          "description": "Distinct files downloaded, synchronized or read before the outbound transfer, inside the window."
+        },
+        {
+          "name": "sent_mib",
+          "type": "number",
+          "default": 5,
+          "unit": "MiB",
+          "description": "Bytes sent to the outbound service in one aggregated record (15 minutes) for an upload to close the chain."
+        },
+        {
+          "name": "min_classification",
+          "type": "classification",
+          "default": "INTERNE",
+          "unit": "",
+          "description": "Lowest level of a collected file that counts."
+        }
+      ],
+      "adaptive_threshold": {
+        "enabled": false,
+        "note": "Fixed thresholds during burn-in."
+      },
+      "exceptions": [
+        "user",
+        "host",
+        "path_prefix",
+        "share",
+        "site",
+        "backup_job",
+        "destination_service",
+        "time_window"
+      ],
+      "max_evidence_level": "n3_file_associated",
+      "max_observation": "correlated",
+      "severity": {
+        "default": "INFO",
+        "max": "ELEVE"
+      },
+      "mitre": [
+        "T1567",
+        "T1530",
+        "T1074"
+      ],
+      "availability": "now",
+      "availability_note": "The stages are joined by person and time, so the observation is probable; it is correlated when the shared file is one of the collected files. The upload stage needs the firewall source; without it only a share can close the chain.",
+      "delivery": [
+        "correlation-engine"
+      ],
+      "default_state": "burn_in"
     }
   ]
 }
