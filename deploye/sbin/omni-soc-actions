@@ -7,7 +7,7 @@
 #   Chaque demande est revalidee ici (IP publique, motif propre) et journalisee (GELF + fichier).
 # OMNITECH 11/11/2026
 # =============================================================================
-import glob, ipaddress, json, os, re, subprocess, time, urllib.request
+import glob, ipaddress, json, os, subprocess, time, urllib.request
 
 BASE = "/var/lib/omni-mobile/soc-requests"
 PEND, DONE = os.path.join(BASE, "pending"), os.path.join(BASE, "done")
@@ -40,7 +40,11 @@ def recentes():
 # service de la console peut ecrire. Il ne suit donc aucun lien symbolique (dossiers, demande, resultat) et ne
 # recopie le nom du demandeur vers l'outil de deblocage qu'apres l'avoir reduit a des caracteres surs : un saut de
 # ligne dans ce nom ajoutait une ligne libre (par exemple 0.0.0.0/0) a la liste d'exclusion fixe du SOAR.
-_NOM_SUR = re.compile(r"[^A-Za-z0-9._@\\-]")
+# Meme filtre « une ligne imprimable » que omni-soar-debloquer et omni-soc-admin-exec : les lettres accentuees
+# et non latines restent lisibles dans la trace ; sont retires les sauts de ligne et caracteres de controle
+# (non imprimables), le « # » qui ouvre le commentaire de la liste d'exclusion, et les espaces sont reduits.
+def nom_sur(valeur):
+    return "".join(c for c in " ".join(str(valeur).replace("#", " ").split()) if c.isprintable())
 
 def ecrire_resultat(nom, donnees):
     tmp = os.path.join(DONE, "." + nom)
@@ -64,8 +68,8 @@ def main():
         except Exception:
             os.replace(p, os.path.join(DONE, os.path.basename(p) + ".illisible")); continue
         r.setdefault("action", "debloquer")
-        ip = str(r.get("ip", "")); user = _NOM_SUR.sub("", str(r.get("user", "")))[:64]
-        motif = " ".join(str(r.get("motif", "")).replace("#", " ").split())[:80]
+        ip = str(r.get("ip", "")); user = nom_sur(r.get("user", ""))[:64]
+        motif = nom_sur(r.get("motif", ""))[:80]
         err = None
         try:
             if not ipaddress.ip_address(ip).is_global:
