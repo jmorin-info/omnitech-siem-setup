@@ -193,6 +193,8 @@ class Correlator:
                 self._snapshot(item, rule, fired)
             incidents.extend(inc)
         # tri par sévérité décroissante (sévérité inconnue -> -1, jamais de KeyError)
+        for inc in incidents:      # "High" in rules.yaml is "high": same order, same notification threshold
+            inc.severity = str(inc.severity or "").strip().lower()
         incidents.sort(key=lambda i: _SEV_ORDER.get(i.severity, -1), reverse=True)
         return incidents
 
