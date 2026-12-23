@@ -20,16 +20,21 @@ cat > /usr/local/sbin/omni-weekly-report <<'NDREOF'
 # Tout en ASCII (coherence avec les mails du SIEM). Robuste : une section qui
 # echoue n'empeche pas l'envoi. Statut renvoye en GELF (auto-surveillance).
 # =============================================================================
-import json, os, re, smtplib, ssl, sys, urllib.request
+import json, os, re, ssl, sys, urllib.request
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402  paramètres du site (00-vars.env, server.conf, fstab)
+import omni_smtp  # noqa: E402  messagerie du site (00-vars.env), aucun relais implicite
 from datetime import datetime, timezone, timedelta
 from email.mime.text import MIMEText
 from email.utils import formatdate
 
 OS_URL   = "http://127.0.0.1:9200"
-GL_API   = "https://bx-it-graylog-vm.omnitech.security:9000/api"
-GL_CA    = "/etc/graylog/certs/omnitech-rootca.crt"
+SITE     = omni_site.load_site()
+GL_API, GL_CA, _ = omni_site.graylog_api(SITE)   # GRAYLOG_API_URL, sinon server.conf
 GELF_URL = "http://127.0.0.1:12201/gelf"
-DATA_FS  = "/data"
+DATA_FS  = omni_site.data_mount(SITE)             # DATA_MOUNT
+SIEM_TITRE = omni_site.siem_title(SITE)         # SITE_LABEL, sinon SITE_NAME
 
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
     env = {}
@@ -51,7 +56,7 @@ def es(path, body):
         return json.load(r)
 
 def gl(path):
-    ctx = ssl.create_default_context(cafile=GL_CA)
+    ctx = omni_site.ssl_context(GL_API, GL_CA)
     import base64
     auth = base64.b64encode(("admin:" + ENV.get("GRAYLOG_ADMIN_PASS","")).encode()).decode()
     req = urllib.request.Request(GL_API + path, headers={"Authorization": "Basic " + auth})
@@ -143,8 +148,8 @@ m365_signin = count("omni-m365_*", "m365_type:signin")
 # sauvegardes
 veeam_fail = count("omni-winother_*", "alert_tag:veeam_job_echec")
 veeam_hosts = terms("omni-winother_*", "alert_tag:veeam_job_echec", "source", 10)
-bkp_ok = count("omni-interne_*", "event_action:backup_config_ok")   # audit DASH-01 : les events sante sont dans omni-interne, pas graylog_* (vide) -> KPI affichait 0/0
-bkp_fail = count("omni-interne_*", "event_action:backup_config_echec")
+bkp_ok = count("graylog_*", "event_action:backup_config_ok")
+bkp_fail = count("graylog_*", "event_action:backup_config_echec")
 
 # MITRE ATT&CK + score de risque (champs poses par 37-mitre-attack.sh)
 mitre_techs   = terms("omni-*", "_exists_:mitre_technique_name", "mitre_technique_name", 5)
@@ -215,7 +220,7 @@ warn_html = ('<div style="margin:0 0 12px;padding:10px;background:#fff4e6;border
 html = f"""<!doctype html><html><body style="margin:0;background:#eef1f4">
 <div style="max-width:820px;margin:16px auto;font-family:'Segoe UI',Arial,sans-serif;background:#fff;border:1px solid #dde3ea;border-radius:8px;overflow:hidden">
   <div style="background:#1c2333;padding:18px 24px;border-bottom:4px solid #1971c2">
-    <div style="font-size:11px;letter-spacing:2px;color:#8ea2c9;text-transform:uppercase">SIEM OMNITECH - Rapport hebdomadaire de supervision</div>
+    <div style="font-size:11px;letter-spacing:2px;color:#8ea2c9;text-transform:uppercase">{SIEM_TITRE} - Rapport hebdomadaire de supervision</div>
     <div style="font-size:20px;font-weight:600;color:#fff;margin-top:3px">Semaine {period}</div>
   </div>
   <div style="padding:18px 24px">
@@ -225,7 +230,7 @@ html = f"""<!doctype html><html><body style="margin:0;background:#eef1f4">
       {kpi("dont P3", p3, "#c2255c")}
       {kpi("Echecs AD", failed_logon)}
       {kpi("Echecs VPN", vpn_fail)}
-      {kpi("Disque /data", f"{disk_pct:.0f}%", disk_color)}
+      {kpi("Disque " + DATA_FS, f"{disk_pct:.0f}%", disk_color)}
     </tr></table>
 
     <h3 style="font-size:14px;color:#1c2333;margin:18px 0 6px">Alertes declenchees</h3>
@@ -312,13 +317,13 @@ html = f"""<!doctype html><html><body style="margin:0;background:#eef1f4">
       Procedure : OMNI - SOC (console) + PRO-EXPLOITATION-SIEM.
     </div>
   </div>
-  <div style="background:#f8f9fa;color:#adb5bd;font-size:11px;padding:10px 24px">Rapport automatique - SIEM OMNITECH Security - genere le {now:%d/%m/%Y %H:%M} UTC. Preuve de revue (ISO 27001 A.5.36 / A.8.16).</div>
+  <div style="background:#f8f9fa;color:#adb5bd;font-size:11px;padding:10px 24px">Rapport automatique - {SIEM_TITRE} Security - genere le {now:%d/%m/%Y %H:%M} UTC. Preuve de revue (ISO 27001 A.5.36 / A.8.16).</div>
 </div></body></html>"""
 
 # --- envoi --------------------------------------------------------------------
 def gelf(action, msg):
     try:
-        data = json.dumps({"version":"1.1","host":"bx-it-graylog-vm",
+        data = json.dumps({"version":"1.1","host":omni_site.siem_hostname(SITE),
             "short_message":"rapport hebdo: "+msg,"_event_source":"siem_report","_event_action":action}).encode()
         urllib.request.urlopen(urllib.request.Request(GELF_URL, data=data,
             headers={"Content-Type":"application/json"}), timeout=10)
@@ -331,17 +336,16 @@ try:
 except Exception:
     pass
 
-recipients = [r.strip() for r in ENV.get("REPORT_RECIPIENTS","informatique@omnitech-security.fr").split(",")]
+CFG = omni_smtp.settings(ENV, host="REPORT_SMTP", port="REPORT_SMTP_PORT", sender="REPORT_FROM", to="REPORT_RECIPIENTS")
+recipients = CFG["to"]
 msg = MIMEText(html, "html", "utf-8")
 msg["Subject"] = f"[SIEM] Rapport hebdomadaire de supervision - {now:%d/%m/%Y}"
-msg["From"] = ENV.get("REPORT_FROM","no-reply@omnitech-security.fr")
+msg["From"] = CFG["from"]
 msg["To"] = ", ".join(recipients)
 msg["Date"] = formatdate(localtime=True)
 
 try:
-    with smtplib.SMTP(ENV.get("REPORT_SMTP","smtp-internal.omnitech-security.fr"),
-                      int(ENV.get("REPORT_SMTP_PORT","25")), timeout=30) as s:
-        s.sendmail(msg["From"], recipients, msg.as_string())
+    omni_smtp.send(CFG, msg, to=recipients)
     gelf("report_ok", f"{total_alerts} alertes, {p3} P3, disque {disk_pct:.0f}%")
     print(f"OK rapport envoye a {recipients} ({total_alerts} alertes, {p3} P3)")
 except Exception as e:
