@@ -92,11 +92,16 @@ EOF
 # Zerologon (CVE-2020-1472) : changement de mot de passe d'un compte machine
 # (4742) declenche par ANONYMOUS LOGON (S-1-5-7) = exploitation Netlogon.
 # T1210. 1 occurrence/j observee -> signal fort et rare.
+# Zerologon pose un mot de passe : un 4742 dont PasswordLastSet vaut "-" modifie un autre attribut du compte
+# (comptes de service geres, sans changement de mot de passe) et n'est pas marque.
 ensure_rule "omni-winsec-zerologon" <<'EOF'
 rule "omni-winsec-zerologon"
 when
   to_string($message.event_id) == "4742"
   AND to_string($message.winlogbeat_winlog_event_data_SubjectUserSid) == "S-1-5-7"
+  AND has_field("winlogbeat_winlog_event_data_PasswordLastSet")
+  AND to_string($message.winlogbeat_winlog_event_data_PasswordLastSet) != "-"
+  AND to_string($message.winlogbeat_winlog_event_data_PasswordLastSet) != ""
 then
   set_field("ad_object", to_string($message.winlogbeat_winlog_event_data_TargetUserName));
   set_field("alert_tag", "zerologon_suspect");
