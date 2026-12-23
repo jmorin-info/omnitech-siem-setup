@@ -636,7 +636,7 @@
     services: function (d) {
       var us = (d.units || []).slice().sort(function (a, b) { var r = { crit: 0, warn: 1, ok: 2 }; return (r[a.level] != null ? r[a.level] : 3) - (r[b.level] != null ? r[b.level] : 3); });
       var hb = d.executor_heartbeat_age_s;
-      var head = '<div class="adm-banner">' + pill(d.failed ? "danger" : "ok", d.failed + T(" unité(s) en échec sur ", " unit(s) failed out of ") + us.length) +
+      var head = '<div class="adm-banner">' + pill(d.failed ? "danger" : "ok", d.failed + T(d.failed > 1 ? " unités en échec sur " : " unité en échec sur ", d.failed === 1 ? " unit failed out of " : " units failed out of ") + us.length) +
         pill(hb != null && hb < 900 ? "ok" : "warn", T("Exécuteur : ", "Executor: ") + (hb == null ? T("jamais exécuté", "never run") : T("dernier passage il y a ", "last run ") + Math.round(hb / 60) + T(" min", " min ago"))) +
         pill("", T("Console ", "Console ") + (d.versions || {}).console_build + T(" · backend ", " · backend ") + (d.versions || {}).backend_sha256) + "</div>";
       var list = us.map(function (u) {
@@ -681,7 +681,7 @@
           cats[k].map(h).join("<br>") + "</div></details>";
       }).join("");
       var dep = st.deploy || {};
-      out += card(T("Changements", "Changes"), (st.changes || {}).total + T(" fichier(s)", " file(s)"), cl +
+      out += card(T("Changements", "Changes"), (st.changes || {}).total + T((st.changes || {}).total > 1 ? " fichiers" : " fichier", (st.changes || {}).total === 1 ? " file" : " files"), cl +
         '<div class="adm-meta">' + h(T("Fichiers déployés : ", "Deployed files: ")) + h((dep.files || []).length) + T(" · console : ", " · console: ") + h(dep.console_files || 0) +
         T(" · services redémarrés : ", " · restarted services: ") + h(show(st.restarts)) + (st.restarts_manual && st.restarts_manual.length ? T(" · à redémarrer manuellement : ", " · to restart manually: ") + h(show(st.restarts_manual)) : "") + "</div>");
       out += card(T("Commits", "Commits"), "", (st.commits || []).slice(0, 40).map(function (c) {
