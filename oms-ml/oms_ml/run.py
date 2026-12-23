@@ -84,6 +84,8 @@ def cmd_anomaly(cfg: dict, args) -> int:
     state = cfg.get("state_dir", "/var/lib/oms-ml")
     window = args.window or an.get("window", "7d")
     gelf = Gelf(cfg["gelf"]) if args.push else None
+    if gelf:
+        gelf.state_path = f"{state}/anomaly-tagged.json"      # 23/12/2026 : balise au changement d'etat
 
     wanted = list(an["entities"].keys()) if args.entity == "all" else [args.entity]
     me = an.get("min_entities", 12)
@@ -121,6 +123,7 @@ def cmd_anomaly(cfg: dict, args) -> int:
         if gelf:
             pushed = sum(1 for r in top)
             log.info("[%s] %d scores réinjectés en GELF (event_source=ml_anomaly).", etype, pushed)
+            gelf.end_run(etype)
     return rc
 
 
@@ -182,3 +185,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

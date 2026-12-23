@@ -1626,6 +1626,39 @@ def _entity_scores(name):
 _SEVMAP = {"critical": 92, "critique": 92, "high": 72, "eleve": 72, "élevé": 72, "eleve ": 72,
            "medium": 48, "moyen": 48, "low": 22, "faible": 22, "info": 12, "informational": 12}
 
+# 23/12/2026 (demande jmorin, lot bruit-simulation) : PLAFOND PAR REGLE dans le score de risque d'une entite.
+# Une seule regle qui tire des centaines de fois (bruit) ne doit pas peser comme plusieurs regles distinctes :
+# chaque alert_tag compte au plus DET_RULE_CAP documents (les plus graves d'abord) avant les seuils de _det_score.
+# OMNI_DET_RULE_CAP=0 desactive le plafond (ancien calcul) ; sans agregat par regle dans la reponse, ancien calcul aussi.
+DET_RULE_CAP = int(os.environ.get("OMNI_DET_RULE_CAP", "3") or 0)
+DET_BY_TAG_AGG = {"terms": {"field": "alert_tag", "size": 100},
+                  "aggs": {"s": {"terms": {"field": "risk_severity", "size": 6}}}}
+
+
+def _cap_rule_counts(by_tag, cap=None):
+    """{alert_tag: {severite: documents}} -> {severite: documents} avec au plus `cap` documents par regle."""
+    cap = DET_RULE_CAP if cap is None else cap
+    out = {}
+    for _tag, sev in (by_tag or {}).items():
+        left = cap if cap > 0 else None
+        for s, n in sorted(sev.items(), key=lambda kv: -_SEVMAP.get(str(kv[0]).strip().lower(), 30)):
+            take = n if left is None else min(n, left)
+            if take > 0:
+                out[s] = out.get(s, 0) + take
+            if left is not None:
+                left -= take
+                if left <= 0:
+                    break
+    return out
+
+
+def _sev_capped(plain, tag_buckets, cap=None):
+    """Severites d'une entite avec plafond par regle ; `plain` (ancien comptage) si pas d'agregat par regle."""
+    if (DET_RULE_CAP if cap is None else cap) <= 0 or not tag_buckets:
+        return plain
+    return _cap_rule_counts({tb.get("key"): {x["key"]: x["doc_count"] for x in (tb.get("s", {}) or {}).get("buckets", [])}
+                             for tb in tag_buckets}, cap)
+
 def _det_score(sc):
     """Sévérité des détections en score : une CRITIQUE pose un plancher haut (rare + grave) ;
     les 'hautes' comptent par CONCENTRATION (une règle qui tire est courante, une RAFALE est
@@ -1744,9 +1777,9 @@ def get_entity(name, size=20, frm=0, kind="user"):
         "_source": ["timestamp", "alert_tag", "mitre_technique", "short_message", "message"],
         "aggs": {"tech": {"terms": {"field": "mitre_technique", "size": 8}},
                  "tac": {"terms": {"field": "mitre_tactic", "size": 8}},
-                 "sev": {"terms": {"field": "risk_severity", "size": 6}},
+                 "sev": {"terms": {"field": "risk_severity", "size": 6}}, "by_tag": DET_BY_TAG_AGG,
                  "sev_recent": {"filter": {"range": {"timestamp": {"gte": "now-72h"}}},
-                                "aggs": {"s": {"terms": {"field": "risk_severity", "size": 6}}}},
+                                "aggs": {"s": {"terms": {"field": "risk_severity", "size": 6}}, "t": DET_BY_TAG_AGG}},
                  "tot": {"value_count": {"field": "alert_tag"}}}})
     ag = res.get("aggregations", {})
     ev = []
@@ -1759,6 +1792,8 @@ def get_entity(name, size=20, frm=0, kind="user"):
     scores = _entity_scores(name)
     sev_counts = {b["key"]: b["doc_count"] for b in ag.get("sev", {}).get("buckets", [])}
     sev_recent = {b["key"]: b["doc_count"] for b in ag.get("sev_recent", {}).get("s", {}).get("buckets", [])}
+    sev_counts = _sev_capped(sev_counts, ag.get("by_tag", {}).get("buckets", []))
+    sev_recent = _sev_capped(sev_recent, ag.get("sev_recent", {}).get("t", {}).get("buckets", []))
     return {"name": _rd(name), "kind": kind, "total": ag.get("tot", {}).get("value", 0),
             "from": frm, "size": size, "loaded": frm + len(ev), "has_more": (frm + len(ev)) < th,
             "scores": scores, "risk": _fused_risk(scores, sev_counts, th, sev_recent), "watched": is_watched(name),
@@ -2114,15 +2149,17 @@ def get_entities_browse(days=7):
             "query": {"bool": {"must": [{"exists": {"field": "alert_tag"}}, {"exists": {"field": field}}],
                                "filter": [{"range": {"timestamp": {"gte": gte}}}]}},
             "aggs": {"e": {"terms": {"field": field, "size": 18},
-                           "aggs": {"sev": {"terms": {"field": "risk_severity", "size": 6}},
+                           "aggs": {"sev": {"terms": {"field": "risk_severity", "size": 6}}, "by_tag": DET_BY_TAG_AGG,
                                     "sev_recent": {"filter": {"range": {"timestamp": {"gte": "now-72h"}}},
-                                                   "aggs": {"s": {"terms": {"field": "risk_severity", "size": 6}}}}}}}})
+                                                   "aggs": {"s": {"terms": {"field": "risk_severity", "size": 6}}, "t": DET_BY_TAG_AGG}}}}}})
         out = []
         for b in r.get("aggregations", {}).get("e", {}).get("buckets", []):
             if not b.get("key"):
                 continue
             sev = {x["key"]: x["doc_count"] for x in (b.get("sev", {}) or {}).get("buckets", [])}
             sevr = {x["key"]: x["doc_count"] for x in (b.get("sev_recent", {}) or {}).get("s", {}).get("buckets", [])}
+            sev = _sev_capped(sev, (b.get("by_tag", {}) or {}).get("buckets", []))
+            sevr = _sev_capped(sevr, ((b.get("sev_recent", {}) or {}).get("t", {}) or {}).get("buckets", []))
             bare = _bare(b["key"])
             sc = {"ml": {"score": ml_map.get(bare) if is_user else None},
                   "ueba": {"score": ue_map.get(bare) if is_user else None}}
@@ -2679,9 +2716,9 @@ def get_risk():
         "aggs": {"n_users": {"cardinality": {"field": "user"}},
                  "u": {"terms": {"field": "user", "size": 100},
                        "aggs": {"t": {"cardinality": {"field": "mitre_technique"}},
-                                "sev": {"terms": {"field": "risk_severity", "size": 6}},
+                                "sev": {"terms": {"field": "risk_severity", "size": 6}}, "by_tag": DET_BY_TAG_AGG,
                                 "sev_recent": {"filter": {"range": {"timestamp": {"gte": "now-72h"}}},
-                                               "aggs": {"s": {"terms": {"field": "risk_severity", "size": 6}}}}}}}})
+                                               "aggs": {"s": {"terms": {"field": "risk_severity", "size": 6}}, "t": DET_BY_TAG_AGG}}}}}})
     # Classement par RISQUE FUSIONNÉ (ML+UEBA+sévérité), pas par simple volume de détections.
     def _bare(s):
         return str(s or "").strip().lower()
@@ -2703,6 +2740,8 @@ def get_risk():
         bare = _bare(b.get("key"))
         sev = {x["key"]: x["doc_count"] for x in (b.get("sev", {}) or {}).get("buckets", [])}
         sevr = {x["key"]: x["doc_count"] for x in (b.get("sev_recent", {}) or {}).get("s", {}).get("buckets", [])}
+        sev = _sev_capped(sev, (b.get("by_tag", {}) or {}).get("buckets", []))
+        sevr = _sev_capped(sevr, ((b.get("sev_recent", {}) or {}).get("t", {}) or {}).get("buckets", []))
         fr = _fused_risk({"ml": {"score": _mlm.get(bare)}, "ueba": {"score": _uem.get(bare)}}, sev, b["doc_count"], sevr)
         ents.append({"k": _rd(b["key"]), "n": b["doc_count"], "tech": (b.get("t", {}) or {}).get("value", 0),
                      "risk": {"score": fr["score"], "label": fr["label"]}, "watched": _watch_key(b.get("key")) in _wk})
@@ -7520,3 +7559,4 @@ def _soc_warm():
 if __name__ == "__main__":
     threading.Thread(target=_soc_warm, daemon=True).start()
     ThreadingHTTPServer(LISTEN, H).serve_forever()
+

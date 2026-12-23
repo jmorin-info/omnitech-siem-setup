@@ -203,15 +203,25 @@ cat > /usr/local/sbin/omni-collect-health <<'PYEOF'
 #   Sans CMDB : le parc "gere" est derive du baseline -> tout hote ayant emis
 #   recemment (< COLLECT_MANAGED_DAYS) est cense continuer a emettre.
 #     - last_seen par hote (max timestamp) sur la fenetre baseline ;
-#     - go-dark = hote gere silencieux depuis > COLLECT_GO_DARK_HOURS ;
-#     - couverture = hotes actifs 24h / hotes geres * 100.
+#     - go-dark = hote gere silencieux depuis plus que le seuil de SA CLASSE ;
+#     - couverture = hotes actifs 24h / hotes attendus * 100.
 #   Resultats en GELF (event_source=collecte_sla) -> page Sante collecte + alerte.
 #   Le host cible (reserve GELF) part en champ custom 'dark_host'.
+# 23/12/2026 (lot bruit-simulation) :
+#   - CLASSES par nom : serveur (-VM/-SV/-AD/-SRV) = seuil historique ; portable (-LT) = 7 jours ;
+#     poste fixe (-PC) = 72 h ; nom inconnu = seuil historique (comportement inchange).
+#     COLLECT_RE_ALWAYS_ON (vide par defaut) : noms a traiter comme des serveurs (postes allumes en continu).
+#     Entre le seuil historique et le seuil de classe, l'hote est "absent" : hors go-dark et hors
+#     denominateur de la couverture, compte dans sla_absent (liste dans la synthese).
+#   - HOTES RETIRES : liste locale COLLECT_RETIRED_FILE (une ligne par hote, produite depuis l'annuaire en
+#     lecture seule) -> ni go-dark ni denominateur ; signales une fois (sla_type=retired, sans alert_tag).
+#   - EMISSION AU CHANGEMENT : un go-dark par hote a l'entree dans l'etat, a un changement de palier
+#     (72 h, 7 j) et en rappel toutes les COLLECT_REMINDER_HOURS (20 h) ; un evenement go_dark_end a la sortie.
+#     COLLECT_EMIT_MODE=hourly rend l'ancien comportement (un go-dark par hote et par heure).
 # Lance par omni-collect-health.timer (horaire). Config dans 00-vars.env.
 # =============================================================================
 import json, os, re, socket, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
-
 OS_URL   = "http://127.0.0.1:9200"
 GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
@@ -219,7 +229,6 @@ SIEM     = "bx-it-graylog-vm"
 # et l'interne SIEM (auto-genere). FortiGate/vSphere = equipements, mais leur
 # "host" = nom d'equipement : legitime a superviser aussi.
 IDX = "omni-winsec*,omni-sysmon*,omni-winother*,omni-fortigate*,omni-vsphere*"
-
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
     env = {}
     try:
@@ -232,10 +241,22 @@ ENV = load_env()
 GO_DARK_HOURS = float(ENV.get("COLLECT_GO_DARK_HOURS", "26"))   # tolere une nuit + marge
 MANAGED_DAYS  = int(ENV.get("COLLECT_MANAGED_DAYS", "14"))      # au-dela = decommissionne
 BASELINE_DAYS = max(MANAGED_DAYS, 30)
+# 23/12/2026 : seuils par classe (heures) ; jamais en dessous du seuil historique.
+LAPTOP_HOURS  = float(ENV.get("COLLECT_LAPTOP_HOURS", "168"))
+DESKTOP_HOURS = float(ENV.get("COLLECT_DESKTOP_HOURS", "72"))
+RE_SERVER  = re.compile(ENV.get("COLLECT_RE_SERVER",  r"(?i)-(VM|SV|AD|SRV)\d*$"))
+RE_LAPTOP  = re.compile(ENV.get("COLLECT_RE_LAPTOP",  r"(?i)-LT\d*$"))
+RE_DESKTOP = re.compile(ENV.get("COLLECT_RE_DESKTOP", r"(?i)-PC\d*$"))
+# 23/12/2026 (demande jmorin) : postes allumes en continu (agents de build, bornes) = seuil serveur, quel que soit leur nom.
+# Vide par defaut (aucun nom dans le depot) : expression propre au site dans 00-vars.env.
+RE_ALWAYS_ON = re.compile(ENV.get("COLLECT_RE_ALWAYS_ON") or r"(?!)")
+RETIRED_FILE = ENV.get("COLLECT_RETIRED_FILE", "/etc/omni-siem/collect-retired.txt")
+EMIT_MODE = ENV.get("COLLECT_EMIT_MODE", "change")               # change | hourly
+REMINDER_HOURS = float(ENV.get("COLLECT_REMINDER_HOURS", "20"))  # < 24 h : toute fenetre de 24 h contient un go-dark
+STATE_FILE = ENV.get("COLLECT_STATE_FILE", "/var/lib/omni-siem/collect-health-state.json")
 # 22/12/2026 : la requete sur 30 jours (~3,5 milliards d'evenements) depassait 60 s quand
 # OpenSearch faisait une pause memoire ; delai porte a 180 s et une seconde tentative.
 ES_TIMEOUT = int(ENV.get("COLLECT_ES_TIMEOUT", "180"))
-
 def es(path, body, attempts=2):
     req = urllib.request.Request(OS_URL + path, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
@@ -248,12 +269,10 @@ def es(path, body, attempts=2):
                 raise
             print("requete OpenSearch lente (%s), nouvelle tentative dans 20 s" % e, file=sys.stderr)
             time.sleep(20)
-
 def window():
     # Borne arrondie au jour : la requete reste identique toute la journee, donc le cache
     # des shards anciens (qui ne changent plus) resert d'un passage horaire a l'autre.
     return {"range": {"timestamp": {"gte": f"now-{BASELINE_DAYS}d/d"}}}
-
 def first_seen(hosts):
     # Premiere apparition, demandee seulement pour les hotes go-dark (peu nombreux).
     if not hosts:
@@ -270,17 +289,67 @@ def first_seen(hosts):
     return {b["key"]: b["first"]["value"] for b in r["aggregations"]["h"]["buckets"]}
 def gelf(fields):
     # GELF 'host' reserve = emetteur (-> 'source'). Les champs custom sont prefixes '_'.
+    # Renvoie True si le SIEM a accepte l'evenement (l'etat n'avance qu'apres un envoi reussi).
     base = {"version": "1.1", "host": SIEM, "short_message": fields.get("short_message", "collecte_sla")}
     base.update({("_" + k if not k.startswith(("_", "version", "short_message")) else k): v
                  for k, v in fields.items()})
     try:
         urllib.request.urlopen(urllib.request.Request(GELF_URL, data=json.dumps(base).encode(),
             headers={"Content-Type": "application/json"}), timeout=10)
+        return True
     except Exception as e:
         print("gelf KO:", e, file=sys.stderr)
-
+        return False
+# --- classes, retires, etat (23/12/2026) --------------------------------------------------------------------------
+def short_name(host):
+    host = str(host)
+    return host if re.match(r"^\d+\.\d+\.\d+\.\d+$", host) else host.split(".")[0]
+def host_class(host):
+    n = short_name(host)
+    if RE_SERVER.search(n) or RE_ALWAYS_ON.search(n): return "serveur"
+    if RE_LAPTOP.search(n): return "portable"
+    if RE_DESKTOP.search(n): return "poste"
+    return "autre"
+def threshold_hours(cls):
+    return max(GO_DARK_HOURS, {"portable": LAPTOP_HOURS, "poste": DESKTOP_HOURS}.get(cls, GO_DARK_HOURS))
+def tier(hours):
+    return 0 if hours < 72 else (1 if hours < 168 else 2)
+def load_retired(path=None):
+    out = set()
+    try:
+        for line in open(path or RETIRED_FILE, encoding="utf-8"):
+            line = line.split("#", 1)[0].strip()
+            if line: out.add(short_name(line).lower())
+    except OSError:
+        pass
+    return out
+def load_state(path=None):
+    try:
+        with open(path or STATE_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print("etat illisible (%s) : on repart de zero" % e, file=sys.stderr)
+        return {}
+def save_state(state, path=None):
+    path = path or STATE_FILE
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.replace(tmp, path)
+    except OSError as e:
+        print("etat non enregistre (%s) : tout sera re-emis au prochain passage" % e, file=sys.stderr)
+def must_emit(state, key, sig, now_s, reminder_s):
+    """Vrai si (cle, signature) est nouvelle, a change, ou si le rappel est echu."""
+    old = state.get(key)
+    return not isinstance(old, dict) or old.get("sig") != sig or now_s - float(old.get("at", 0)) >= reminder_s
 def main():
     now = datetime.now(timezone.utc)
+    now_s = now.timestamp()
+    retired_names = load_retired()
     # last_seen + volume par hote sur la fenetre baseline
     # 22/12/2026 : derniere date seule (la premiere n'est utile qu'aux hotes go-dark)
     agg = es(f"/{IDX}/_search?request_cache=true", {
@@ -289,9 +358,8 @@ def main():
         "aggs": {"h": {"terms": {"field": "host", "size": 5000},
                        "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
     buckets = agg["aggregations"]["h"]["buckets"]
-
-    managed = active24 = go_dark = decommissioned = 0
-    dark_hosts = []
+    managed = active24 = active24_all = go_dark = decommissioned = absent = retired = 0
+    dark_hosts, absent_hosts, retired_hosts = [], [], []
     for b in buckets:
         host = b["key"]
         last_ms = b["last"]["value"]
@@ -305,37 +373,80 @@ def main():
             continue                          # hors SLA (probablement retire)
         managed += 1
         if hours_silent <= 24:
+            active24_all += 1
+        if short_name(host).lower() in retired_names:
+            retired += 1
+            retired_hosts.append(host)
+            continue                          # retire de l'annuaire : ni go-dark ni denominateur
+        if hours_silent <= 24:
             active24 += 1
         if hours_silent > GO_DARK_HOURS:
-            go_dark += 1
-            dark_hosts.append((host, last, round(hours_silent, 1), b["doc_count"], None))
-    firsts = first_seen([h for h, _, _, _, _ in dark_hosts])
+            cls = host_class(host)
+            if hours_silent > threshold_hours(cls):
+                go_dark += 1
+                dark_hosts.append((host, last, round(hours_silent, 1), b["doc_count"], None, cls))
+            else:
+                absent += 1
+                absent_hosts.append((host, round(hours_silent, 1)))
+    expected = managed - retired - absent      # denominateur : ni retires ni absents attendus
+    firsts = first_seen([h for h, _, _, _, _, _ in dark_hosts])
     dark_hosts = [(h, l, hrs, vol, (datetime.fromtimestamp(firsts[h] / 1000.0, tz=timezone.utc)
-                                    if firsts.get(h) is not None else None))
-                  for h, l, hrs, vol, _ in dark_hosts]
-    coverage = round(active24 / managed * 100.0, 1) if managed else 0.0
-
+                                    if firsts.get(h) is not None else None), cls)
+                  for h, l, hrs, vol, _, cls in dark_hosts]
+    coverage = round(active24 / expected * 100.0, 1) if expected else 0.0
+    legacy_coverage = round(active24_all / managed * 100.0, 1) if managed else 0.0   # ancienne definition
     # 1) evenement de synthese (le KPI couverture lit sla_coverage_pct)
     gelf({"event_source": "collecte_sla", "sla_type": "summary",
-          "sla_expected": managed, "sla_active_24h": active24,
+          "sla_expected": expected, "sla_active_24h": active24,
           "sla_go_dark": go_dark, "sla_decommissioned": decommissioned,
+          "sla_absent": absent, "sla_retired": retired,
+          "sla_absent_hosts": ", ".join(f"{short_name(h)}({hrs}h)" for h, hrs in sorted(absent_hosts, key=lambda x: -x[1]))[:900],
+          "sla_expected_legacy": managed, "sla_coverage_legacy_pct": legacy_coverage,
           "sla_coverage_pct": coverage,
-          "short_message": f"Couverture collecte {coverage}% - {active24}/{managed} actifs, {go_dark} go-dark"})
-
+          "short_message": f"Couverture collecte {coverage}% - {active24}/{expected} actifs, {go_dark} go-dark, {absent} absents"})
     # 2) un evenement par hote go-dark (alert_tag pour coloration + alerte)
-    for host, last, hrs, vol, first in sorted(dark_hosts, key=lambda x: -x[2]):
-        gelf({"event_source": "collecte_sla", "sla_type": "go_dark",
-              "alert_tag": "host_go_dark", "dark_host": host,
-              "last_seen": last.strftime("%Y-%m-%d %H:%M:%S UTC"),
-              "hours_silent": hrs, "host_volume_30d": vol,
-              "first_seen": first.strftime("%Y-%m-%d %H:%M:%S UTC") if first else "",
-              "short_message": f"GO-DARK {host} - muet depuis {hrs}h (dernier log {last.strftime('%d/%m %H:%M')})"})
-
-    print(f"[collecte] geres={managed} actifs24h={active24} go-dark={go_dark} "
-          f"decommissionnes={decommissioned} couverture={coverage}%")
+    hourly = EMIT_MODE == "hourly"
+    state = {} if hourly else load_state()
+    reminder_s = REMINDER_HOURS * 3600.0
+    seen_dark, emitted = set(), 0
+    for host, last, hrs, vol, first, cls in sorted(dark_hosts, key=lambda x: -x[2]):
+        key = "dark|" + str(host)
+        sig = f"{cls}|{tier(hrs)}"
+        seen_dark.add(key)
+        if not hourly and not must_emit(state, key, sig, now_s, reminder_s):
+            continue
+        old = state.get(key)
+        kind = "new" if not isinstance(old, dict) else ("escalated" if old.get("sig") != sig else "reminder")
+        ok = gelf({"event_source": "collecte_sla", "sla_type": "go_dark",
+                   "alert_tag": "host_go_dark", "dark_host": host, "dark_class": cls, "dark_event": kind,
+                   "last_seen": last.strftime("%Y-%m-%d %H:%M:%S UTC"),
+                   "hours_silent": hrs, "host_volume_30d": vol,
+                   "first_seen": first.strftime("%Y-%m-%d %H:%M:%S UTC") if first else "",
+                   "short_message": f"GO-DARK {host} - muet depuis {hrs}h (dernier log {last.strftime('%d/%m %H:%M')})"})
+        if ok:
+            emitted += 1
+            state[key] = {"sig": sig, "at": now_s}
+    # 3) sortie d'etat : un evenement sans alert_tag quand un hote go-dark ne l'est plus
+    if not hourly:
+        for key in [k for k in state if k.startswith("dark|") and k not in seen_dark]:
+            host = key[5:]
+            if gelf({"event_source": "collecte_sla", "sla_type": "go_dark_end", "dark_host": host,
+                     "short_message": f"FIN GO-DARK {host} - de nouveau actif, absent, retire ou hors parc"}):
+                del state[key]
+        # 4) hotes retires de l'annuaire : signales une fois
+        for host in retired_hosts:
+            key = "retired|" + str(host)
+            if key not in state and gelf({"event_source": "collecte_sla", "sla_type": "retired", "dark_host": host,
+                                          "short_message": f"RETIRE {host} - absent de l'annuaire, a purger du SIEM"}):
+                state[key] = {"sig": "retired", "at": now_s}
+        for key in [k for k in state if k.startswith("retired|") and k[8:] not in retired_hosts]:
+            del state[key]
+        save_state(state)
+    print(f"[collecte] geres={managed} attendus={expected} actifs24h={active24} go-dark={go_dark} absents={absent} "
+          f"retires={retired} decommissionnes={decommissioned} couverture={coverage}% "
+          f"(ancienne definition {legacy_coverage}%) go-dark emis={emitted}")
     if dark_hosts:
-        print("  go-dark:", ", ".join(f"{h}({hrs}h)" for h, _, hrs, _, _ in dark_hosts))
-
+        print("  go-dark:", ", ".join(f"{h}({hrs}h,{c})" for h, _, hrs, _, _, c in dark_hosts))
 if __name__ == "__main__":
     try:
         main()

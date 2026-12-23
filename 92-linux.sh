@@ -103,6 +103,64 @@ when ( to_string($message.application_name)=="audit" OR to_string($message.appli
      AND ( contains(to_string($message.message),"omni_passwd") OR contains(to_string($message.message),"omni_sudoers") OR contains(to_string($message.message),"omni_shadow") OR contains(to_string($message.message),"omni_sshkeys") )
 then set_field("alert_tag","linux_sensitive_tamper"); set_field("event_action","modif_fichier_sensible"); end
 EOF
+# --- Bruit sudo : scripts d'administration automatisee (23/12/2026, lot bruit-simulation) -----------------------------
+# Le compte d'administration lance ses scripts temporaires par un SEUL gabarit (bash -c 'bash <dir>/.oms_FIN_<n> ...').
+# Cette regle retire l'etiquette linux_sudo_root (l'evenement reste indexe : fp_signature) UNIQUEMENT si TOUT est vrai :
+#   - le couple compte -> hote est dans la table locale 'omni-fp-sudo-admin' (CSV du site, jamais dans le depot, cree vide) ;
+#   - cible root, PWD = /home/<meme compte>, terminal pts/N ;
+#   - commande = le gabarit exact, le meme numero <n> repete 3 fois, dossier /dev/shm ou /tmp (meme dossier 2 fois).
+# Tout autre sudo du meme compte, le meme gabarit depuis un autre hote, ou un autre repertoire courant reste detecte.
+# Limite connue : un detenteur du compte peut rendre invisible ce gabarit exact ; la ligne sudo ne porte pas l'adresse source.
+# Contre-mesure : regle omni-linux-20-ssh-admin-unexpected-source plus bas (connexion du compte depuis une autre adresse).
+ensure_rule "omni-linux-20-sudo-admin-wrapper" <<'EOF'
+rule "omni-linux-20-sudo-admin-wrapper"
+when
+  to_string($message.alert_tag) == "linux_sudo_root"
+  AND to_string($message.target_user) == "root"
+  AND is_not_null(lookup_value("omni-fp-sudo-admin", lowercase(to_string($message.user))))
+  AND to_string(lookup_value("omni-fp-sudo-admin", lowercase(to_string($message.user)))) == lowercase(to_string($message.source))
+  AND regex("^\\S+ sudo(?:\\[[0-9]+\\])?: (\\S+) : TTY=pts/[0-9]+ ; PWD=/home/\\1 ; USER=root ; COMMAND=/usr/bin/bash -c 'bash (/dev/shm|/tmp)/\\.oms_FIN_([0-9]{1,12}) </dev/null 2>&1; echo RC=\\$\\?; rm -f \\2/\\.oms_FIN_\\3; echo; echo FIN_\\3'$", to_string($message.message)).matches == true
+then
+  set_field("fp_allowlist", true);
+  set_field("fp_signature", "sudo_admin_wrapper");
+  set_field("fp_allowlist_reason", "linux_sudo_root: administration script launcher (exact template, listed account on its listed host)");
+  remove_single_field("alert_tag");
+end
+EOF
+LOOKUP_DIR="${LOOKUP_DIR:-/etc/graylog/lookup}"
+# Liste locale compte,hote (ex. "<compte>,<hote en minuscules>") : creee VIDE, jamais ecrasee. Vide = rien n'est retire.
+if [[ ! -e "${LOOKUP_DIR}/fp-sudo-admin.csv" ]]; then
+  printf 'match_key,host\n' > "${LOOKUP_DIR}/fp-sudo-admin.csv"
+  chmod 644 "${LOOKUP_DIR}/fp-sudo-admin.csv"
+  chown root:graylog "${LOOKUP_DIR}/fp-sudo-admin.csv" 2>/dev/null || true
+  ok "fp-sudo-admin.csv cree VIDE (a remplir : <compte en minuscules>,<hote en minuscules>)"
+else skip "fp-sudo-admin.csv existe (liste du site, non modifiee)"; fi
+ensure_lookup "fp-sudo-admin" "OMNI Allowlist FP - compte d'administration -> hote (sudo)" "fp-sudo-admin.csv" "match_key" "host"
+# --- Contre-mesure de l'exception ci-dessus (23/12/2026, demande jmorin) ----------------------------------------------
+# La ligne sudo ne porte pas l'adresse source : un detenteur du compte d'administration pourrait imiter le gabarit depuis
+# un autre poste. La connexion SSH, elle, porte l'adresse : toute ouverture de session reussie d'un compte liste depuis
+# une adresse AUTRE que celle attendue est etiquetee (gravite elevee). Table locale 'omni-admin-ssh-source'
+# (CSV du site, cree VIDE, jamais ecrase, jamais dans le depot ; format <compte en minuscules>,<adresse attendue>).
+# Vide = aucune etiquette posee. Un compte absent de la table n'est pas concerne.
+ensure_rule "omni-linux-20-ssh-admin-unexpected-source" <<'EOF'
+rule "omni-linux-20-ssh-admin-unexpected-source"
+when
+  to_string($message.event_action) == "ssh_login_success"
+  AND has_field("user") AND has_field("src_ip")
+  AND is_not_null(lookup_value("omni-admin-ssh-source", lowercase(to_string($message.user))))
+  AND to_string(lookup_value("omni-admin-ssh-source", lowercase(to_string($message.user)))) != to_string($message.src_ip)
+then
+  set_field("alert_tag", "linux_admin_ssh_unexpected_source");
+  set_field("event_action", "ssh_admin_source_inattendue");
+end
+EOF
+if [[ ! -e "${LOOKUP_DIR}/admin-ssh-source.csv" ]]; then
+  printf 'match_key,src_ip\n' > "${LOOKUP_DIR}/admin-ssh-source.csv"
+  chmod 644 "${LOOKUP_DIR}/admin-ssh-source.csv"
+  chown root:graylog "${LOOKUP_DIR}/admin-ssh-source.csv" 2>/dev/null || true
+  ok "admin-ssh-source.csv cree VIDE (a remplir : <compte en minuscules>,<adresse attendue>)"
+else skip "admin-ssh-source.csv existe (liste du site, non modifiee)"; fi
+ensure_lookup "admin-ssh-source" "OMNI - compte d'administration -> adresse SSH attendue" "admin-ssh-source.csv" "match_key" "src_ip"
 # NB stages : un stage "match either" ne CONTINUE au suivant que si >=1 regle matche.
 # On met base (toujours vrai) + parse dans le MEME stage 0 -> le pipeline atteint
 # toujours le stage 10 des detections (sinon un useradd, qui ne matche aucun parse,
@@ -119,6 +177,9 @@ rule "omni-linux-10-sshok"
 rule "omni-linux-10-sudo-root"
 rule "omni-linux-10-useradd"
 rule "omni-linux-10-audit-sensitive"
+stage 20 match either
+rule "omni-linux-20-sudo-admin-wrapper"
+rule "omni-linux-20-ssh-admin-unexpected-source"
 end
 PIPE
 )"
@@ -131,6 +192,7 @@ add_mitre linux_ssh_fail        T1110     "Brute Force (SSH)"                   
 add_mitre linux_sudo_root       T1548.003 "Sudo and Sudo Caching"               "Privilege Escalation" moyen 5
 add_mitre linux_user_added      T1136.001 "Create Account: Local Account"        "Persistence"       eleve   7
 add_mitre linux_sensitive_tamper T1098    "Account Manipulation (fichier sensible)" "Persistence"    critique 8
+add_mitre linux_admin_ssh_unexpected_source T1021.004 "Remote Services: SSH (adresse inattendue)" "Lateral Movement" eleve 7
 install -m 644 "$CSV" /etc/graylog/lookup/mitre-attack.csv; chown root:graylog /etc/graylog/lookup/mitre-attack.csv 2>/dev/null || true
 NMAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"
 NF="$(jq -n --arg m "$NMAIL" '[{notification_id:$m,notification_parameters:null}]')"
@@ -148,3 +210,4 @@ echo
 echo "=== 92 termine. Recepteur Linux pret. DEPLOYER LE KIT sur chaque serveur Debian :"
 echo "    kit/linux-omni.sh <IP_DU_SIEM>   (rsyslog forward 1519 + auditd fichiers sensibles)"
 echo "    Firewall : 1519/tcp ouvert au VLAN interne (restreindre aux IP serveurs en prod). ==="
+
