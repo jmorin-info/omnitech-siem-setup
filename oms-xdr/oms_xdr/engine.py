@@ -30,18 +30,43 @@ log = logging.getLogger("oms-xdr.engine")
 
 
 def _load_state(path: str) -> dict[str, float]:
+    """Deduplication state. Missing file: first run, empty state. A file that exists but
+    cannot be parsed (or is not a JSON object) is kept aside as
+    ``incident_state.json.corrupt-<UTC time>`` and reported: starting again from an empty
+    state re-emits every current incident once, which must leave a trace. A read error that
+    is not "file missing" (permissions, I/O) is raised: nothing is overwritten on the
+    strength of a failed read."""
     p = Path(path) / "incident_state.json"
-    if p.exists():
-        try:
-            return json.loads(p.read_text())
-        except json.JSONDecodeError:
-            return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+        why = "not a JSON object"
+    except FileNotFoundError:
+        return {}
+    except ValueError as exc:
+        why = f"invalid JSON ({str(exc)[:80]})"
+    kept = p.with_name(p.name + ".corrupt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+    os.replace(p, kept)
+    log.error("État de déduplication illisible (%s) : copie gardée dans %s, les incidents en cours "
+              "seront réémis une fois.", why, kept)
     return {}
 
 
 def _save_state(path: str, state: dict[str, float]) -> None:
+    """Atomic write: an interrupted run never leaves a truncated state file behind."""
     Path(path).mkdir(parents=True, exist_ok=True)
-    (Path(path) / "incident_state.json").write_text(json.dumps(state))
+    target = Path(path) / "incident_state.json"
+    tmp = target.with_name(target.name + f".{os.getpid()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(state))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 _ENTITES_VIDES = {"", "none", "null", "-", "n/a", "(empty value)", "unknown"}
@@ -122,6 +147,11 @@ def run_cycle(cfg: dict, gl: GraylogClient, corr: Correlator, resp: Responder) -
         if inc.entities and not _entites_nouvelles(state, inc.rule_id, inc.entities, now, dedup):
             log.info("Incident %s : aucune entité nouvelle depuis %d min — ignoré.", key, dedup // 60)
             continue
+        if inc.severity not in _SEV_ORDER:
+            # A typo in rules.yaml used to raise KeyError here and stop the whole cycle,
+            # every cycle: the other incidents are still processed, this one is reported.
+            log.error("Incident %s : sévérité inconnue « %s » dans la règle — ignoré.", key, inc.severity)
+            continue
         if _SEV_ORDER[inc.severity] < min_sev:
             continue
 
@@ -154,8 +184,10 @@ def run_cycle(cfg: dict, gl: GraylogClient, corr: Correlator, resp: Responder) -
     garde = max(dedup, 7 * 86400)
     state = {k: v for k, v in state.items() if isinstance(v, (int, float)) and now - v < garde}
     _save_state(cfg["engine"]["state_dir"], state)
-    log.info("Cycle terminé : %d incident(s) traité(s) sur %d détecté(s).",
-             processed, len(incidents))
+    skipped = list(getattr(corr, "skipped", []) or [])
+    note = f" ; {len(skipped)} signal(aux) inactif(s), flux non configuré : {', '.join(skipped)}" if skipped else ""
+    log.info("Cycle terminé : %d incident(s) traité(s) sur %d détecté(s)%s.",
+             processed, len(incidents), note)
     return processed
 
 

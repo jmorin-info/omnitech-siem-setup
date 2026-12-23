@@ -39,31 +39,35 @@ def _build_nmap_cmd(cfg: dict, mode: str) -> list[str]:
     return cmd
 
 
-def run_scan(cfg: dict, mode: str) -> dict[str, dict[int, str]]:
-    """Retourne {ip: {port: service}} pour les ports ouverts."""
+def run_scan(cfg: dict, mode: str) -> dict[str, dict[int, str]] | None:
+    """Retourne {ip: {port: service}} pour les ports ouverts, ou None si le scan a échoué.
+
+    None is not an empty scan: a failed scan compared to the baseline used to report every
+    known port as closed, replace the baseline with an empty one, and report every host as
+    new on the next successful run."""
     cmd = _build_nmap_cmd(cfg, mode)
     log.info("nmap: %s", " ".join(cmd))
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
     except FileNotFoundError:
         log.error("nmap introuvable — installer 'nmap' (apt install nmap).")
-        return {}
+        return None
     except subprocess.TimeoutExpired:
         log.error("Scan interrompu (timeout).")
-        return {}
-    if proc.returncode != 0 and not proc.stdout:
-        log.error("nmap a échoué: %s", proc.stderr.strip())
-        return {}
+        return None
+    if proc.returncode != 0:
+        log.error("nmap a échoué (code %s): %s", proc.returncode, proc.stderr.strip()[:300])
+        return None
     return _parse_nmap_xml(proc.stdout)
 
 
-def _parse_nmap_xml(xml_text: str) -> dict[str, dict[int, str]]:
+def _parse_nmap_xml(xml_text: str) -> dict[str, dict[int, str]] | None:
     result: dict[str, dict[int, str]] = {}
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError as exc:
         log.error("XML nmap illisible: %s", exc)
-        return result
+        return None
     for host in root.findall("host"):
         addr_el = host.find("address[@addrtype='ipv4']")
         if addr_el is None:
@@ -159,6 +163,9 @@ def main() -> None:
         return
     gl = GraylogClient(cfg["graylog"])
     scan = run_scan(cfg, args.mode)
+    if scan is None:
+        log.error("Scan en échec : baseline conservée, aucun delta émis.")
+        raise SystemExit(1)
     diff_and_report(cfg, scan, gl)
 
 

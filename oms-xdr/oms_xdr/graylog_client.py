@@ -45,6 +45,14 @@ class GraylogClient:
             raise RuntimeError("OpenSearch search incomplete")
         return result
 
+    def stream_disabled(self, stream_key: str) -> bool:
+        """True when the alias is declared in the configuration with an empty value.
+
+        An empty value is how an optional source is switched off on purpose (for example the
+        active network scan). An alias that is not declared at all is a configuration error:
+        it is not "disabled" and the signal keeps failing loudly in `_filters`."""
+        return bool(stream_key) and stream_key in self.streams and not self.streams.get(stream_key)
+
     def _filters(self, query: str, stream_key: str, minutes: int) -> dict[str, Any]:
         must = [{"query_string": {"query": query, "analyze_wildcard": True}}]
         end = datetime.now(timezone.utc)
