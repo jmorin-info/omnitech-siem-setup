@@ -13,6 +13,13 @@ PROTECT="${OMNI_AD_PROTECT:-administrator,administrateur,admin,krbtgt,svc_,adm-,
 
 SAM="${1:-}"; REASON="${2:-reponse incident SIEM}"
 [[ -n "$SAM" ]] || { echo "usage: omni-ad-disable <sAMAccountName> [raison]"; exit 2; }
+# 23/12/2026 (revue de code, constat 15) : le nom est interpole dans un filtre LDAP et dans un JSON GELF ; seuls les
+# caracteres d'un sAMAccountName ordinaire passent (20 au plus), le reste est refuse avant tout usage.
+if [[ ! "$SAM" =~ ^[A-Za-z0-9._-]{1,20}$ ]]; then
+  echo "REFUS: nom de compte invalide (lettres, chiffres, . _ - ; 20 caracteres au plus). Aucune action."
+  logger -t omni-ad-disable "result=refused_invalid_name"; exit 2
+fi
+REASON="${REASON//[^[:print:]]/ }"; REASON="${REASON//\"/\'}"; REASON="${REASON//\\//}"; REASON="${REASON:0:200}"
 
 emit() {  # emit <result> <detail>
   local r="$1" d="$2"
