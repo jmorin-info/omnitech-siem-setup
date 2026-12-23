@@ -1,1 +1,3 @@
 # <numbered script> <robot> : pairs that differed when the guard was added (see test_robot_pairs_guard.py)
+08-backup.sh siem-backup.sh
+49-ldap-recon.sh omni-ldap-recon
