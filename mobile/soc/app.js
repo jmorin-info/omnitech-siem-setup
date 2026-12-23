@@ -53,7 +53,7 @@ const I18N={
  fr:{
   soar_t1:"IP bloquées au pare-feu",soar_g1:"liste lue par les FortiGate toutes les 2 min · levée automatique à 24 h",soar_t2:"Demandes depuis la console",soar_g2:"journalisées · traitées en moins d'une minute",soar_t3:"Dernières décisions du SOAR",soar_g3:"blocages, déblocages, exclusions",ops_t1:"Versions du socle",ops_g1:"mises à jour automatiques le dimanche 04:30 · séries épinglées",h_inp:"Collecte par entrée",h_inp_g:"toutes les données reçues · volume · dernier message · champs",adm_only:"Espace réservé aux administrateurs SOC.",nav_kpi:"Indicateurs",nav_modules:"Environnement",nav_soar:"SOAR — blocages",nav_ops:"Exploitation SIEM",cad_pause:"⏸ En pause",nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe ATT&CK",nav_twin:"Chemins d'attaque",twin_loading:"Chargement des chemins d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
   cluster_ok:"Console connectée",dens_comfort:"Confort",dens_compact:"Compact",
-  al_search:"Recherche et navigation (Ctrl ou Cmd + K)",al_refresh:"Rafraîchir les données",al_density:"Basculer la densité d'affichage",al_help:"Ouvrir l'aide et les raccourcis clavier",al_logout:"Se déconnecter",al_lang:"Changer la langue (FR/EN)",
+  al_search:"Recherche et navigation (Ctrl ou Cmd + K)",al_refresh:"Rafraîchir les données",al_density:"Basculer la densité d'affichage",t_fresh:"Fraîcheur des données",t_cad:"Cadence du rafraîchissement automatique",al_cad:"Cadence de rafraîchissement",t_app:"Application, notifications et réglages",al_app:"Application, notifications et réglages",al_menuclose:"Fermer le menu",al_incq:"Filtrer les incidents",al_incsort:"Trier les incidents",al_bulk:"Actions groupées",al_cts:"Courbe des détections sur 24 heures",ml_none:"Aucune activité",ml_low:"Faible",ml_mid:"Modérée",ml_high:"Forte",ml_note:"— cellule = technique couverte · couleur = volume d'événements (7 j)",al_help:"Ouvrir l'aide et les raccourcis clavier",al_logout:"Se déconnecter",al_lang:"Changer la langue (FR/EN)",
   t_search:"Recherche (Ctrl/Cmd+K)",t_refresh:"Rafraîchir maintenant",t_help:"Aide et raccourcis (touche ?)",t_logout:"Se déconnecter",t_lang:"Langue : Français — cliquer pour English",
   login_intro:"Centre des opérations de sécurité",login_account:"Compte Graylog",login_password:"Mot de passe",login_signin:"Se connecter",
   card_sentinel:"OMNI Sentinel — Posture proactive",tag_sentinel:"jumeau d'attaque · cliquer",
@@ -74,7 +74,7 @@ const I18N={
  en:{
   soar_t1:"IPs blocked at the firewall",soar_g1:"list read by the firewalls every 2 min · automatic release after 24 h",soar_t2:"Requests from the console",soar_g2:"logged · processed in under a minute",soar_t3:"Latest SOAR decisions",soar_g3:"blocks, unblocks, exclusions",ops_t1:"Platform versions",ops_g1:"automatic updates on Sunday 04:30 · pinned series",h_inp:"Collection per input",h_inp_g:"all data received · volume · last message · fields",adm_only:"Reserved for SOC administrators.",nav_kpi:"Indicators",nav_modules:"Environment",nav_soar:"SOAR — blocks",nav_ops:"SIEM operations",cad_pause:"⏸ Paused",nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"ATT&CK graph",nav_twin:"Attack paths",twin_loading:"Loading attack paths…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
   cluster_ok:"Console connected",dens_comfort:"Comfort",dens_compact:"Compact",
-  al_search:"Search and navigation (Ctrl or Cmd + K)",al_refresh:"Refresh data",al_density:"Toggle display density",al_help:"Open help and keyboard shortcuts",al_logout:"Sign out",al_lang:"Change language (FR/EN)",
+  al_search:"Search and navigation (Ctrl or Cmd + K)",al_refresh:"Refresh data",al_density:"Toggle display density",t_fresh:"Data freshness",t_cad:"Automatic refresh rate",al_cad:"Refresh rate",t_app:"App, notifications and settings",al_app:"App, notifications and settings",al_menuclose:"Close the menu",al_incq:"Filter incidents",al_incsort:"Sort incidents",al_bulk:"Bulk actions",al_cts:"Detections curve over 24 hours",ml_none:"No activity",ml_low:"Low",ml_mid:"Moderate",ml_high:"High",ml_note:"— cell = covered technique · colour = event volume (7d)",al_help:"Open help and keyboard shortcuts",al_logout:"Sign out",al_lang:"Change language (FR/EN)",
   t_search:"Search (Ctrl/Cmd+K)",t_refresh:"Refresh now",t_help:"Help and shortcuts (press ?)",t_logout:"Sign out",t_lang:"Language: English — click for Français",
   login_intro:"Security operations center",login_account:"Graylog account",login_password:"Password",login_signin:"Sign in",
   card_sentinel:"OMNI Sentinel — Proactive posture",tag_sentinel:"attack twin · click",
@@ -1079,8 +1079,8 @@ function openEntity(full,label,size,kind){
     const loaded=(d.events||[]).length;
     const more=d.has_more?`<button class="entMore" data-onclick="entMore()">${t("load_more")} (${loaded} / ${(d.total||0).toLocaleString("fr")})</button>`:(loaded>20?`<div class="muted" style="text-align:center;margin-top:8px;font-size:11px">${loaded} ${t("events_shown")}</div>`:'');
     $("#emc").innerHTML=`<div class="grip"></div>
-      <div class="ehd"><div class="entsum"><span class="entsum__k">${LANG==="en"?"Identity":"Identité"}</span> <b class="entsum__id">${esc(full||label||"")}</b> <span class="muted">· <b style="color:var(--cy)">${(d.total||0).toLocaleString("fr")}</b> ${t("ent_detn")}</span></div><button class="watchbtn${d.watched?' on':''}" id="watchBtn" data-onclick="toggleWatch()" title="${t("watch_hint")}">👁 <span>${d.watched?t("watch_on"):t("watch_off")}</span></button></div>
-      ${(d.linked&&d.linked.length>1)?`<div class="idu"><span class="idulb">${ic("network")} ${t("id_unified").replace("{n}",d.linked.length)}</span> ${d.linked.slice(0,5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}${d.linked.length>5?`<details class="idumore"><summary>${LANG==="en"?"+ "+(d.linked.length-5)+" more accounts":"+ "+(d.linked.length-5)+" autres comptes"}</summary>${d.linked.slice(5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}</details>`:""}</div>`:''}
+      <div class="ehd"><div class="entsum"><span class="entsum__k">${LANG==="en"?"Identity":"Identité"}</span> <b class="entsum__id">${esc(full||label||"")}</b> <span class="muted">${epureOn()?"":"· "}<b style="color:var(--cy)">${(d.total||0).toLocaleString("fr")}</b> ${t("ent_detn")}</span></div><button class="watchbtn${d.watched?' on':''}" id="watchBtn" data-onclick="toggleWatch()" title="${t("watch_hint")}">👁 <span>${d.watched?t("watch_on"):t("watch_off")}</span></button></div>
+      ${(d.linked&&d.linked.length>1)?`<div class="idu"><span class="idulb">${ic("network")} ${t("id_unified").replace("{n}",d.linked.length).replace(epureOn()?/\s*:\s*$/:/$^/,"")}</span> ${d.linked.slice(0,5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}${d.linked.length>5?`<details class="idumore"><summary>${LANG==="en"?"+ "+(d.linked.length-5)+" more accounts":"+ "+(d.linked.length-5)+" autres comptes"}</summary>${d.linked.slice(5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}</details>`:""}</div>`:''}
       ${entScoreBanner(d)}
       <div id="expWrap"></div>
       <div id="emsEntWrap"></div>
@@ -1100,7 +1100,7 @@ function entRetry(){if(ENT_CUR)openEntity(ENT_CUR.full,ENT_CUR.label,ENT_SIZE,EN
 function loadEntityNetwork(u){const w=$("#netEntWrap");if(!w)return;w.innerHTML="";
   j("/entity-network?u="+encodeURIComponent(u)).then(d=>{if(!d||!d.found)return;const EN=LANG==="en";
     const hasSec=(d.tags||[]).length>0;const col=hasSec?"var(--sev-high)":"var(--sev-medium)";
-    let h='<div class="blk" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
+    let h='<div class="blk entcard" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
       +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("network")+' '+(EN?"Network / infra activity":"Activité réseau / infra")
       +'<span class="muted" style="margin-left:auto;font-size:11px">'+(d.total||0)+' '+(EN?"events / 14d":"events / 14j")+'</span></div>'
       +'<div style="font-size:13px;margin-top:6px">';
@@ -1114,7 +1114,7 @@ function loadEntityNetwork(u){const w=$("#netEntWrap");if(!w)return;w.innerHTML=
 function loadEntityEms(u){const w=$("#emsEntWrap");if(!w)return;w.innerHTML="";
   j("/entity-ems?u="+encodeURIComponent(u)).then(d=>{if(!d||!d.found)return;const EN=LANG==="en";
     const crit=(d.malware||d.av_off);const col=crit?"var(--sev-critical)":(d.vuln?"var(--sev-high)":"var(--sev-medium)");
-    let h='<div class="blk" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
+    let h='<div class="blk entcard" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
       +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("cpu")+' '+(EN?"Endpoint state (FortiClient EMS)":"État endpoint (FortiClient EMS)")
       +'<span class="muted" style="margin-left:auto;font-size:11px">'+(d.total||0)+' '+(EN?"events / 30d":"events / 30j")+'</span></div>'
       +'<div style="font-size:13px;margin-top:6px">';
@@ -1131,7 +1131,7 @@ function loadExposure(u){const w=$("#expWrap");if(!w)return;w.innerHTML="";
   j("/entity-exposure?u="+encodeURIComponent(u)).then(d=>{if(!d||!d.found){return;}
     const EN=LANG==="en";const jr=d.jewels_reached||[];
     const crit=jr.length>0;const col=crit?"var(--sev-critical)":(d.is_chokepoint?"var(--sev-high)":"var(--sev-medium)");
-    let h='<div class="blk" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
+    let h='<div class="blk entcard" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
       +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("target")+' '+(EN?"Attack-path exposure":"Exposition (chemins d'attaque)")
       +'<button class="stb" style="margin-left:auto" data-onclick="simResponse(\''+_jsq(d.entity)+'\')">'+(EN?"Simulate response":"Simuler la réponse")+'</button></div>'
       +'<div style="font-size:13px;margin-top:6px">';
@@ -1162,9 +1162,9 @@ function renderInvestigation(d){const w=$("#invWrap");if(!w||!d)return;
       <div class="ik"><div class="ikv mono">${cs.length}</div><div class="iks">${t("k_countries")}</div></div>
       <div class="ik"><div class="ikv mono">${(a.ips||[]).length}</div><div class="iks">${t("k_ips")}</div></div></div>`;
     h+=`<div class="lbl2">${t("inv_authmap")}</div>`+
-      cs.slice(0,10).map(c=>`<div class="georow"><span class="gflag">${flagOf(c.k)}</span><span class="gcc">${esc(c.k)}</span>
+      (scOn()?'<div class="invgeo" id="invGeo"></div>':cs.slice(0,10).map(c=>`<div class="georow"><span class="gflag">${flagOf(c.k)}</span><span class="gcc">${esc(c.k)}</span>
         <div class="gbar"><div style="width:${Math.max(4,Math.round(c.n/cmax*100))}%"></div></div>
-        <span class="gn mono">${(c.n||0).toLocaleString("fr")}</span></div>`).join("");
+        <span class="gn mono">${(c.n||0).toLocaleString("fr")}</span></div>`).join(""));
     h+=`<div class="lbl2">${t("inv_timeline")}</div><div class="invtl"><canvas id="invTl"></canvas></div>`;
     h+=`<div class="lbl2">${t("inv_ips")} <span class="muted" style="font-weight:400">${t("inv_ips_hint")}</span></div>`+
       (a.ips||[]).map(i=>`<div class="iprow"><span class="gflag">${flagOf(i.cc)}</span>
@@ -1190,6 +1190,7 @@ function renderInvestigation(d){const w=$("#invWrap");if(!w||!d)return;
   if(src.length){h+=`<div class="lbl2">${t("inv_presence")} (${d.days} ${daySuffix})</div><div>`+
     src.map(s=>`<span class="pchip">${esc(s.k)} · ${(s.n||0).toLocaleString("fr")}</span>`).join(" ")+`</div>`;}
   w.innerHTML=`<div class="blk inv"><div class="lbl">${ic("globe")} ${t("inv_title")}</div>${h||'<div class="muted">'+t("inv_none")+'</div>'}</div>`;
+  const geo=$("#invGeo");if(geo&&window.socChart&&window.socChart.bars)window.socChart.bars(geo,{aria:t("inv_authmap"),items:((a.countries||[]).slice(0,10)).map(c=>({label:(flagOf(c.k)+" "+c.k).trim(),v:c.n}))});
   if(a.total&&(a.timeline||[]).length){const tl=a.timeline;
     invTlChart("invTl",tl);}
   if(wn.total&&(wn.timeline||[]).length){const tl=wn.timeline;
@@ -1396,7 +1397,7 @@ function entScoreBanner(d){
     var bar=function(v,lab){v=v||0;var bc=v>=70?"var(--sev-critical)":v>=45?"var(--sev-high)":"var(--sev-medium)";
       return '<div class="rbk"><span class="rbl">'+lab+'</span><span class="rbt"><span class="rbf" style="width:'+Math.max(3,Math.min(100,v))+'%;background:'+bc+'"></span></span><span class="rbv mono">'+v+'</span></div>';};
     out+='<div class="riskbanner '+rc+'"><div class="rg"><div class="rgs mono">'+r.score+'</div>'+
-      '<div class="rgmeta"><div class="rgl">'+t("risk_"+(r.label||"minimal"))+'</div><div class="rgsub">'+t("risk_fused")+'</div></div></div>'+
+      '<div class="rgmeta"'+(entWhy(d)?' title="'+esc(t("risk_fused"))+'"':'')+'><div class="rgl">'+t("risk_"+(r.label||"minimal"))+'</div><div class="rgsub">'+t("risk_fused")+'</div>'+(entWhy(d)?'<div class="rgwhy"><span class="rgwhy__k">'+(LANG==="en"?"Main reason":"Raison principale")+'</span> '+esc(entWhy(d))+'</div>':'')+'</div></div>'+
       '<div class="rcomp">'+bar(c.ml,t("esc_ml"))+bar(c.ueba,t("esc_ueba"))+bar(c.detection,t("risk_det"))+
       (r.corroboration>=2?'<div class="rcorr">'+ic("network")+' '+t("risk_corrob")+'</div>':'')+'</div></div>';
   }
@@ -1494,7 +1495,7 @@ function applyDensity(mode){
   var btn=$("#densBtn");
   if(btn){
     btn.setAttribute("aria-pressed",compact?"true":"false");
-    btn.title=compact?"Densité compacte — cliquer pour confortable":"Densité confortable — cliquer pour compact";
+    btn.title=LANG==="en"?(compact?"Compact density — click for comfortable":"Comfortable density — click for compact"):(compact?"Densité compacte — cliquer pour confortable":"Densité confortable — cliquer pour compact");
     var lab=btn.querySelector(".densLab");if(lab)lab.textContent=compact?t("dens_compact"):t("dens_comfort");
   }
   var hb=$("#helpDensState");if(hb)hb.textContent=compact?"compacte":"confortable";
@@ -1971,7 +1972,7 @@ function renderLeaks(d){d=d||{};
 function heat(n){return n===0?"h0":n<10?"h1":n<100?"h2":n<1000?"h3":"h4";}
 function renderMatrix(m){m=m||[];$("#atkMatrix").innerHTML=m.map(col=>`<div class="mcol">
   <div class="mhead">${esc(col.tactic)}<span>${col.techniques.length} tech.</span></div>
-  ${col.techniques.map(t=>`<div class="mcell ${heat(t.count)}" style="cursor:pointer" data-onclick="openTech('${esc(t.id)}')" title="${esc(t.id)} — ${esc(t.name)} (${t.count} détections · 7 j${t.last?" · dernière : "+t.last.slice(0,16).replace("T"," ")+" UTC":""}) · cliquer pour les détections">
+  ${col.techniques.map(t=>`<div class="mcell ${heat(t.count)}" style="cursor:pointer" data-onclick="openTech('${esc(t.id)}')" title="${esc(t.id)} — ${esc(t.name)} (${t.count} ${LANG==="en"?(t.count===1?"detection":"detections")+" · 7d":(t.count>1?"détections":"détection")+" · 7 j"}${t.last?(LANG==="en"?" · last: ":" · dernière : ")+t.last.slice(0,16).replace("T"," ")+" UTC":""}) · ${LANG==="en"?"click for the detections":"cliquer pour les détections"}">
     <b>${esc(t.id)}</b><em>${esc(t.name)}</em>${t.count?`<i>${t.count.toLocaleString("fr")}</i>`:""}</div>`).join("")}
   </div>`).join("");}
 function sevClass(s){s=(s||"").toLowerCase();return s.includes("crit")?"critical":s.includes("high")||s.includes("elev")?"high":s.includes("med")||s.includes("moy")?"medium":"low";}

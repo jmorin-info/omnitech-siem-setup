@@ -19,8 +19,8 @@ const CFG_CACHE = "soc-cfg";
 const DATA_MAX_AGE_MS = 24 * 3600 * 1000;
 const SHELL = [
   "/soc/", "/soc/manifest.webmanifest", "/soc/chart.min.js",
-  "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026122406", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026122406", "/soc/app-soar.js?v=2026122406", "/soc/app-v3.js?v=2026122406", "/soc/app-handlers.js?v=2026112601",
-  "/soc/app-tokens.css?v=2026122406", "/soc/app-base.css?v=2026121802", "/soc/app-professional.css?v=2026121802", "/soc/app-professional.js?v=2026122406", "/soc/app-admin.js?v=2026122211", "/soc/app-interactions.js?v=2026122406", "/soc/app-kpi.js?v=2026122406", "/soc/app-modules.js?v=2026122406", "/soc/app-modules.css?v=2026112401", "/soc/app-evidence.js?v=2026122211", "/soc/app-evidence.css?v=2026122211", "/soc/app-site.js?v=2026112801", "/soc/app-cases.js?v=2026122406", "/soc/app-dlp.js?v=2026122406", "/soc/app-dlp.css?v=2026122406", "/soc/app-shell.css?v=2026122210", "/soc/app-cases.css?v=2026122105", "/soc/app-admin.css?v=2026122211", "/soc/app-exploit.css?v=2026122211", "/soc/app-epure.css?v=2026122406", "/soc/app-charts.css?v=2026122406", "/soc/app-exploit.js?v=2026122211", "/soc/app-epure.js?v=2026122406", "/soc/app-epure-e5.css?v=2026122406", "/soc/app-epure-e5.js?v=2026122406", "/soc/app-platform.js?v=2026122406", "/soc/app-platform.css?v=2026122406", "/soc/app-charts.js?v=2026122406",
+  "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026122406", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026122407", "/soc/app-soar.js?v=2026122406", "/soc/app-v3.js?v=2026122407", "/soc/app-handlers.js?v=2026112601",
+  "/soc/app-tokens.css?v=2026122406", "/soc/app-base.css?v=2026121802", "/soc/app-professional.css?v=2026121802", "/soc/app-professional.js?v=2026122406", "/soc/app-admin.js?v=2026122407", "/soc/app-interactions.js?v=2026122406", "/soc/app-kpi.js?v=2026122406", "/soc/app-modules.js?v=2026122407", "/soc/app-modules.css?v=2026112401", "/soc/app-evidence.js?v=2026122211", "/soc/app-evidence.css?v=2026122211", "/soc/app-site.js?v=2026112801", "/soc/app-cases.js?v=2026122407", "/soc/app-dlp.js?v=2026122406", "/soc/app-dlp.css?v=2026122406", "/soc/app-shell.css?v=2026122210", "/soc/app-cases.css?v=2026122105", "/soc/app-admin.css?v=2026122211", "/soc/app-exploit.css?v=2026122211", "/soc/app-epure.css?v=2026122407", "/soc/app-charts.css?v=2026122406", "/soc/app-exploit.js?v=2026122211", "/soc/app-epure.js?v=2026122406", "/soc/app-epure-e5.css?v=2026122406", "/soc/app-epure-e5.js?v=2026122406", "/soc/app-platform.js?v=2026122406", "/soc/app-platform.css?v=2026122406", "/soc/app-charts.js?v=2026122406",
   "/soc/icons/icon-192.png", "/soc/icons/icon-512.png", "/soc/icons/maskable-192.png",
   "/soc/icons/badge-96.png", "/soc/icons/favicon-32.png", "/soc/icons/apple-touch-180.png"
 ];
@@ -119,7 +119,10 @@ self.addEventListener("fetch", (e) => {
     const hit = await c.match(req, { ignoreSearch: !/^\/soc\/app[\w-]*\.(?:js|css)$/.test(u.pathname) });
     if (hit) return hit;
     const r = await fetch(req);
-    if (r && r.ok && r.type === "basic" && !/\.(html)$/.test(u.pathname)) c.put(req, r.clone());
+    // 23/12/2026 : un app*.js / app*.css versionné absent de la coquille signifie que la page et ce service worker sont de versions
+    // différentes : on sert le réseau mais on ne le garde pas (sinon le contenu récent serait rangé sous l'ancien numéro, état mixte durable).
+    const versioned = /^\/soc\/app[\w-]*\.(?:js|css)$/.test(u.pathname) && u.search;
+    if (r && r.ok && r.type === "basic" && !versioned && !/\.(html)$/.test(u.pathname)) c.put(req, r.clone());
     return r;
   })());
 });

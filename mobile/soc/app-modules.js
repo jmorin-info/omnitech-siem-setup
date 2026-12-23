@@ -3,6 +3,8 @@
   "use strict";
   var state = { pages: [], selected: "", me: null, config: null, catalog: null, draft: null, serial: 0, preview: null, integrations: [], moduleStatus: {} };
   var root = document.getElementById("modulesRoot");
+  /* 23/12/2026 : libellés FR / EN de la page (l'éditeur d'administration reste en français) */
+  function T(fr, en) { return document.documentElement.lang === "en" ? en : fr; }
   if (!root) return;
   function node(tag, cls, value) {
     var n = document.createElement(tag); if (cls) n.className = cls;
@@ -17,13 +19,13 @@
   function stateLine(target, bad, total) {
     var box = node("div", "pf-head pf-epure-only"), s = node("p", "modules-state" + (bad.length ? " modules-state--warn" : ""));
     s.setAttribute("role", "status");
-    s.textContent = bad.length ? (bad.length === 1 ? "1 point à regarder" : bad.length + " points à regarder") : (total ? "Tout fonctionne" : "Aucun widget");
+    s.textContent = bad.length ? (bad.length === 1 ? T("1 point à regarder", "1 item to check") : bad.length + T(" points à regarder", " items to check")) : (total ? T("Tout fonctionne", "Everything is working") : T("Aucun widget", "No widget"));
     box.appendChild(s);
     if (bad.length) {
       var ul = node("ul", "pf-issues");
       bad.forEach(function (b) {
         var li = node("li"), btn = node("button", "pf-issue pf-issue--warn"); btn.type = "button";
-        btn.appendChild(node("span", "pf-dot")); btn.appendChild(node("span", "pf-issue__t", b.w.title + " : indisponible"));
+        btn.appendChild(node("span", "pf-dot")); btn.appendChild(node("span", "pf-issue__t", b.w.title + T(" : indisponible", " : unavailable")));
         btn.addEventListener("click", function () { try { b.card.scrollIntoView({ block: "center" }); } catch (e) { /* ancien navigateur */ } });
         li.appendChild(btn); ul.appendChild(li);
       });
@@ -39,13 +41,13 @@
     if (body) { options.method = "POST"; options.headers["Content-Type"] = "application/json";
       options.headers["X-SOC-CSRF"] = state.me && state.me.csrf || ""; options.body = JSON.stringify(body); }
     return fetch("/m/api" + path, options).then(function (r) {
-      if (r.status === 401) { location.reload(); throw new Error("Session expirée"); }
+      if (r.status === 401) { location.reload(); throw new Error(T("Session expirée", "Session expired")); }
       return r.json().then(function (d) { if (!r.ok || d.ok === false) throw new Error(d.error || "Source indisponible (HTTP " + r.status + ")"); return d; });
     });
   }
   function csv(value) { return String(value || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean); }
   function graylogLink(id, title) {
-    var a = node("a", "pro-action", title || "Ouvrir le dashboard Graylog");
+    var a = node("a", "pro-action", title || T("Ouvrir le dashboard Graylog", "Open the Graylog dashboard"));
     a.href = "/dashboards/" + encodeURIComponent(id); a.target = "_blank"; a.rel = "noopener noreferrer"; return a;
   }
   function table(target, columns, rows) {
@@ -57,17 +59,17 @@
   }
   function drawWidget(widget) {
     var card = node("article", "card modules-widget" + (widget.type === "count" ? " modules-widget--count" : "")); card.appendChild(node("h3", "", widget.title));
-    if (widget.status !== "ok") { message(card, widget.error || widget.message || "Données indisponibles. Ce résultat ne vaut pas zéro.", true); return card; }
+    if (widget.status !== "ok") { message(card, widget.error || widget.message || T("Données indisponibles. Ce résultat ne vaut pas zéro.", "Data unavailable. This is not a zero result."), true); return card; }
     var data = widget.data || {};
-    if (widget.type === "count") card.appendChild(node("div", "modules-value", Number(data.value).toLocaleString("fr")));
+    if (widget.type === "count") card.appendChild(node("div", "modules-value", Number(data.value).toLocaleString(T("fr", "en-GB"))));
     else if (widget.type === "messages") {
       var logs = data.messages || [];
-      if (!logs.length) message(card, "Aucun journal dans le périmètre et la période choisis.");
+      if (!logs.length) message(card, T("Aucun journal dans le périmètre et la période choisis.", "No log in the chosen scope and period."));
       else {
         var columns=data.columns||["timestamp","source","message"];
         table(card,columns.concat(["Investigation"]),logs.map(function(m){
           var values=columns.map(function(c){return m.fields&&m.fields[c]!==undefined?m.fields[c]:m[c];});
-          var detail=button("Détails et provenance",function(){if(window.openSocEvidence)window.openSocEvidence(m.evidence_ref);});
+          var detail=button(T("Détails et provenance", "Details and provenance"),function(){if(window.openSocEvidence)window.openSocEvidence(m.evidence_ref);});
           detail.disabled=!m.evidence_ref;values.push(detail);return values;
         }));
       }
@@ -93,48 +95,48 @@
       }
       if (!drawn) buckets.forEach(function (b) {
         var row = node("div", "modules-bucket"), label = String(b.key);
-        if (widget.type === "timeseries") { var date = new Date(b.key); if (!isNaN(date.getTime())) label = date.toLocaleString("fr"); }
+        if (widget.type === "timeseries") { var date = new Date(b.key); if (!isNaN(date.getTime())) label = date.toLocaleString(T("fr", "en-GB")); }
         row.appendChild(node("span", "modules-bucket-label", label));
         var meter = node("meter"); meter.min = 0; meter.max = max; meter.value = b.count;
         meter.setAttribute("aria-label", label + " : " + b.count); row.appendChild(meter);
-        row.appendChild(node("span", "mono", Number(b.count).toLocaleString("fr"))); card.appendChild(row);
+        row.appendChild(node("span", "mono", Number(b.count).toLocaleString(T("fr", "en-GB")))); card.appendChild(row);
       });
     }
     return card;
   }
   function loadPage(id, target) {
     var request = ++state.serial; state.selected = id; target.replaceChildren();
-    message(target, "Lecture du périmètre configuré…");
+    message(target, T("Lecture du périmètre configuré…", "Reading the configured scope…"));
     api("/modules/page?id=" + encodeURIComponent(id)).then(function (result) {
       if (request !== state.serial) return;
       target.replaceChildren(); var p = result.page || {};
       target.appendChild(node("h2", "", p.title || "Module"));
       if (p.description) message(target, p.description);
-      message(target, "Période : " + p.days + " jour(s). Streams configurés : " + (p.stream_ids || []).length + ".");
+      message(target, T("Période : " + p.days + (p.days > 1 ? " jours" : " jour") + ". Streams configurés : ", "Period: " + p.days + (p.days === 1 ? " day" : " days") + ". Configured streams: ") + (p.stream_ids || []).length + ".");
       (p.graylog_dashboard_ids || (p.graylog_dashboard_id ? [p.graylog_dashboard_id] : [])).forEach(function (id) {
         var dashboard = ((state.catalog && state.catalog.dashboards) || []).find(function (item) { return item.id === id; });
-        target.appendChild(graylogLink(id, dashboard ? "Ouvrir " + dashboard.title + " dans Graylog" : "Ouvrir le dashboard Graylog"));
+        target.appendChild(graylogLink(id, dashboard ? "Ouvrir " + dashboard.title + " dans Graylog" : T("Ouvrir le dashboard Graylog", "Open the Graylog dashboard")));
       });
       var grid = node("div", "modules-widgets"), bad = [];
       (result.widgets || []).forEach(function (w) { var c = drawWidget(w); grid.appendChild(c); if (w.status !== "ok") bad.push({ w: w, card: c }); });
-      target.appendChild(grid); if (result.generated) message(target, "Lecture : " + result.generated);
+      target.appendChild(grid); if (result.generated) message(target, T("Lecture : ", "Read at: ") + (window.socTimeText ? window.socTimeText(result.generated) : result.generated));   // 23/12/2026 : heure locale comme ailleurs
       stateLine(target, bad, (result.widgets || []).length);
     }).catch(function (e) { if (request === state.serial) { target.replaceChildren(); message(target, e.message, true); } });
   }
   function renderPages() {
     root.replaceChildren(); var toolbar = node("div", "modules-toolbar");
-    var label = node("label", "", "Page de l'environnement "), select = node("select"); select.id = "modulesPage";
+    var label = node("label", "", T("Page de l'environnement ", "Environment page ")), select = node("select"); select.id = "modulesPage";
     state.pages.forEach(function (p) { var o = node("option", "", p.title); o.value = p.id; select.appendChild(o); });
     label.appendChild(select); toolbar.appendChild(label);
-    toolbar.appendChild(button("Actualiser", load));
-    if (state.me && state.me.is_admin) toolbar.appendChild(button("Configurer les pages et widgets", openEditor));
+    toolbar.appendChild(button(T("Actualiser", "Refresh"), load));
+    if (state.me && state.me.is_admin) toolbar.appendChild(button(T("Configurer les pages et widgets", "Configure pages and widgets"), openEditor));
     root.appendChild(toolbar); if(state.me&&state.me.is_admin)renderIntegrations(); var content = node("div"); content.id = "modulesContent"; root.appendChild(content);
     if (!state.pages.length) {
       /* 22/12/2026 (lot E4) : état vide commun en affichage épuré, message d'origine en affichage classique */
       if (!classic() && typeof window.socEmpty === "function") {
-        window.socEmpty(content, { title: "Aucune page publiée", text: "Un administrateur peut choisir les streams de cet environnement et créer ses widgets.",
-          action: state.me && state.me.is_admin ? { label: "Configurer les pages et widgets", run: openEditor } : null });
-      } else message(content, "Aucune page publiée pour votre rôle. Un administrateur peut choisir les streams de cet environnement et créer ses widgets.");
+        window.socEmpty(content, { title: T("Aucune page publiée", "No published page"), text: T("Un administrateur peut choisir les streams de cet environnement et créer ses widgets.", "An administrator can choose this environment's streams and create its widgets."),
+          action: state.me && state.me.is_admin ? { label: T("Configurer les pages et widgets", "Configure pages and widgets"), run: openEditor } : null });
+      } else message(content, T("Aucune page publiée pour votre rôle. Un administrateur peut choisir les streams de cet environnement et créer ses widgets.", "No page is published for your role. An administrator can choose this environment's streams and create its widgets."));
       return;
     }
     if (!state.pages.some(function (p) { return p.id === state.selected; })) state.selected = state.pages[0].id;
@@ -145,7 +147,7 @@
     root.setAttribute("aria-busy", "true");
     return Promise.all([api("/modules"), api("/admin/me")]).then(function (values) {
       state.pages = values[0].pages || []; state.integrations=values[0].integrations||[]; state.me = values[1]; renderPages();
-    }).catch(function (e) { root.replaceChildren(); message(root, e.message, true); root.appendChild(button("Réessayer", load)); })
+    }).catch(function (e) { root.replaceChildren(); message(root, e.message, true); root.appendChild(button(T("Réessayer", "Retry"), load)); })
       .then(function () { root.removeAttribute("aria-busy"); });
   }
   function input(target, title, value, changed, type) {
@@ -277,26 +279,26 @@
   }
   function renderIntegrations() {
     var epure=!classic(),area=node(epure?"details":"section","modules-integration-catalog");
-    if(epure)area.appendChild(node("summary","","Intégrations et qualité de collecte"));else area.appendChild(node("h2","","Intégrations et qualité de collecte"));
-    message(area,"Le diagnostic est indépendant de la mise à jour du code. Chaque modèle crée un brouillon propre au site ; il n'installe pas la collecte et n'active pas de détection.");
-    if(!state.integrations.length)message(area,"Catalogue d'intégrations indisponible : vérifier les fichiers installés et les permissions.",true);
+    if(epure)area.appendChild(node("summary","",T("Intégrations et qualité de collecte", "Integrations and collection quality")));else area.appendChild(node("h2","",T("Intégrations et qualité de collecte", "Integrations and collection quality")));
+    message(area,T("Le diagnostic est indépendant de la mise à jour du code. Chaque modèle crée un brouillon propre au site ; il n'installe pas la collecte et n'active pas de détection.","The diagnosis is independent of the code update. Each template creates a site-specific draft; it neither installs the collection nor enables a detection."));
+    if(!state.integrations.length)message(area,T("Catalogue d'intégrations indisponible : vérifier les fichiers installés et les permissions.", "Integration catalogue unavailable: check the installed files and permissions."),true);
     state.integrations.forEach(function(module){
       var card=node("article","card modules-integration");card.appendChild(node("h3","",module.name));message(card,module.format||"Contrat de format non fourni.");
       (module.limitations||[]).forEach(function(value){message(card,value);});
-      var output=node("div");card.appendChild(button("Diagnostiquer "+module.name,function(){
-        output.replaceChildren();message(output,"Lecture des composants et des messages accessibles…");
+      var output=node("div");card.appendChild(button(T("Diagnostiquer ","Diagnose ")+module.name,function(){
+        output.replaceChildren();message(output,T("Lecture des composants et des messages accessibles…", "Reading the components and accessible messages…"));
         api("/modules/status?id="+encodeURIComponent(module.id)).then(function(status){
           state.moduleStatus[module.id]=status;output.replaceChildren();
-          table(output,["Composant","État","Détail"],Object.keys(status.components||{}).map(function(k){var v=status.components[k];return [k,v.status,v.message];}));
+          table(output,[T("Composant", "Component"),T("État", "State"),T("Détail", "Detail")],Object.keys(status.components||{}).map(function(k){var v=status.components[k];return [k,v.status,v.message];}));
           var observation=status.observation||{};
           if(observation.count!==undefined){
-            table(output,["Collecte observée","Valeur"],[["Messages sur 24 h",observation.count],["Parsés",observation.parsed],["Formats non reconnus",observation.unparsed],["Parsing indéterminé",observation.parse_unknown],["Dernière réception UTC",observation.last_seen||"jamais observée"],["Fraîcheur",observation.freshness&&observation.freshness.status]]);
-            table(output,["Champ attendu","État","Messages renseignés"],(observation.fields||[]).map(function(f){return [f.name,f.status,f.count];}));
-          }else message(output,observation.message||"Observation indisponible : aucune absence ne peut être conclue.",true);
+            table(output,[T("Collecte observée", "Observed collection"),T("Valeur", "Value")],[[T("Messages sur 24 h", "Messages over 24 h"),observation.count],[T("Parsés", "Parsed"),observation.parsed],[T("Formats non reconnus", "Unrecognised formats"),observation.unparsed],[T("Parsing indéterminé", "Parsing undetermined"),observation.parse_unknown],[T("Dernière réception UTC", "Last received (UTC)"),observation.last_seen||T("jamais observée", "never seen")],[T("Fraîcheur", "Freshness"),observation.freshness&&observation.freshness.status]]);
+            table(output,[T("Champ attendu", "Expected field"),T("État", "State"),T("Messages renseignés", "Messages with the field")],(observation.fields||[]).map(function(f){return [f.name,f.status,f.count];}));
+          }else message(output,observation.message||T("Observation indisponible : aucune absence ne peut être conclue.", "Observation unavailable: no absence can be concluded."),true);
           (status.collection_plan||[]).forEach(function(line){message(output,line);});
         }).catch(function(e){output.replaceChildren();message(output,e.message,true);});
       }));
-      card.appendChild(button("Créer un brouillon "+module.name,function(){openEditor(module.id);}));card.appendChild(output);area.appendChild(card);
+      card.appendChild(button(T("Créer un brouillon ","Create a draft ")+module.name,function(){openEditor(module.id);}));card.appendChild(output);area.appendChild(card);
     });root.appendChild(area);
   }
   window.loadSocModules=load;

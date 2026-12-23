@@ -442,6 +442,121 @@ html[data-theme=light]:not([data-ui="classic"]) .globe-period button[aria-presse
 @media (max-width: 640px) {
   html:not([data-ui="classic"]) #detFeed .inc .ttl{ flex: 1 1 calc(100% - 70px); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 }
+/* ---------- 15. Finitions 2 (23/12/2026) : dossier d'entité à la grammaire épurée ----------
+   en-tête (identité, score, raison principale), chiffres maîtres sans cadre sur une ligne, sections séparées par l'espace et un titre discret,
+   cartographie en barres classées et chronologie en colonnes (app-charts.js), une seule rangée d'actions. Rien n'est retiré. */
+html:not([data-ui="classic"]) #emc:not(.cs-case) .entsum__k, html:not([data-ui="classic"]) #emc:not(.cs-case) .entsum__id{ display: none; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .ehd{ margin: 0 0 var(--sp-5); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .entsum{ margin: 0; font-size: var(--fs-sm); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .entsum .muted{ color: var(--text-2); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .entsum .muted b{ color: var(--text) !important; font-weight: var(--fw-semi); }
+/* identité unifiée : une phrase et des pastilles neutres */
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .idu{ background: none !important; border: 0; border-radius: 0; padding: 0; margin: 0 0 var(--sp-5); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .idulb{ flex-basis: 100%; color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-semi); letter-spacing: 0; text-transform: none; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .idulb .svi{ display: none; }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .idchip{ background: var(--fill-1); border: 0; border-radius: var(--r-pill); color: var(--text); padding: 2px var(--sp-3); }
+/* score : un grand nombre, un mot, la raison principale, trois barres fines ; ni cadre ni filet coloré */
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .riskbanner{ background: none !important; border: 0; border-radius: 0; padding: 0; margin: 0 0 var(--sp-4); gap: var(--sp-5); align-items: flex-start; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .riskbanner .rgs{ font-size: 44px; font-weight: var(--fw-title); letter-spacing: var(--ls-title); font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .riskbanner .rgl{ font-size: var(--fs-lg); font-weight: var(--fw-semi); letter-spacing: 0; text-transform: none; color: var(--text); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .riskbanner .rgsub{ display: none; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .rgwhy{ margin-top: 2px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-body); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .rgwhy__k{ color: var(--text-2); font-weight: var(--fw-regular); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .rgwhy__k::after{ content: " :"; }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .rgwhy{ color: var(--text); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .rbl{ flex-basis: 86px; text-align: left; color: var(--text-2); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .rbv{ color: var(--text) !important; font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .rcorr{ color: var(--text-2); font-size: var(--fs-xs); }
+/* scores ML et UEBA : deux lignes de texte, pas de cartes */
+html:not([data-ui="classic"]) #emc:not(.cs-case) .escRow{ flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-4); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .escore{ background: none !important; border: 0 !important; border-radius: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .escore .escK{ color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-regular); letter-spacing: 0; text-transform: none; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .escore .escV{ font-size: var(--fs-md); font-weight: var(--fw-semi); margin: 0; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .escore .escR{ color: var(--text-2); margin: 0; flex: 1 1 160px; }
+/* actions : Surveiller, Proposer une réponse, Graylog sur une seule rangée */
+html:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts{ display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-4) 0 var(--sp-6); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts :is(.ui-btn, .watchbtn){
+  min-height: 32px; padding: 0 var(--sp-3); margin: 0; border: 0; border-radius: var(--r-sm); background: var(--fill-1); color: var(--text); font: var(--fw-semi) var(--fs-sm)/var(--lh-tight) var(--font-sans); gap: var(--sp-2);
+}
+html:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts :is(.ui-btn, .watchbtn):hover{ background: var(--fill-2); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts .watchbtn.on{ background: var(--accent-soft); color: var(--accent); }
+/* sections : séparées par l'espace, un titre discret en phrase */
+html:not([data-ui="classic"]) #emc:not(.cs-case) .blk{ margin-top: var(--sp-6); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) :is(.blk > .lbl, .lbl2, .cs-linked > .lbl){
+  margin: 0 0 var(--sp-2); color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-semi); letter-spacing: 0; text-transform: none;
+}
+html:not([data-ui="classic"]) #emc:not(.cs-case) .lbl .svi{ display: none; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .lbl2{ margin-top: var(--sp-6); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .lbl .muted, html:not([data-ui="classic"]) #emc:not(.cs-case) .lbl2 .muted{ font-weight: var(--fw-regular); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) :is(.blk.inv, .blk.entcard){ background: none !important; border: 0 !important; border-radius: 0; padding: 0 !important; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .cs-linked{ margin: 0 0 var(--sp-6); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .cs-rel{ border: 0; background: var(--fill-1); border-radius: var(--r-sm); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .cs-rel:hover{ background: var(--fill-2); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .pchip{ background: var(--fill-1); border: 0; border-radius: var(--r-pill); color: var(--text-2); padding: 2px var(--sp-3); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .pchip.tac{ background: var(--fill-1); color: var(--text-2); }
+/* chiffres maîtres : une ligne, sans cadre ; un libellé n'est jamais coupé au milieu d'un mot (retour à la ligne entre deux chiffres, pas dans un libellé) */
+html:not([data-ui="classic"]) #emc:not(.cs-case) .invk{ display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3) var(--sp-5); margin: 0 0 var(--sp-3); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .ik{ flex: 0 1 auto; background: none !important; border: 0; border-radius: 0; padding: 0; text-align: left; overflow-wrap: normal; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .ikv{ font-size: 22px; font-weight: var(--fw-semi); letter-spacing: var(--ls-title); font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .ik.ok .ikv{ color: var(--ok); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .ik.ko .ikv{ color: var(--sev-critical); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .iks{ margin-top: 2px; color: var(--text-2); font-size: var(--fs-xs); letter-spacing: 0; text-transform: none; white-space: nowrap; }
+/* cartographie (barres classées), adresses, chronologies */
+html:not([data-ui="classic"]) #emc:not(.cs-case) .invgeo{ margin: var(--sp-2) 0 var(--sp-2); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .invtl{ height: 170px; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .iprow{ border-bottom: var(--hairline); padding: var(--sp-2) 0; flex-wrap: wrap; row-gap: 2px; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .iprow .ipa{ flex: 1 1 120px; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .iprow .ipb{ width: auto; min-width: 72px; white-space: nowrap; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .iprow .ipn{ width: 30px; }
+/* en-tête du dossier : titre et boutons sur une seule rangée */
+html:not([data-ui="classic"]) #emc:not(.cs-case) > .cs-ehead{ flex-wrap: nowrap; align-items: flex-start; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) > .cs-ehead .cs-head__main{ flex: 1 1 0; min-width: 0; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) > .cs-ehead .cs-head__btns{ flex: none; flex-wrap: nowrap; width: auto; margin-left: auto; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) > .cs-ehead .ui-drawer__title{ overflow-wrap: anywhere; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .tl{ margin-top: var(--sp-2); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .tlrow{ border-left-color: color-mix(in srgb, var(--text) 14%, transparent); padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .tlt{ color: var(--text-2); }
+html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .tlx{ color: var(--text); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .erow{ border-bottom: var(--hairline); padding: var(--sp-3) 0; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .erow .ts{ color: var(--text-2); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .evidence-open{ background: none; border: 0; padding: 0; min-height: 0; margin-top: var(--sp-1); color: var(--accent); font-size: var(--fs-xs); font-weight: var(--fw-semi); }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .evidence-open:hover{ background: none; text-decoration: underline; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .tlrow .evidence-open{ margin: 0 0 0 auto; flex: none; align-self: center; }
+html:not([data-ui="classic"]) #emc:not(.cs-case) .entMore{ margin-top: var(--sp-3); }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) #emc:not(.cs-case) .tlrow{ flex-wrap: wrap; }
+  html:not([data-ui="classic"]) #emc:not(.cs-case) .tlrow .evidence-open{ flex-basis: 100%; margin: 0 0 0 110px; text-align: left; }
+}
+/* ---------- 16. Finitions 2 : grammaire commune des tiroirs (incident, entité, détection, DLP, preuves) ----------
+   même titre, mêmes titres de section (phrase, discrets), sections séparées par l'espace, pied d'actions aligné à droite
+   (et réparti en grille à 390 px), en-tête sur une seule rangée. */
+html:not([data-ui="classic"]) #emc h2.ui-drawer__title{ font-size: var(--fs-xl); font-weight: var(--fw-title); letter-spacing: var(--ls-title); }
+html:not([data-ui="classic"]) #emc .cs-body .cs-lbl, html:not([data-ui="classic"]) #emc .cs-grp .cs-lbl{
+  margin: var(--sp-5) 0 var(--sp-2); color: var(--text-3); font-size: var(--fs-sm); font-weight: var(--fw-semi); letter-spacing: 0; text-transform: none;
+}
+html:not([data-ui="classic"]) #emc .cs-grp{ border-top: 0; margin-top: var(--sp-5); padding-top: 0; }
+html:not([data-ui="classic"]) #emc .cs-grp .cs-lbl{ margin-top: 0; }
+html:not([data-ui="classic"]) #emc .ui-drawer__foot.cs-foot{ justify-content: flex-end; }
+html:not([data-ui="classic"]) #emc.cs-case > .cs-wrap > .cs-head{ flex-wrap: nowrap; }
+html:not([data-ui="classic"]) #emc.cs-case .cs-head .cs-head__main{ flex: 1 1 0; min-width: 0; }
+html:not([data-ui="classic"]) #emc.cs-case .cs-head .cs-head__btns{ flex: none; flex-wrap: nowrap; width: auto; margin-left: auto; }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) .ui-drawer__foot > :is(.ui-btn, a.ui-btn){ flex: 1 1 calc(50% - var(--sp-2)); }
+  html:not([data-ui="classic"]) .ui-drawer__foot{ justify-content: stretch; }
+  html:not([data-ui="classic"]) .dlp-drawer .dlp-dr-foot{ width: 100%; justify-content: stretch; }
+  html:not([data-ui="classic"]) .dlp-drawer .dlp-dr-foot > :is(.ui-btn, a.ui-btn){ flex: 1 1 calc(50% - var(--sp-2)); }
+  /* Administration : une pastille d'état longue passe à la ligne au lieu d'être coupée */
+  html:not([data-ui="classic"]) #p-admin .ui-pill{ white-space: normal; max-width: 100%; border-radius: var(--r-md); }
+}
+@media (max-width: 700px) {
+  html:not([data-ui="classic"]) .modules-toolbar{ align-items: center; }
+  html:not([data-ui="classic"]) .modules-toolbar label{ flex: 1 1 100%; }
+  html:not([data-ui="classic"]) .modules-toolbar select{ flex: 1 1 auto; min-width: 0; }
+  html:not([data-ui="classic"]) .modules-toolbar button{ flex: 0 1 auto; white-space: nowrap; }
+}
+html:not([data-ui="classic"]) #emc .cgmem summary, html:not([data-ui="classic"]) #emc .cs-ev summary{ text-transform: none; letter-spacing: 0; }
+/* 23/12/2026 : la légende du globe se pose toujours sur la texture sombre : son texte reste clair, même en thème clair (contraste 1,6 mesuré) */
+html:not([data-ui="classic"]) .globe-legend{ color: #d5dbe6; }
 /* ---------- 99. Toujours actif (volontairement SANS le préfixe de l'affichage classique) ---------- */
 /* le bouton et le menu « compte » existent dans les deux affichages : c'est par eux qu'on bascule */
 #acctBtn { display: inline-flex; align-items: center; justify-content: center; }

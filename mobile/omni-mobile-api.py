@@ -792,12 +792,19 @@ def _split_list(value) -> list:
         if text and text.lower() not in ("none", "null", "-") and text not in out:
             out.append(text)
     return out
+def _incident_headline(source: dict) -> str:
+    text = str(source.get("short_message") or source.get("message") or "").strip()
+    if text.lower() in ("none", "null"):
+        return ""
+    return re.sub(r"^\[[A-Za-z]+\]\s*", "", text)[:200]
+
+
 def get_incidents(limit: int = 30, days: int = 7) -> list:
     res = os_search("omni-*", {
         "size": limit, "sort": [{"timestamp": {"order": "desc"}}],
         "query": {"bool": {"must": [{"term": {"event_source": "xdr_incident"}}],
                            "filter": [{"range": {"timestamp": {"gte": f"now-{int(days)}d"}}}]}},
-        "_source": ["timestamp", "short_message", "full_message", "severity",
+        "_source": ["timestamp", "short_message", "message", "full_message", "severity",
                     "rule_id", "entities", "mitre", "remediation", "signals", "tactic", "level"],
     })
     out = []
@@ -808,6 +815,10 @@ def get_incidents(limit: int = 30, days: int = 7) -> list:
             "ref": evidence_ref(h),
             "ts": s.get("timestamp"),
             "title": s.get("short_message"),
+            # 23/12/2026 : Graylog range le court message GELF dans « message » (« short_message » n'existe pas dans l'index) ;
+            # « headline » le porte sans le préfixe de gravité, pour les tableaux (rapport). « title » reste inchangé : les groupes
+            # d'incidents en dérivent leur clé et la console retombe sur le titre de la règle.
+            "headline": _incident_headline(s),
             "severity": s.get("severity"),
             "rule": s.get("rule_id"),
             # `entities` est une chaîne jointe par virgules (oms-xdr ",".join).
@@ -2485,7 +2496,7 @@ def get_report():
     return {"kpis": get_kpis(),
             "coverage": {"techniques": sum(len(c["techniques"]) for c in cov), "tactics": len(cov)},
             "top_detections": get_terms("alert_tag", "now-7d", 10),
-            "incidents": get_incidents(12),
+            "incidents": [dict(i, title=i.get("title") or i.get("headline") or "") for i in get_incidents(12)],
             "ml_top": _top_ml(size=6), "ueba_top": _top_ueba(size=6),
             "sla": src.get("sla", {}), "robots": src.get("robots", {}),
             "dark_hosts": src.get("dark_hosts", [])[:8],

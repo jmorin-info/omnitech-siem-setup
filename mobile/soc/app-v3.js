@@ -212,11 +212,12 @@ metaTheme();
 /* ---------- service worker : installation, mises à jour, messages ---------- */
 var SWREG=null,UPD_ASKED=false,SWV="",LASTSWCHK=Date.now();
 function sendCfg(){try{var c=navigator.serviceWorker.controller||(SWREG&&SWREG.active);if(c)c.postMessage({type:"cfg",cfg:{offline:LS.get("soc_offline")!=="0"}});}catch(e){}}
+var HAD_CTRL=false;
 function showUpd(w){var b=q1("#updbar");if(!b)return;b.querySelector(".ubt").textContent=T("Nouvelle version de la console disponible.","A new version of the console is available.");
   var g=q1("#updGo");g.textContent=T("Recharger","Reload");
-  g.onclick=function(){UPD_ASKED=true;try{w.postMessage({type:"skip-waiting"});}catch(e){}setTimeout(function(){location.reload();},3000);};
+  g.onclick=function(){if(!w){location.reload();return;}UPD_ASKED=true;try{w.postMessage({type:"skip-waiting"});}catch(e){}setTimeout(function(){location.reload();},3000);};
   b.classList.add("on");}
-function swInit(){if(!("serviceWorker" in navigator))return;
+function swInit(){if(!("serviceWorker" in navigator))return;HAD_CTRL=!!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("/soc/sw.js",{scope:"/soc/",updateViaCache:"none"}).then(function(reg){
     /* 22/12/2026 : l'enregistrement peut être indéfini (outil de test, navigateur restreint) : on s'arrête là sans exception. */
     if(!reg)return;SWREG=reg;
@@ -225,7 +226,9 @@ function swInit(){if(!("serviceWorker" in navigator))return;
     sendCfg();
     try{var c=navigator.serviceWorker.controller;if(c)c.postMessage({type:"version"});}catch(e){}
   }).catch(function(e){try{console.warn("service worker",e);}catch(_){}});
-  navigator.serviceWorker.addEventListener("controllerchange",function(){sendCfg();if(UPD_ASKED){UPD_ASKED=false;location.reload();}});
+  navigator.serviceWorker.addEventListener("controllerchange",function(){sendCfg();if(UPD_ASKED){UPD_ASKED=false;location.reload();}
+    /* 23/12/2026 : la nouvelle version a été activée depuis un autre onglet : cette page garde son ancien code en mémoire, on propose de la recharger. */
+    else if(HAD_CTRL)showUpd(null);});
   navigator.serviceWorker.addEventListener("message",function(e){var d=e.data||{};if(d.type==="open"&&d.url)openUrl(d.url);if(d.type==="version")SWV=d.version||"";});}
 document.addEventListener("visibilitychange",function(){if(document.hidden)return;
   try{if(appOn()&&!RELOADING&&Date.now()-UPD_AT>45000)refreshNow();}catch(e){}

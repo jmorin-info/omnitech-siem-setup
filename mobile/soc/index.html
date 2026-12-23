@@ -28,7 +28,7 @@
 <link rel="stylesheet" href="/soc/app-cases.css?v=2026122105">
 <link rel="stylesheet" href="/soc/app-admin.css?v=2026122211">
 <link rel="stylesheet" href="/soc/app-exploit.css?v=2026122211">
-<link rel="stylesheet" href="/soc/app-epure.css?v=2026122406">
+<link rel="stylesheet" href="/soc/app-epure.css?v=2026122407">
 <link rel="stylesheet" href="/soc/app-epure-e5.css?v=2026122406">
 <link rel="stylesheet" href="/soc/app-platform.css?v=2026122406">
 <link rel="stylesheet" href="/soc/app-charts.css?v=2026122406">
@@ -73,7 +73,7 @@
     <h1>OMNI <span style="color:var(--cy)">SOC</span></h1>
     <p data-i18n="login_intro">Centre des opérations de sécurité</p>
     <input id="u" aria-label="Compte Graylog" required placeholder="Compte Graylog" data-i18n-ph="login_account" data-i18n-al="login_account" autocomplete="username" autocapitalize="none">
-    <input id="p" type="password" aria-label="Mot de passe" required placeholder="Mot de passe" data-i18n-ph="login_password" autocomplete="current-password">
+    <input id="p" type="password" data-i18n-al="login_password" aria-label="Mot de passe" required placeholder="Mot de passe" data-i18n-ph="login_password" autocomplete="current-password">
     <button class="btn" data-i18n="login_signin">Se connecter</button>
     <div class="err" id="lerr" role="alert"></div>
   </form>
@@ -81,7 +81,7 @@
 
 <div id="netbar" role="status" aria-live="polite"><svg class="svi" aria-hidden="true"><use href="#i-wifioff"></use></svg><span class="nbt"></span><button type="button" data-onclick="socRetry()">Réessayer</button></div>
 <div id="updbar" role="status" aria-live="polite"><span class="ubt">Nouvelle version de la console disponible.</span><button type="button" id="updGo">Recharger</button><button type="button" class="ux" aria-label="Plus tard" data-onclick="this.parentNode.classList.remove('on')">✕</button></div>
-<div id="sheet" aria-hidden="true"><div class="scrim2" data-onclick="socCloseSheet()"></div><div class="shbox" role="dialog" aria-modal="true" aria-labelledby="shTitle" tabindex="-1"><div class="grip" style="margin:2px auto 10px"></div><div class="shhd"><h2 id="shTitle">Menu</h2><button class="iconbtn" type="button" data-onclick="socCloseSheet()" aria-label="Fermer le menu">✕</button></div><div id="shBody"></div></div></div>
+<div id="sheet" aria-hidden="true"><div class="scrim2" data-onclick="socCloseSheet()"></div><div class="shbox" role="dialog" aria-modal="true" aria-labelledby="shTitle" tabindex="-1"><div class="grip" style="margin:2px auto 10px"></div><div class="shhd"><h2 id="shTitle">Menu</h2><button class="iconbtn" type="button" data-onclick="socCloseSheet()" data-i18n-al="al_menuclose" aria-label="Fermer le menu">✕</button></div><div id="shBody"></div></div></div>
 <div id="app">
   <aside>
     <div class="brand"><div class="logo">⬢</div><div><b>OMNI SOC</b><span>OMNITECH SECURITY</span></div></div>
@@ -114,8 +114,8 @@
     <span class="spacer"></span><button class="iconbtn" id="themeBtn" type="button" style="margin-right:8px" data-onclick="socThemeFlip()" aria-label="Basculer thème clair / sombre">☀ Clair</button>
     <span class="pill"><span class="dot"></span> <span data-i18n="cluster_ok">Console connectée</span></span>
     <span class="pill mono" id="clock">--:--:--</span>
-    <span class="pill upd" id="updPill" title="Fraîcheur des données"><span class="updtxt">Mis à jour…</span></span>
-    <select class="cadsel" id="cadSel" title="Cadence du rafraîchissement automatique" data-onchange="setCadence(this.value)" aria-label="Cadence de rafraîchissement">
+    <span class="pill upd" id="updPill" data-i18n-t="t_fresh" title="Fraîcheur des données"><span class="updtxt">Mis à jour…</span></span>
+    <select class="cadsel" id="cadSel" data-i18n-t="t_cad" data-i18n-al="al_cad" title="Cadence du rafraîchissement automatique" data-onchange="setCadence(this.value)" aria-label="Cadence de rafraîchissement">
       <option value="30000">Auto · 30 s</option>
       <option value="60000">Auto · 60 s</option>
       <option value="0" data-i18n="cad_pause">⏸ En pause</option>
@@ -125,7 +125,7 @@
     <button class="iconbtn" id="refBtn" data-onclick="refreshNow()" data-i18n-t="t_refresh" data-i18n-al="al_refresh" title="Rafraîchir maintenant" aria-busy="false" aria-label="Rafraîchir les données"><svg class="svi"><use href="#i-refresh"></use></svg></button>
     <button class="iconbtn" id="densBtn" data-onclick="toggleDensity()" aria-pressed="false" data-i18n-al="al_density" title="Densité confortable — cliquer pour compact" aria-label="Basculer la densité d'affichage"><svg class="svi"><use href="#i-rows"></use></svg> <span class="densLab" data-i18n="dens_comfort">Confort</span></button>
     <button class="iconbtn" id="helpBtn" data-onclick="openHelp()" aria-haspopup="dialog" aria-expanded="false" data-i18n-t="t_help" data-i18n-al="al_help" title="Aide et raccourcis (touche ?)" aria-label="Ouvrir l'aide et les raccourcis clavier"><svg class="svi"><use href="#i-help"></use></svg></button>
-    <button class="iconbtn" id="appBtn" type="button" data-onclick="socSheet()" aria-haspopup="dialog" aria-expanded="false" title="Application, notifications et réglages" aria-label="Application, notifications et réglages"><svg class="svi" aria-hidden="true"><use href="#i-bell"></use></svg><i class="appdot" hidden></i></button>
+    <button class="iconbtn" id="appBtn" type="button" data-onclick="socSheet()" aria-haspopup="dialog" aria-expanded="false" data-i18n-t="t_app" data-i18n-al="al_app" title="Application, notifications et réglages" aria-label="Application, notifications et réglages"><svg class="svi" aria-hidden="true"><use href="#i-bell"></use></svg><i class="appdot" hidden></i></button>
     <button class="iconbtn lo" data-onclick="logout()" data-i18n-t="t_logout" data-i18n-al="al_logout" title="Se déconnecter" aria-label="Se déconnecter"><svg class="svi"><use href="#i-logout"></use></svg></button>
     <button class="iconbtn" id="acctBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="acctMenu" title="Compte et préférences" aria-label="Compte et préférences"><svg class="svi" aria-hidden="true"><use href="#i-user"></use></svg></button>
   </header>
@@ -143,7 +143,7 @@
         <div id="sentinelBody" class="grid kpis"></div>
       </div>
       <div class="grid cols" style="margin-bottom:16px">
-        <div class="card"><h3><svg class="svi"><use href="#i-chart"></use></svg> <span data-i18n="card_det24">Détections (24 h)</span><span class="tag" data-i18n="tag_perhour">par heure</span></h3><div class="chartbox"><canvas id="cTs" role="img" aria-label="Courbe des détections sur 24 heures"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-chart"></use></svg> <span data-i18n="card_det24">Détections (24 h)</span><span class="tag" data-i18n="tag_perhour">par heure</span></h3><div class="chartbox"><canvas id="cTs" role="img" data-i18n-al="al_cts" aria-label="Courbe des détections sur 24 heures"></canvas></div></div>
         <div class="card"><h3><svg class="svi"><use href="#i-warning"></use></svg> <span data-i18n="card_topent">Top entités à risque</span><span class="tag" data-i18n="tag_topent">7 j · cliquer pour la fiche</span></h3><div class="feed" id="topEnt"></div></div>
       </div>
       <details class="ov-more" id="ovMore"><summary data-i18n="ov_more">Plus de détails</summary>
@@ -164,7 +164,7 @@
       </details>
     </section>
 
-    <section class="page" id="p-incidents"><div class="card"><h3><svg class="svi"><use href="#i-alert"></use></svg> <span data-i18n="card_incidents">Incidents corrélés (oms-xdr)</span><span class="tag" id="incWin"></span></h3><div class="incbar" role="toolbar" aria-label="Filtrer les incidents"><input id="incQ" class="search" type="search" placeholder="Filtrer : titre, entité, technique, assigné…" autocomplete="off" aria-label="Filtrer les incidents" data-oninput="socIncQuery(this.value)"><span class="fchips" id="incChips"></span><select id="incSort" class="incsort" aria-label="Trier les incidents" data-onchange="socIncSort(this.value)"></select></div><div class="incsum" id="incSum" aria-live="polite"></div><div class="incbulk" id="incBulk" role="region" aria-label="Actions groupées" hidden></div><div class="feed" id="incFeed"></div></div></section>
+    <section class="page" id="p-incidents"><div class="card"><h3><svg class="svi"><use href="#i-alert"></use></svg> <span data-i18n="card_incidents">Incidents corrélés (oms-xdr)</span><span class="tag" id="incWin"></span></h3><div class="incbar" role="toolbar" data-i18n-al="al_incq" aria-label="Filtrer les incidents"><input id="incQ" class="search" type="search" placeholder="Filtrer : titre, entité, technique, assigné…" autocomplete="off" data-i18n-al="al_incq" aria-label="Filtrer les incidents" data-oninput="socIncQuery(this.value)"><span class="fchips" id="incChips"></span><select id="incSort" class="incsort" data-i18n-al="al_incsort" aria-label="Trier les incidents" data-onchange="socIncSort(this.value)"></select></div><div class="incsum" id="incSum" aria-live="polite"></div><div class="incbulk" id="incBulk" role="region" data-i18n-al="al_bulk" aria-label="Actions groupées" hidden></div><div class="feed" id="incFeed"></div></div></section>
     <section class="page" id="p-detections"><div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> <span data-i18n="card_det24">Détections (24 h)</span>
         <span class="tag" id="detCount"></span></h3>
       <div class="dfilter">
@@ -179,7 +179,7 @@
     <section class="page" id="p-attack">
       <div class="card"><h3><svg class="svi"><use href="#i-matrix"></use></svg> <span data-i18n="card_matrix">Matrice MITRE ATT&CK</span><span class="tag" data-i18n="tag_matrix">couverture × activité (7 j)</span></h3>
         <div class="matrix" id="atkMatrix"></div>
-        <div class="mlegend"><span><i style="background:#0c1424;opacity:.5"></i>Aucune activité</span><span><i style="background:#10233a;border-color:#2563eb66"></i>Faible</span><span><i style="background:#2a1f10;border-color:#f5a62366"></i>Modérée</span><span><i style="background:#2e1116;border-color:#fb3b5366"></i>Forte</span><span class="muted">— cellule = technique couverte · couleur = volume d'événements (7 j)</span></div></div>
+        <div class="mlegend"><span><i style="background:#0c1424;opacity:.5"></i><span data-i18n="ml_none">Aucune activité</span></span><span><i style="background:#10233a;border-color:#2563eb66"></i><span data-i18n="ml_low">Faible</span></span><span><i style="background:#2a1f10;border-color:#f5a62366"></i><span data-i18n="ml_mid">Modérée</span></span><span><i style="background:#2e1116;border-color:#fb3b5366"></i><span data-i18n="ml_high">Forte</span></span><span class="muted" data-i18n="ml_note">— cellule = technique couverte · couleur = volume d'événements (7 j)</span></div></div>
     </section>
     <section class="page" id="p-graph">
       <div class="card"><h3><svg class="svi"><use href="#i-network"></use></svg> <span data-i18n="card_graph">Graphe ATT&amp;CK</span><span class="tag" id="gCount">entités ↔ techniques ATT&CK (7 j)</span></h3>
@@ -327,18 +327,18 @@
   </div>
 </div>
 
-<script src="/soc/app.js?v=2026122406"></script>
+<script src="/soc/app.js?v=2026122407"></script>
 <script src="/soc/app-soar.js?v=2026122406"></script>
-<script src="/soc/app-v3.js?v=2026122406"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
+<script src="/soc/app-v3.js?v=2026122407"></script><script src="/soc/app-handlers.js?v=2026112601"></script>
 <script src="/soc/app-professional.js?v=2026122406"></script>
-<script src="/soc/app-admin.js?v=2026122211"></script>
+<script src="/soc/app-admin.js?v=2026122407"></script>
 <script src="/soc/app-interactions.js?v=2026122406"></script>
 <script src="/soc/app-exploit.js?v=2026122211"></script>
 <script src="/soc/app-kpi.js?v=2026122406"></script>
 <script src="/soc/app-evidence.js?v=2026122211"></script>
-<script src="/soc/app-modules.js?v=2026122406"></script>
+<script src="/soc/app-modules.js?v=2026122407"></script>
 <script src="/soc/app-site.js?v=2026112801"></script>
-<script src="/soc/app-cases.js?v=2026122406"></script>
+<script src="/soc/app-cases.js?v=2026122407"></script>
 <script src="/soc/app-dlp.js?v=2026122406"></script>
 <script src="/soc/app-epure.js?v=2026122406"></script>
 <script src="/soc/app-epure-e5.js?v=2026122406"></script>
