@@ -24,7 +24,7 @@ cat > /usr/local/sbin/omni-soar <<'OMNISBIN'
 # omni-soar - Service SOAR-light OMNITECH (v2, 11/11/2026, go jmorin)
 #   Graylog (notification HTTP "OMNI - SOAR auto-block") -> POST 127.0.0.1:8088/block
 #   -> garde-fous -> /var/lib/omni-soar/blocklist.json {ip: expiration}
-#   -> /var/www/siem-kit/soar/blocklist.txt (lu par les FortiGate BX + IV,
+#   -> /var/www/siem-kit/soar/blocklist.txt (lu par les pare-feu du site,
 #      connecteur "OMNI_SOAR_Blocklist", refus en local-in et en entree WAN)
 #
 # Garde-fous v2 (cause : des IP fixes de domicile de collaborateurs se faisaient bloquer) :
@@ -39,7 +39,7 @@ cat > /usr/local/sbin/omni-soar <<'OMNISBIN'
 #   - detection en observation : SOAR_DETECTIONS_SIMULATION (soar.env) -> "simulation", aucun blocage.
 # Deblocage : omni-soar-debloquer <ip> [--exclure "motif"]
 # =============================================================================
-import ipaddress, json, os, re, time, urllib.request
+import ipaddress, json, os, re, socket, time, urllib.request
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -54,6 +54,19 @@ DECISIONS = "/var/log/omni-soar/decisions.log"
 GELF_URL = "http://127.0.0.1:12201/gelf"
 LISTEN   = ("127.0.0.1", 8088)
 PAYS_NORMAUX_DEFAUT = "FR,BE,CH,LU,MC,ES,PT,IT,DE,GB,NL,IE,AT"
+# --- BEGIN hote-siem (23/12/2026, revue M1 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer) ---
+# Champ GELF "host" : SIEM_HOSTNAME de la configuration du site, a defaut le nom court de la machine (aucun nom en dur).
+def hote_siem():
+    chemin = os.environ.get("OMNI_SITE_VARS") or "/opt/omni-siem/repository/00-vars.env"
+    try:
+        for ligne in open(chemin, encoding="utf-8", errors="replace"):
+            m = re.match(r"\s*(?:export\s+)?SIEM_HOSTNAME=(.*)", ligne)
+            if m:
+                v = m.group(1).split("#", 1)[0].strip().strip("'").strip('"')
+                if v and "$" not in v: return v
+    except OSError: pass
+    return socket.gethostname().split(".")[0]
+# --- END hote-siem ---
 
 def env():
     e = {}
@@ -67,7 +80,7 @@ def env():
 
 def gelf(action, ip, msg, **extra):
     try:
-        d = {"version": "1.1", "host": "bx-it-graylog-vm", "short_message": f"SOAR {action}: {ip} ({msg})",
+        d = {"version": "1.1", "host": hote_siem(), "short_message": f"SOAR {action}: {ip} ({msg})",
              "_event_source": "siem_soar", "_event_action": action, "_soar_ip": ip}
         for k, v in extra.items(): d["_soar_" + k] = v
         urllib.request.urlopen(urllib.request.Request(GELF_URL, data=json.dumps(d).encode(),
@@ -298,8 +311,21 @@ cat > /usr/local/sbin/omni-soar-expire <<'OMNISBIN'
 # omni-soar-expire - retire les IP expirees de la blocklist SOAR (timer horaire)
 # 22/12/2026 (revue point 9) : lecture stricte (un etat illisible ne vide plus la liste publiee), ecriture atomique,
 # verrou partage avec omni-soar et omni-soar-debloquer.
-import json, os, sys, time, urllib.request
+import json, os, re, socket, sys, time, urllib.request
 STATE="/var/lib/omni-soar/blocklist.json"; FEED="/var/www/siem-kit/soar/blocklist.txt"
+# --- BEGIN hote-siem (23/12/2026, revue M1 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer) ---
+# Champ GELF "host" : SIEM_HOSTNAME de la configuration du site, a defaut le nom court de la machine (aucun nom en dur).
+def hote_siem():
+    chemin = os.environ.get("OMNI_SITE_VARS") or "/opt/omni-siem/repository/00-vars.env"
+    try:
+        for ligne in open(chemin, encoding="utf-8", errors="replace"):
+            m = re.match(r"\s*(?:export\s+)?SIEM_HOSTNAME=(.*)", ligne)
+            if m:
+                v = m.group(1).split("#", 1)[0].strip().strip("'").strip('"')
+                if v and "$" not in v: return v
+    except OSError: pass
+    return socket.gethostname().split(".")[0]
+# --- END hote-siem ---
 # --- BEGIN blocklist-lock (22/12/2026, revue point 9 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer ; test_soar_blocklist_lock.py) ---
 # Un seul verrou (flock) et une seule ecriture atomique pour tous les ecrivains de la liste de blocage et du fichier publie.
 import fcntl, tempfile
@@ -365,7 +391,7 @@ except VerrouIndisponible:
     sys.exit("SOAR expire: verrou de la liste indisponible, rien modifie")
 if removed:
     try:
-        data=json.dumps({"version":"1.1","host":"bx-it-graylog-vm",
+        data=json.dumps({"version":"1.1","host":hote_siem(),
             "short_message":f"SOAR expiration: {removed} IP debloquees, {len(keep)} actives",
             "_event_source":"siem_soar","_event_action":"ip_expiree"}).encode()
         urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:12201/gelf",data=data,
@@ -440,8 +466,51 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
 OMNIHARD
+# --- BEGIN soar-fresh-install (23/12/2026, revue M1) : ce que les robots attendent sur une installation neuve ---
+# Rien de ce bloc n'ecrase un fichier existant ; OMNI_INSTALL_ROOT (vide en production) ne sert qu'aux tests.
+OMNI_ROOT="${OMNI_INSTALL_ROOT:-}"
+SOAR_SRC="$(pwd)"
+# Journal des decisions : ProtectSystem=strict le rend inscriptible seulement par ce drop-in.
+install -d "${OMNI_ROOT}/etc/systemd/system/omni-soar.service.d"
+cat > "${OMNI_ROOT}/etc/systemd/system/omni-soar.service.d/20-journal-decisions.conf" <<'OMNIJRN'
+[Service]
+# OMNITECH 11/11/2026 : journal des decisions SOAR v2
+ReadWritePaths=/var/log/omni-soar
+OMNIJRN
+[[ -d "${OMNI_ROOT}/var/log/omni-soar" ]] || install -d -m 0700 "${OMNI_ROOT}/var/log/omni-soar"
+[[ -d "${OMNI_ROOT}/etc/omni-soar" ]] || install -d -m 0700 "${OMNI_ROOT}/etc/omni-soar"
+if [[ ! -e "${OMNI_ROOT}/etc/omni-soar/soar.env" ]]; then
+  {
+    echo "# Reglages SOAR de ce site (crees par 36-soar.sh, jamais ecrases). Lus apres 00-vars.env."
+    echo "# Cles : SOAR_MODE (actif|simulation), SOAR_TTL_HOURS, SOAR_MAX, SOAR_MIN_HITS, SOAR_MIN_HITS_PAYS_NORMAL,"
+    echo "#        SOAR_PAYS_NORMAUX, SOAR_EXCL_JOURS, SOAR_WHITELIST, SOAR_MAIL_TO, SOAR_DETECTIONS_SIMULATION."
+    if ! grep -qE '^[[:space:]]*SOAR_MODE=' ./00-vars.env 2>/dev/null; then
+      echo "# Installation neuve : les decisions sont journalisees, rien n'est bloque. Passer a SOAR_MODE=actif"
+      echo "# apres relecture des exclusions (exclusions-statiques.txt et omni-soar-simulation)."
+      echo "SOAR_MODE=simulation"
+    fi
+  } > "${OMNI_ROOT}/etc/omni-soar/soar.env"
+  chmod 600 "${OMNI_ROOT}/etc/omni-soar/soar.env"
+fi
+if [[ ! -e "${OMNI_ROOT}/etc/omni-soar/exclusions-statiques.txt" ]]; then
+  cat > "${OMNI_ROOT}/etc/omni-soar/exclusions-statiques.txt" <<'OMNIEXCL'
+# IP ou reseaux (CIDR) que le SOAR ne bloquera jamais : adresses publiques des sites, partenaires, services
+# de messagerie, supervision. Une entree par ligne, commentaire apres #. Les adresses privees ne sont jamais bloquees.
+# Complete par la liste dynamique (authentifications reussies, omni-soar-exclusions).
+OMNIEXCL
+  chmod 600 "${OMNI_ROOT}/etc/omni-soar/exclusions-statiques.txt"
+fi
+# Outils annexes publies dans le depot (identiques a ceux de deploye/) : deblocage, exclusions dynamiques, simulation.
+for outil in omni-soar-debloquer omni-soar-exclusions omni-soar-simulation; do
+  [[ -f "${SOAR_SRC}/deploye/sbin/${outil}" ]] && install -m 0755 "${SOAR_SRC}/deploye/sbin/${outil}" "${OMNI_ROOT}/usr/local/sbin/${outil}"
+done
+for unite in omni-soar-exclusions.service omni-soar-exclusions.timer; do
+  [[ -f "${SOAR_SRC}/deploye/systemd/${unite}" ]] && install -m 0644 "${SOAR_SRC}/deploye/systemd/${unite}" "${OMNI_ROOT}/etc/systemd/system/${unite}"
+done
+# --- END soar-fresh-install ---
 systemctl daemon-reload
 systemctl enable --now omni-soar.service omni-soar-expire.timer
+systemctl enable --now omni-soar-exclusions.timer
 sleep 2
 curl -s -o /dev/null -w "  service omni-soar (127.0.0.1:8088) -> HTTP %{http_code}\n" \
   -X POST http://127.0.0.1:8088/block -d '{}' || warn "service injoignable"

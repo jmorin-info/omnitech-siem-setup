@@ -5,10 +5,23 @@
 #   omni-soar-debloquer 1.2.3.4 --exclure "domicile M. X"   # + exclusion definitive (liste fixe)
 #   omni-soar-debloquer --liste                     # IP bloquees actuellement (detection, expiration)
 # =============================================================================
-import ipaddress, json, os, sys, time, urllib.request
+import ipaddress, json, os, re, socket, sys, time, urllib.request
 STATE = "/var/lib/omni-soar/blocklist.json"; META = "/var/lib/omni-soar/blocklist-meta.json"
 FEED = "/var/www/siem-kit/soar/blocklist.txt"; FIX = "/etc/omni-soar/exclusions-statiques.txt"
 DECISIONS = "/var/log/omni-soar/decisions.log"
+# --- BEGIN hote-siem (23/12/2026, revue M1 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer) ---
+# Champ GELF "host" : SIEM_HOSTNAME de la configuration du site, a defaut le nom court de la machine (aucun nom en dur).
+def hote_siem():
+    chemin = os.environ.get("OMNI_SITE_VARS") or "/opt/omni-siem/repository/00-vars.env"
+    try:
+        for ligne in open(chemin, encoding="utf-8", errors="replace"):
+            m = re.match(r"\s*(?:export\s+)?SIEM_HOSTNAME=(.*)", ligne)
+            if m:
+                v = m.group(1).split("#", 1)[0].strip().strip("'").strip('"')
+                if v and "$" not in v: return v
+    except OSError: pass
+    return socket.gethostname().split(".")[0]
+# --- END hote-siem ---
 # --- BEGIN blocklist-lock (22/12/2026, revue point 9 : meme bloc dans omni-soar, omni-soar-expire et omni-soar-debloquer ; test_soar_blocklist_lock.py) ---
 # Un seul verrou (flock) et une seule ecriture atomique pour tous les ecrivains de la liste de blocage et du fichier publie.
 import fcntl, tempfile
@@ -66,7 +79,7 @@ def render(d):
     ecrire_atomique(FEED, "\n".join(["# OMNITECH SIEM SOAR blocklist - auto-genere - ne pas editer"] + [i for i, x in sorted(d.items()) if x > now]) + "\n")
 def gelf(action, ip, msg):
     try:
-        b = json.dumps({"version": "1.1", "host": "bx-it-graylog-vm", "short_message": f"SOAR {action}: {ip} ({msg})",
+        b = json.dumps({"version": "1.1", "host": hote_siem(), "short_message": f"SOAR {action}: {ip} ({msg})",
                         "_event_source": "siem_soar", "_event_action": action, "_soar_ip": ip, "_soar_par": os.environ.get("SUDO_USER", "root")}).encode()
         urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:12201/gelf", data=b, headers={"Content-Type": "application/json"}), timeout=8)
     except Exception: pass
