@@ -615,3 +615,26 @@ def test_fichier_d_exceptions_livre_est_valide_et_motive():
         assert e["titre"].startswith("OMNI - ") and len(e["motif"]) > 40
         assert set(e.get("ignorer", [])) <= {"notifications", "flux", "planification", "champs", "producteur",
                                              "requete", "inventaire", "vivacite"}
+
+def test_requete_avec_plage_sur_horodatage_graylog():
+    """Regression: a definition narrowed with `gl2_receive_timestamp:>=now-12m` must still match the
+    synthetic documents of a fixture (they carry no receive timestamp; it is derived from their age)."""
+    defn = {"query": "(a:1) AND gl2_receive_timestamp:>=now-12m", "search_within_ms": 3600000}
+    recents = dv.documents_cas({"documents": [{"champs": {"a": "1"}, "age_s": 60}]}, MAINTENANT)
+    anciens = dv.documents_cas({"documents": [{"champs": {"a": "1"}, "age_s": 900}]}, MAINTENANT)
+    assert len(dv.evaluer_definition(defn, recents, MAINTENANT)["evenements"]) == 1
+    assert len(dv.evaluer_definition(defn, anciens, MAINTENANT)["evenements"]) == 0
+
+
+@pytest.mark.parametrize("borne,attendu", [("now", 1000.0), ("now-12m", 280.0), ("now+1h", 4600.0), ("now-2d", 1000.0 - 172800),
+                                           ("42", 42.0), ("n'importe quoi", None)])
+def test_borne_temps(borne, attendu):
+    assert dv._borne_temps(borne, 1000.0) == attendu
+
+
+def test_la_fixture_legacy_passe_sur_la_requete_resserree_de_production():
+    fx = next(f for f in FIXTURES if f["_fichier"].startswith("13-"))
+    prod = copy.deepcopy(fx["definition"])
+    prod["query"] = f"({prod['query']}) AND gl2_receive_timestamp:>=now-12m"
+    prod["search_within_ms"] = 900000
+    assert all(dv.verifier_cas(prod, c, MAINTENANT)["ok"] for c in fx["cas"])
