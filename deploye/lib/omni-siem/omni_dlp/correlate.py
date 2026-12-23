@@ -32,7 +32,7 @@ SEVERITY_RANK = {"INFO": 0, "ELEVE": 1}
 # share (event mode, every recipient or document is new information), MIN_NEW_MEMBERS or half of those published for the
 # file rules, AI_MIN_NEW_MEMBERS or as many as published for the AI rules (15-minute aggregates). Members already published
 # never count again: windows that take turns over the same records stay silent (the 221 re-emissions of 22/12).
-EPISODE_MAX_S = 4 * 3600        # an episode spans at most this: later activity starts a new episode
+EPISODE_MAX_S = 4 * 3600        # an episode starts at most this (or the rule window, if longer) after its first activity
 EP_HASH_MAX = 400               # hashed identifiers of the published member events kept per episode (no names)
 MIN_NEW_MEMBERS = 5
 AI_MIN_NEW_MEMBERS = 4
@@ -421,7 +421,7 @@ class Correlator:
         for r in sorted(recs, key=lambda x: x["t"]):
             if not (spec["select"](r) and r["l"] >= minlevel):
                 continue
-            if cur is None or r["t"] - cur["e"] > horizon or r["t"] - cur["s"] > EPISODE_MAX_S:
+            if cur is None or r["t"] - cur["e"] > horizon or r["t"] - cur["s"] > self._episode_s(rule_id):
                 cur = {"s": r["t"], "e": r["t"], "m": 0, "n": 0, "lvl": r["l"], "basis": r.get("b", "default"),
                        "src": r["s"], "expo": 0, "ov": False, "gap": None, "doc": r["d"], "z": None, "thr": 1, "eis": []}
                 out.append(cur)
@@ -625,6 +625,11 @@ class Correlator:
             m = len(stages[0])
         finding["m"] = max(m, finding["m"])
 
+    def _episode_s(self, rule_id):
+        """Longest span of an episode: EPISODE_MAX_S, or the rule window when it is longer (a daily rule such as DLP-028
+        keeps one episode per day; cut at 4 hours, it was re-emitted as 4 new signals a day in the replay of 23/12/2026)."""
+        return max(EPISODE_MAX_S, self._window_s(rule_id))
+
     def _merge_episode_findings(self, rule_id, spec, entry, findings):
         """One finding per episode (23/12/2026). Two clusters of one rule and one person that are less than a window apart
         fall into the same episode of `_to_event`. Evaluated separately, they took turns as the "new version" of that
@@ -635,7 +640,7 @@ class Correlator:
         pad = self._window_s(rule_id)
         out = []
         for finding in sorted(findings, key=lambda f: (f["s"], f["e"])):
-            if out and finding["s"] - pad <= out[-1]["e"] and finding["e"] - out[-1]["s"] <= EPISODE_MAX_S:
+            if out and finding["s"] - pad <= out[-1]["e"] and finding["s"] - out[-1]["s"] < self._episode_s(rule_id):
                 out[-1] = self._fold(rule_id, spec, entry, out[-1], finding)
             else:
                 out.append(finding)
@@ -829,7 +834,7 @@ class Correlator:
             episode = next((e for e in eps if e["cid"] == cid), None)
         else:
             episode = next((e for e in eps if finding["s"] - pad <= e["e"] and finding["e"] + pad >= e["s"]
-                            and finding["s"] < e["s"] + EPISODE_MAX_S), None)
+                            and finding["s"] < e["s"] + self._episode_s(rule_id)), None)
             cid = episode["cid"] if episode else uid("chain", rule_id, ukey, round(finding["s"]))
         version = 1
         supersedes = None

@@ -90,6 +90,12 @@ def test_a_slow_leak_gets_a_version_at_each_half_step():
     assert [x["dlp_file_count"] for x in out] == [200, 300, 400]
 
 
+def test_an_episode_spans_at_most_four_hours_or_the_rule_window_when_longer():
+    cor = Correlator(settings(), None, {})
+    assert cor._episode_s("DLP-017") == 4 * 3600                     # shares: a burst is cut after 4 hours
+    assert cor._episode_s("DLP-028") == 24 * 3600                    # a daily rule keeps one episode per day
+
+
 # --------------------------------------------------------------------------- recipients accumulated over the episode
 def test_each_version_carries_all_recipients_of_the_episode_and_the_state_keeps_a_bounded_list():
     e = new_engine()
