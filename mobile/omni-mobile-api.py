@@ -5735,7 +5735,7 @@ DLP_FIELDS = ["timestamp", "user", "host_name", "src_ip", "file_path", "file_nam
               "dlp_evidence_level", "dlp_observation", "dlp_source", "dlp_source_type", "dlp_destination",
               "dlp_destination_type", "dlp_destination_channel", "dlp_ai_provider", "dlp_ai_status",
               "dlp_file_classification", "dlp_bytes_transferred", "dlp_file_count", "dlp_session_count", "dlp_correlation_id",
-              "dlp_target_account", "dlp_target_type", "dlp_share_id", "dlp_operation", "dlp_identity_key",
+              "dlp_target_account", "dlp_target_list", "dlp_target_type", "dlp_share_id", "dlp_operation", "dlp_identity_key",
               "dlp_signal", "dlp_service_id", "dlp_attribution", "dlp_classification_basis",
               "dlp_score_breakdown", "dlp_supersedes", "dlp_member_event_ids", "dlp_window_start"]
 # Même liste que l'énumération dlp_source_type du contrat (test d'égalité) ; la source d'assistant M365 est écrite en deux morceaux

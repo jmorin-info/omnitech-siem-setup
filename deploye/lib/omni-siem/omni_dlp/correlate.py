@@ -29,6 +29,7 @@ MATERIAL_POINTS = 5
 SEVERITY_RANK = {"INFO": 0, "ELEVE": 1}
 GROWTH_FACTOR = 2               # a count (files, shares) that at least doubles makes a new version of the episode
 EVENT_GROUP_MIN_S = 900         # event-mode rules group the records of one person closer than this (or the rule window)
+TARGET_LIST_MAX = 512           # dlp_target_list: recipients of a signal, comma-separated (display only)
 LEVEL_POINTS = {0: 0, 1: 3, 2: 10, 3: 15}          # sensitive_access: PUBLIC / INTERNE / CONFIDENTIEL / STRICTEMENT_CONFIDENTIEL
 EXPOSURE_POINTS = {0: 0, 1: 4, 2: 8}               # member / organization link / guest, external or anonymous
 EXTERNAL_TARGETS = {"guest", "anyone_link"}
@@ -589,7 +590,9 @@ class Correlator:
 
     def _add_context(self, event, members):
         """Who received it and from which host, read from the member events of this pass (23/12/2026). The recipients of
-        a share go to `dlp_target_account` (distinct, in order, cut at the field length); the most frequent host of the
+        a share go to `dlp_target_list` (distinct, in order, cut at the field length; 23/12/2026 review: never to
+        `dlp_target_account`, which stays one recipient per raw event because the console aggregates and searches it); the
+        most frequent host of the
         members goes to `host_name` when the event has none. Members seen in an earlier pass add nothing."""
         if not self.context:
             return
@@ -606,11 +609,11 @@ class Correlator:
             text = ""
             for target in targets:
                 candidate = (text + ", " + target) if text else target
-                if len(candidate) > 256:
+                if len(candidate) > TARGET_LIST_MAX:
                     break
                 text = candidate
             if text:
-                event["dlp_target_account"] = text
+                event["dlp_target_list"] = text
         if hosts and not event.get("host_name"):
             event["host_name"] = max(sorted(hosts), key=lambda h: hosts[h])[:128]
 

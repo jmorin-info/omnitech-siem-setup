@@ -153,7 +153,7 @@ The engine applies the [confidence model](OMNI-DLP-TECHNICAL-DESIGN.md#confidenc
 
 ## Member events and console views
 
-Rule events also carry, when the member events of the pass name them, the recipients of the shares (`dlp_target_account`: distinct, in order, cut at 256 characters) and the most frequent host of the members (`host_name`). This context is read from the events of the current pass only and is never written to the state, which keeps holding no names; a later version of a signal whose members came in an earlier pass carries no context, and the console reads it from the member events.
+Rule events also carry, when the member events of the pass name them, the recipients of the shares (`dlp_target_list`: distinct, in order, cut at 512 characters; `dlp_target_account` stays one recipient per raw event, the field the console aggregates and searches) and the most frequent host of the members (`host_name`). This context is read from the events of the current pass only and is never written to the state, which keeps holding no names; a later version of a signal whose members came in an earlier pass carries no context, and the console reads it from the member events.
 
 Each correlated event now carries `dlp_member_event_ids` (comma-separated identifiers of the raw events that formed it, at most 200, most recent kept) and `dlp_window_start` (start of the observation window; the event `timestamp` is its end). The per-user buffer stores only the identifier (`ei`) next to the hashed record, so it still holds no names or paths. Events emitted before this change have no member list; the console then reconstructs the members from the identity and the rule window and flags the list as reconstructed.
 

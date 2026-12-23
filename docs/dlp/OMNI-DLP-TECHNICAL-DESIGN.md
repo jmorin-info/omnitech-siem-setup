@@ -167,6 +167,7 @@ Core fields keep their platform names (`user`, `host_name`, `src_ip`, `file_path
 | `dlp_service_id` | Catalogue identifier of the destination service for every destination type (`dlp_ai_provider` stays the AI-specific alias). |
 | `dlp_destination_channel` | `web_ui`, `api`, `app` or `mixed`: how the destination is reached, from the catalogue. Interactive use and programmatic use of the same service are counted separately. |
 | `dlp_target_account` | Recipient of a share or beneficiary of a right, as recorded by the source (personal data; access is audited). |
+| `dlp_target_list` | Rule events only: the distinct recipients of the member shares, comma-separated, for display; never aggregated or searched (personal data; access is audited). |
 | `dlp_target_type` | `member`, `guest`, `group`, `anyone_link` or `org_link`: nature of the recipient or of the link. |
 | `dlp_share_id` | Identifier of the share, invitation or link (never the secret part of a link). |
 | `dlp_operation` | Operation name recorded by the source, for example a recycle-bin stage. |

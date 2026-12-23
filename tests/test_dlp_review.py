@@ -24,3 +24,15 @@ def test_folder_cleanup_with_reads_then_deletes_is_not_a_dlp_034_signal():
     reads = [fs("alice", f"s:\\Team\\r{i}.docx", T0 + i * 5) for i in range(50)]
     deletes = [fs("alice", f"s:\\Team\\r{i}.docx", T0 + 600 + i, flags=("delete",)) for i in range(20)]
     assert not rules_of(new_engine().process(reads + deletes, T0 + 1200), "DLP-034")
+
+
+# --------------------------------------------------------------------------- recipients in a field of their own
+def test_signal_lists_recipients_in_its_own_field_and_raw_events_keep_one_recipient():
+    hits = [share_ext("alice", T0 + i * 20, f"s{i}.docx", target=f"p{i}@other.example") for i in range(3)]
+    events = new_engine().process(hits, T0 + 600)
+    sig = rules_of(events, "DLP-017")[0]
+    assert "dlp_target_account" not in sig
+    assert sig["dlp_target_list"] == "p0@other.example, p1@other.example, p2@other.example"
+    assert validate_event(sig, SCHEMA) == []
+    raw = [e for e in events if not e.get("dlp_rule_id")]
+    assert sorted(e["dlp_target_account"] for e in raw) == [f"p{i}@other.example" for i in range(3)]

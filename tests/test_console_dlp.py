@@ -635,3 +635,6 @@ def test_rule_book_explains_every_rule_without_a_name(dlp):
     assert code == 200 and len(body["rules"]) == 38
     rule = [r for r in body["rules"] if r["id"] == "DLP-013"][0]
     assert rule["window_minutes"] == 10 and rule["description"] and rule["thresholds"][0]["unit"] == "files" and rule["state"] == "burn_in"
+def test_signal_recipient_list_is_returned_by_the_dlp_views(dlp):
+    # 23/12/2026 (review): rule events carry their recipients in dlp_target_list, never in dlp_target_account (aggregated)
+    assert "dlp_target_list" in dlp.DLP_FIELDS and "dlp_target_account" in dlp.DLP_FIELDS

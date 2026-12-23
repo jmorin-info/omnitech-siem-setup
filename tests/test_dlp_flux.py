@@ -133,7 +133,7 @@ def test_shares_of_one_person_close_in_time_make_one_signal_with_all_recipients(
         assert len(out) == 1, rule
         assert out[0]["dlp_file_count"] == 8 and "8 shares" in out[0]["message"]
         assert len(out[0]["dlp_member_event_ids"].split(",")) == 8
-        assert out[0]["dlp_target_account"].startswith("p0@other.example, p1@other.example")
+        assert out[0]["dlp_target_list"].startswith("p0@other.example, p1@other.example")
         assert validate_event(out[0], SCHEMA) == []
     apart = [share_ext("alice", T0, "a.docx"), share_ext("alice", T0 + 3 * 3600, "b.docx")]
     assert len(rules_of(new_engine().process(apart, T0 + 4 * 3600), "DLP-017")) == 2      # hours apart: two signals
@@ -150,10 +150,10 @@ def test_a_late_share_joins_its_group_and_a_doubled_group_is_a_new_version():
 
 
 def test_recipient_list_is_cut_at_the_field_length_and_the_state_keeps_no_recipient():
-    hits = [share_ext("alice", T0 + i, f"s{i}.docx", target=f"partner-number-{i:02d}@other.example") for i in range(30)]
+    hits = [share_ext("alice", T0 + i, f"s{i}.docx", target=f"partner-number-{i:02d}@other.example") for i in range(40)]
     e = new_engine()
     ev = rules_of(e.process(hits, T0 + 600), "DLP-017")[0]
-    assert len(ev["dlp_target_account"]) <= 256 and ev["dlp_target_account"].endswith(".example")
+    assert len(ev["dlp_target_list"]) <= 512 and ev["dlp_target_list"].endswith(".example")
     assert "other.example" not in json.dumps(e.state)
 
 
@@ -170,7 +170,7 @@ def test_dlp_038_mass_download_then_external_share():
     assert len(out) == 1
     ev = out[0]
     assert ev["dlp_observation"] == "probable" and ev["dlp_file_count"] == 60 and ev["dlp_severity"] == "INFO"
-    assert ev["dlp_target_account"] == "partner@other.example"
+    assert ev["dlp_target_list"] == "partner@other.example" and "dlp_target_account" not in ev
     assert "external share" in ev["message"] and "alice" not in ev["message"]
     assert validate_event(ev, SCHEMA) == []
     parts = json.loads(ev["dlp_score_breakdown"])
