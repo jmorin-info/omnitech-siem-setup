@@ -365,7 +365,8 @@ physical-security channel, `push` console push.
 | core | OMNI - Hôte go-dark (collecte interrompue >26h) | – | 2 | 90 / 90 | teams+triage | enabled |
 | core | OMNI - Hôte à risque élevé (score MITRE cumulé / 1h) | – | 2 | 60 / 60 | teams+triage | enabled |
 | core | OMNI - IP malveillante (Tor / Spamhaus) | T1071 | 3 | 5 / 5 | teams+triage | enabled |
-| core | OMNI - Incident critique (kill-chain corrélée) | – | 3 | 30 / 30 | teams+triage | enabled |
+| core | OMNI - Incident critique (kill-chain corrélée) | – | 3 | 30 / 30 | teams+triage | disabled (retired, copy kept) |
+| core | OMNI - Incident critique XDR (kill-chain corrélée) | – | 3 | 15 / 15 | teams+triage | enabled |
 | core | OMNI - Indicateur de ransomware (suppression shadow copies) | T1486 | 3 | 5 / 5 | push+teams+triage | enabled |
 | core | OMNI - Injection de processus (Sysmon 8/25) | T1055 | 2 | 10 / 10 | teams+triage | enabled |
 | core | OMNI - Intégrité des logs COMPROMISE (chaîne rompue) | – | 3 | 60 / 60 | push+teams+triage | enabled |

@@ -444,7 +444,10 @@ if [[ -n "${ST_INT}" ]]; then
     'event_source:ndr_scan AND alert_tag:network_scan' "[\"${ST_INT}\"]" \
     '["entity_host"]' "${COUNT_SERIES}" "$(count_ge 1)" 90 30 720
   # Incident CRITIQUE : kill-chain multi-tactiques sur une entite -> P3.
-  # DESACTIVEE le 17/07/2026 (audit F.3) - NE PAS REACTIVER SANS LIRE CECI.
+  # RETIREE DU DEPOT le 17/07/2026 (audit F.3), mais restee ENABLED en production : ensure_event ne
+  # fait que CREER (il ne modifie ni ne supprime jamais une definition en service), donc commenter
+  # l'appel ne l'a pas eteinte. A eteindre par 87-retire-dead-incident-alert.sh. NE PAS REACTIVER.
+  # Remplacante : objets-graylog/definitions/xdr-incident-critique.json (26-graylog-objets-manuels.sh).
   # Cette definition interroge 'event_source:incident', produit par le moteur
   # omni-incident-correlate. Ce moteur a ete desactive le 28/06/2026 (tools/ponctuel/44-incidents.sh,
   # anti double-comptage : le moteur d'incidents unique est desormais oms-xdr, qui emet

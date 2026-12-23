@@ -92,6 +92,10 @@ for T in "${ORPHANS[@]}"; do
   if [[ -n "${ID}" && "${ID}" != "null" ]]; then
     EN="$(api_get "/events/definitions/${ID}" | jq -r '.state // .alert // "?"')"
     NN="$(api_get "/events/definitions/${ID}" | jq -r '.notifications | length')"
+    if [[ "${EN}" == "DISABLED" ]]; then   # etat attendu : copie conservee, eteinte par 87-retire-dead-incident-alert.sh
+      skip "orphelin '${T}' (${ID}) : DISABLED, copie conservee (coherent)"
+      continue
+    fi
     warn "ORPHELIN '${T}' : PRESENT live (${ID}), etat=${EN}, ${NN} notif(s) - retire du depot mais jamais eteint (RC-7)"
   else
     skip "'${T}' : absent live (coherent avec le depot)"

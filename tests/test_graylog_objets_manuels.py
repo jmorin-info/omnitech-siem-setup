@@ -86,7 +86,8 @@ sys.stdout.write(sortie + ("\n%d" % code if write_out else ""))
 '''
 
 FLUX = {"OMNI - FortiGate": "f0000000000000000000000a", "OMNI - BunkerWeb": "f0000000000000000000000b",
-        "OMNI - Windows Security": "f0000000000000000000000c", "OMNI - Sysmon": "f0000000000000000000000d"}
+        "OMNI - Windows Security": "f0000000000000000000000c", "OMNI - Sysmon": "f0000000000000000000000d",
+        "OMNI - Interne SIEM": "f0000000000000000000000e"}
 NOTIFS = {"OMNI - SOAR auto-block": "n0000000000000000000000a", "OMNI - Teams SOC": "n0000000000000000000000b",
           "OMNI - Triage (mail critique)": "n0000000000000000000000c"}
 PIPES = {"OMNI - Exposition reseau": ("p0000000000000000000000a", 'pipeline "OMNI - Exposition reseau"\nstage 14 match either\nrule "omni-forti-14-privflags"\nstage 16 match either\nrule "omni-forti-16-expo-internet"\nend'),
@@ -192,7 +193,7 @@ def test_syntaxe_bash():
 
 def test_sources_versionnees_coherentes():
     regles, defs = inventaire()
-    assert len(regles) == 17 and len(defs) == 3
+    assert len(regles) == 17 and len(defs) == 4
     titres = [t for t, *_ in regles]
     assert len(set(titres)) == len(titres)
     assert sum(t.startswith("omni-fp-26-") for t in titres) == 15
@@ -212,7 +213,7 @@ def test_plan_sur_production_tout_deja_present(api):
     api.charger(etat_production())
     r = api.lancer()
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "37 déjà présent(s), 0 à créer, 0 écart(s)" in r.stdout
+    assert "38 déjà présent(s), 0 à créer, 0 écart(s)" in r.stdout
     assert "à créer :" not in r.stdout
     assert "ecritures" not in api.etat
     assert "dummy-test-only" not in r.stdout + r.stderr
@@ -222,14 +223,14 @@ def test_plan_puis_apply_puis_idempotence(api):
     api.charger(etat_pipelines_ok())
     plan = api.lancer()
     assert plan.returncode == 0, plan.stdout + plan.stderr
-    assert "34 déjà présent(s), 3 à créer" in plan.stdout
+    assert "34 déjà présent(s), 4 à créer" in plan.stdout
     assert "ecritures" not in api.etat, "le mode plan ne doit rien écrire"
 
     app = api.lancer("--apply")
     assert app.returncode == 0, app.stdout + app.stderr
     etat = api.etat
     _regles, defs = inventaire()
-    # seules écritures : les 3 définitions (règles et pipelines appartiennent à leurs scripts)
+    # seules écritures : les 4 définitions (règles et pipelines appartiennent à leurs scripts)
     # (post_entity retente avec l'enveloppe Graylog 7 : 2 POST par définition)
     assert {tuple(e) for e in etat["ecritures"]} == {("POST", "/events/definitions")}
     # définitions : enveloppe Graylog 7, identifiants résolus par titre, aucun doublon malgré la pagination
@@ -242,7 +243,7 @@ def test_plan_puis_apply_puis_idempotence(api):
 
     n_ecritures = len(etat["ecritures"])
     second = api.lancer()
-    assert second.returncode == 0 and "37 déjà présent(s), 0 à créer, 0 écart(s)" in second.stdout, second.stdout
+    assert second.returncode == 0 and "38 déjà présent(s), 0 à créer, 0 écart(s)" in second.stdout, second.stdout
     troisieme = api.lancer("--apply")
     assert troisieme.returncode == 0
     assert len(api.etat["ecritures"]) == n_ecritures, "second --apply : aucune écriture"
