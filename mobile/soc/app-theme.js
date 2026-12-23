@@ -16,6 +16,21 @@
 
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } }
+  /* 22/12/2026 (console épurée, lot E1) : réglage « Affichage classique », préférence locale (soc_ui = classic).
+     Posé ici, avant le premier rendu : l'attribut data-ui="classic" sur <html> désactive la feuille épurée (app-epure.css et la
+     section 7 de app-tokens.css, dont chaque règle est préfixée) et remet l'ancien menu (app-professional.js lit window.socUi).
+     socUi.set(true|false) enregistre le choix et prévient la page par l'événement « soc:ui ». */
+  if (lsGet("soc_ui") === "classic") root.setAttribute("data-ui", "classic");
+  window.socUi = {
+    classic: function () { return root.getAttribute("data-ui") === "classic"; },
+    set: function (on) {
+      on = !!on;
+      if (on === (root.getAttribute("data-ui") === "classic")) return;
+      if (on) { root.setAttribute("data-ui", "classic"); lsSet("soc_ui", "classic"); }
+      else { root.removeAttribute("data-ui"); lsSet("soc_ui", null); }
+      try { document.dispatchEvent(new CustomEvent("soc:ui", { detail: { classic: on } })); } catch (e) { /* événement indisponible */ }
+    }
+  };
 
   /* Normalise une configuration reçue (serveur ou copie locale) : tout ce qui n'est pas reconnu est ignoré. */
   function clean(raw) {

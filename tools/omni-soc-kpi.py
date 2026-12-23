@@ -324,11 +324,20 @@ def compute_alerts(search, win, meta):
               for b in sorted(_buckets(res, "sev"), key=lambda x: -int(x["key"]))]
     by_src = [{"id": b["key"], "titre": streams.get(b["key"]) or b["key"], "alertes": b["doc_count"],
                "part": _share(b["doc_count"], total)} for b in _buckets(res, "src")]
+    # 23/12/2026 : une alerte peut porter plusieurs flux, la somme des lignes « flux » dépasse donc le total. Pour les flux dont le
+    # nom n'est pas lu (API Graylog muette, aucun nom en mémoire), on compte les ALERTES DISTINCTES qui en portent au moins un.
+    unresolved_ids = [x["id"] for x in by_src if not streams.get(x["id"])]
+    no_name = None
+    if unresolved_ids:
+        body_nn = {"size": 0, "track_total_hits": True,
+                   "query": {"bool": {"filter": flt + [{"terms": {"source_streams": unresolved_ids}}]}}}
+        n_nn = _total(_check_search(search(EVENTS_INDEX, body_nn), body_nn))
+        no_name = {"flux": len(unresolved_ids), "alertes_distinctes": n_nn, "part": _share(n_nn, total)}
     per_day = [{"jour": (parse_ts(b.get("key")) or win.since).date().isoformat(), "alertes": b["doc_count"]}
                for b in _buckets(res, "jour")]
     observed = {b["key"]: b["doc_count"] for b in _buckets(res, "tech") if b.get("key")}
     return {"total": total, "evenements_non_alertes": non_alert, "par_severite": by_sev,
-            "par_source": by_src, "par_detection": by_det, "par_jour": per_day,
+            "par_source": by_src, "flux_sans_nom": no_name, "par_detection": by_det, "par_jour": per_day,
             "note_source": "source = stream Graylog d'origine (source_streams) ; un événement peut "
                            "en porter plusieurs, la somme peut donc dépasser le total."}, observed
 

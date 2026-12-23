@@ -233,7 +233,7 @@
       return f();
     }).then(function (html) { if (S.tab === tab) body(html); }).catch(function (e) {
       if (e && e.message === "auth") { location.reload(); return; }
-      if (S.tab === tab) body(stateError(errText(e && e.message ? e.message : "erreur"), "ixRetry()"));
+      if (S.tab === tab) body(stateError(errText(e && e.status ? "HTTP " + e.status : (e && e.message ? e.message : "erreur")), "ixRetry()"));
     });
   }
   window.ixRetry = function () { body(stateLoading()); load(S.tab); };

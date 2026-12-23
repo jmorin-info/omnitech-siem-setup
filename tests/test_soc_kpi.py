@@ -112,6 +112,8 @@ class FakeSearch:
                             {"_source": {"message": "OMNI - Inconnue: alice - count()=3.0", "key": "alice"}}]}}}]},
                     "tech": {"buckets": [{"key": "T1003.001", "doc_count": 2}]},
                     "jour": {"buckets": [{"key": 1795219200000, "doc_count": 4}]}}}
+            if any("terms" in f and "source_streams" in f["terms"] for f in self._filters(body)):
+                return {**ok, "hits": {"total": {"value": 3}, "hits": []}}     # alertes distinctes portant un flux sans nom
             if self._term(body, "alert") is False:
                 return {**ok, "hits": {"total": {"value": 7}, "hits": []}}
             if any("terms" in f and "key" in f["terms"] for f in self._filters(body)):
@@ -318,6 +320,9 @@ def test_stream_names_survive_a_graylog_outage_through_the_cache(state, tmp_path
     assert again["alertes"]["par_source"][0]["titre"] == "Flux"      # dernier nom connu, pas l'identifiant brut
     none, _ = run(state, definitions=None, streams=None, graylog_get=down, streams_cache=str(tmp_path / "absent.json"))
     assert none["alertes"]["par_source"][0]["titre"] == "s1"          # rien en mémoire : l'identifiant, que la console regroupe
+    # 23/12/2026 : sans nom, les alertes distinctes sont comptées à part (une alerte peut porter plusieurs flux : la somme dépasse le total)
+    assert none["alertes"]["flux_sans_nom"] == {"flux": 1, "alertes_distinctes": 3, "part": 75.0}
+    assert again["alertes"]["flux_sans_nom"] is None                   # tous les noms sont connus : rien à regrouper
 def test_search_failure_is_never_reported_as_zero(state):
     def failing(index, body):
         return {"hits": {"total": {"value": 0}, "hits": []}, "timed_out": True}

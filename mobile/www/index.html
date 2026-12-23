@@ -444,7 +444,7 @@ function openDetSheet(i){const x=DETM[i];if(!x)return;
   h+=guidanceBlock(x.tag);
   $("#sheetc").innerHTML=h;$("#sheet").classList.add("on");}
 async function loadThreat(){try{
-  const [r,det]=await Promise.all([j("/risk"),j("/detections")]);
+  const [r,det]=await Promise.all([j("/risk"),j("/detections?group=0")]);
   renderThreat(r||{});renderDetMini((det&&det.items)||[]);
   j("/fortiems").then(renderEmsMini).catch(()=>{});
   j("/network").then(renderNetMini).catch(()=>{});

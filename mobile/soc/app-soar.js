@@ -40,27 +40,46 @@ window.socUnblock=function(i){const x=(SOARD.active||[])[i];if(!x)return;const e
 window.loadOps=function(){j("/siem-ops").then(renderOps).catch(()=>toastNet());};
 /* libellés anglais des points d'exploitation (le serveur les rend en français) */
 const OPSL={maj:"Automatic updates",reboot:"Reboot pending",snap:"Index snapshot (daily)",snaptest:"Restore test (weekly)",backup:"Configuration backup (daily)",failed:"Failed services",cert:"Console certificate"};
-const opsEn=v=>String(v||"").replace(/pas encore exécutée/,"not run yet").replace(/^oui$/,"yes").replace(/^non$/,"no").replace(/^aucune?$/,"none").replace(/Go libres sur/g,"GB free of").replace(/(\d) Go\b/g,"$1 GB").replace(/(\d) Mo\b/g,"$1 MB").replace(/il y a (\d+) h/g,"$1 h ago").replace(/il y a (\d+) j/g,"$1 d ago").replace(/prochaine :/g,"next:").replace(/\(périodique\)/g,"(periodic)").replace(/^(\d+) j$/,"$1 d").replace(/RESULTAT :/,"RESULT:");
+const opsEn=v=>String(v||"").replace(/pas encore exécutée/,"not run yet").replace(/^oui$/,"yes").replace(/^non$/,"no").replace(/^aucune?$/,"none").replace(/^(\d+) unités?$/,"$1 unit(s)").replace(/Go libres sur/g,"GB free of").replace(/(\d) Go\b/g,"$1 GB").replace(/(\d) Mo\b/g,"$1 MB").replace(/il y a (\d+) h/g,"$1 h ago").replace(/il y a (\d+) j/g,"$1 d ago").replace(/prochaine :/g,"next:").replace(/\(périodique\)/g,"(periodic)").replace(/^(\d+) j$/,"$1 d").replace(/RESULTAT :/,"RESULT:");
 window.renderOps=function(d){d=d||{};OPSD=d;const it=d.items||[];const c=SEVC[d.status]||"var(--mut)";const nb=it.filter(x=>x.status!=="ok").length;
   $("#ostatus").innerHTML=`<div class="todo" style="border-left-color:${c}"><b style="color:${c}">${SEVL[d.status]||"?"}</b><span>${nb?nb+T(" point(s) à regarder"," item(s) to check"):T("aucun point à regarder","nothing to check")}${T(" sur "," of ")}${it.length} · ${T("noyau","kernel")} ${esc(d.kernel||"")} · ${T("calculé à","computed at")} ${esc(String(d.generated||"").slice(11,16))}</span></div>`;
   $("#oitems").innerHTML=it.map(x=>`<div class="kpi" style="border-left:4px solid ${SEVC[x.status]||"var(--bd)"}"><div class="lab">${esc(EN()?(OPSL[x.k]||(String(x.k).indexOf("disk")===0?"Disk "+String(x.k).slice(4):x.label)):x.label)}</div><div class="val mono" style="font-size:18px">${esc(dTxt(EN()?opsEn(x.value):x.value))}</div><div class="sub">${esc(dTxt(EN()?opsEn(x.detail):(x.detail||"")))}</div></div>`).join("");
   $("#overs").innerHTML=(d.versions||[]).map(v=>`<span class="pchip mono">${esc(v)}</span>`).join("")||'<div class="empty">—</div>';};
 document.addEventListener("soc:lang",function(){try{if(SOARD&&SOARD.active)renderSoar(SOARD);if(OPSD)renderOps(OPSD);}catch(e){}});
+/* 22/12/2026 (lot E2) : une ligne « À traiter » ouvre la page concernée, déjà filtrée (situations critiques et élevées, jamais qualifiées) */
+window.socTodoGo=function(k){const go=(p,o)=>{if(o&&typeof window.socGo==="function")return window.socGo(p,o);return goNav(p);};
+  if(k==="hot")return go("incidents",{f:"hot"});if(k==="new")return go("incidents",{f:"new"});return goNav(k);};
+window.socTodoKey=function(ev,k){if(ev&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();window.socTodoGo(k);}};
+document.addEventListener("soc:ui",function(){try{if($("#todo")&&$("#todo").firstChild)window.loadTodo();}catch(e){}});
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
   const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
   Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),j("/health").catch(()=>null),cg]).then(([o,s,h,c])=>{
   const L=[];const gs=((c&&c.groups)||[]).filter(g=>g.open);
+  /* 22/12/2026 (console épurée, lot E2) : singulier / pluriel corrects, ancienneté du plus vieux élément (épuré seulement), chaque ligne ouvre la page déjà filtrée */
+  const EP=!(window.socUi&&window.socUi.classic&&window.socUi.classic());
+  const pl=(k,fr1,frN,en1,enN)=>k+" "+(k>1?(EN?enN:frN):(EN?en1:fr1));
   const cr=gs.filter(g=>sevClass(g.severity)==="critical"),hi=gs.filter(g=>sevClass(g.severity)==="high"),nw=gs.filter(g=>g.status==="new");
   const n=a=>a.reduce((x,g)=>x+(g.open||0),0);
-  if(cr.length)L.push(["crit",cr.length+T(" groupe(s) critique(s) à traiter ("," critical group(s) to handle (")+n(cr)+T(" incidents)"," incidents)"),"incidents"]);
-  if(hi.length)L.push(["warn",hi.length+T(" groupe(s) élevé(s) à traiter ("," high group(s) to handle (")+n(hi)+T(" incidents)"," incidents)"),"incidents"]);
-  if(nw.length>=5)L.push(["warn",nw.length+T(" groupes jamais qualifiés"," groups never triaged"),"incidents"]);
-  const dk=(h&&h.dark_hosts)||[];if(dk.length)L.push(["warn",dk.length+T(" hôte(s) silencieux"," silent host(s)"),"health"]);
-  const rb=(h&&h.robots)||{};if(rb.health_fail>0)L.push(["warn",rb.health_fail+T(" robot(s) SIEM en panne"," SIEM robot(s) down"),"health"]);
-  ((o&&o.items)||[]).filter(x=>x.status!=="ok").forEach(x=>L.push([x.status,x.label+" : "+x.value,"ops"]));
-  if(s&&s.count)L.push(["info",s.count+T(" IP bloquée(s) par le SOAR"," IP(s) blocked by SOAR"),"soar"]);
+  const old=(window.SOC_OVST&&window.SOC_OVST.oldest_todo)||{};
+  const ageOf=o=>{if(!EP||!o||typeof o.age_hours!=="number")return "";const h=o.age_hours;
+    const txt=(o.window_days&&h>=o.window_days*24-1)?"≥ "+o.window_days+T(" j"," d"):h<1?T("moins d'1 h","under 1 h"):h<48?Math.round(h)+" h":Math.round(h/24)+T(" j"," d");
+    return T("le plus ancien : ","oldest: ")+txt;};
+  const inc=old.incidents,dkAge=old.silent_hosts;let incAge=ageOf(inc);
+  const nInc=a=>pl(n(a),"incident","incidents","incident","incidents");
+  if(cr.length){L.push(["crit",pl(cr.length,"situation critique","situations critiques","critical situation","critical situations")+T(" à traiter ("," to handle (")+nInc(cr)+")","hot",incAge]);incAge="";}
+  if(hi.length){L.push(["warn",pl(hi.length,"situation élevée","situations élevées","high situation","high situations")+T(" à traiter ("," to handle (")+nInc(hi)+")","hot",incAge]);incAge="";}
+  if(nw.length>=5)L.push(["warn",pl(nw.length,"situation jamais qualifiée","situations jamais qualifiées","situation never triaged","situations never triaged"),"new",incAge]);
+  const dk=(h&&h.dark_hosts)||[];if(dk.length)L.push(["warn",pl(dk.length,"hôte silencieux","hôtes silencieux","silent host","silent hosts"),"health",ageOf(dkAge)]);
+  const rb=(h&&h.robots)||{};if(rb.health_fail>0)L.push(["warn",pl(rb.health_fail,"robot SIEM en panne","robots SIEM en panne","SIEM robot down","SIEM robots down"),"health",""]);
+  ((o&&o.items)||[]).filter(x=>x.status!=="ok").forEach(x=>L.push([x.status,x.label+" : "+x.value,"ops",""]));
+  if(s&&s.count)L.push(["info",pl(s.count,"IP bloquée par le SOAR","IP bloquées par le SOAR","IP blocked by SOAR","IPs blocked by SOAR"),"soar",""]);
   const el=$("#todo");if(!el)return;
-  el.innerHTML=`<div class="todo"><b>${T("À traiter","To handle")}</b>`+(L.length?L.map(([v,t,p])=>`<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="goNav('${p}')" data-onkeydown="socNavKey(event,'${p}')">${esc(t)}</span>`).join(""):`<span class="tdi tdi-ok">${T("Rien d'urgent","Nothing urgent")}</span>`)+`</div>`;});};window.socTheme=function(v){if(v){try{localStorage.setItem("soc_theme",v)}catch(e){}}
+  /* 23/12/2026 (prototype épuré) : quatre lignes au plus, le reste est replié */
+  /* 22/12/2026 (intégration) : l'affichage classique garde la liste complète et la navigation d'origine (goNav) ; il est redessiné au changement d'affichage */
+  const tdi=([v,t,p,ag])=>{const pg=EP?p:(p==="hot"||p==="new"?"incidents":p);
+    return `<span class="tdi tdi-${v}" role="button" tabindex="0" data-onclick="${EP?"socTodoGo":"goNav"}('${pg}')" data-onkeydown="${EP?"socTodoKey":"socNavKey"}(event,'${pg}')">${esc(t)}${ag?`<span class="tdi-age">${esc(ag)}</span>`:""}</span>`;};
+  const TOPN=EP?4:L.length,rest=L.slice(TOPN);
+  el.innerHTML=`<div class="todo"><b>${T("À traiter","To handle")}</b>`+(L.length?L.slice(0,TOPN).map(tdi).join("")+(rest.length?`<details class="todo-more"><summary>${T("Voir les "+rest.length+" autres","Show "+rest.length+" more")}</summary>${rest.map(tdi).join("")}</details>`:""):`<span class="tdi tdi-ok">${T("Rien d'urgent","Nothing urgent")}</span>`)+`</div>`;});};window.socTheme=function(v){if(v){try{localStorage.setItem("soc_theme",v)}catch(e){}}
   let th=v;if(!th){try{th=localStorage.getItem("soc_theme")}catch(e){}}th=th||window.SOC_THEME_DEFAULT||((window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark");
   document.documentElement.setAttribute("data-theme",th);const b=document.getElementById("themeBtn");if(b){const en=(typeof LANG!=="undefined"&&LANG==="en");b.textContent=th==="light"?(en?"☾ Dark":"☾ Sombre"):(en?"☀ Light":"☀ Clair");b.setAttribute("aria-label",en?"Toggle light / dark theme":"Basculer thème clair / sombre");}};
 socTheme();

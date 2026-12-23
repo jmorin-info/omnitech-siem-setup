@@ -12,6 +12,25 @@
     var b = node("button", cls || "iconbtn", label); b.type = "button"; b.addEventListener("click", fn); return b;
   }
   function copy(value) { return JSON.parse(JSON.stringify(value)); }
+  /* 22/12/2026 (lot E4) : l'affichage épuré ajoute une phrase d'état et replie le catalogue ; l'affichage classique reste celui de la production */
+  function classic() { return !!(window.socUi && typeof window.socUi.classic === "function" && window.socUi.classic()); }
+  function stateLine(target, bad, total) {
+    var box = node("div", "pf-head pf-epure-only"), s = node("p", "modules-state" + (bad.length ? " modules-state--warn" : ""));
+    s.setAttribute("role", "status");
+    s.textContent = bad.length ? (bad.length === 1 ? "1 point à regarder" : bad.length + " points à regarder") : (total ? "Tout fonctionne" : "Aucun widget");
+    box.appendChild(s);
+    if (bad.length) {
+      var ul = node("ul", "pf-issues");
+      bad.forEach(function (b) {
+        var li = node("li"), btn = node("button", "pf-issue pf-issue--warn"); btn.type = "button";
+        btn.appendChild(node("span", "pf-dot")); btn.appendChild(node("span", "pf-issue__t", b.w.title + " : indisponible"));
+        btn.addEventListener("click", function () { try { b.card.scrollIntoView({ block: "center" }); } catch (e) { /* ancien navigateur */ } });
+        li.appendChild(btn); ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    }
+    target.insertBefore(box, target.firstChild);
+  }
   function message(target, text, error) {
     var p = node("p", error ? "modules-error" : "muted", text); p.setAttribute("role", error ? "alert" : "status"); target.appendChild(p); return p;
   }
@@ -37,7 +56,7 @@
     }); t.appendChild(body); wrap.appendChild(t); target.appendChild(wrap);
   }
   function drawWidget(widget) {
-    var card = node("article", "card modules-widget"); card.appendChild(node("h3", "", widget.title));
+    var card = node("article", "card modules-widget" + (widget.type === "count" ? " modules-widget--count" : "")); card.appendChild(node("h3", "", widget.title));
     if (widget.status !== "ok") { message(card, widget.error || widget.message || "Données indisponibles. Ce résultat ne vaut pas zéro.", true); return card; }
     var data = widget.data || {};
     if (widget.type === "count") card.appendChild(node("div", "modules-value", Number(data.value).toLocaleString("fr")));
@@ -56,7 +75,23 @@
       var buckets = data.buckets || [], max = Math.max.apply(null, [1].concat(buckets.map(function (b) { return b.count; })));
       if(data.availability==="field_absent")message(card,"Le champ du widget est absent des messages sélectionnés.",true);
       else if (!buckets.length) message(card, "Aucune donnée pour ce widget.");
-      buckets.forEach(function (b) {
+      /* 22/12/2026 (intégration) : affichage épuré = courbe (évolution) ou barres (répartition) du module commun ; le classique garde les jauges */
+      var drawn = false;
+      if (buckets.length && data.availability !== "field_absent" && window.socChart && window.socChart.enabled()) {
+        if (widget.type === "timeseries") {
+          var pts = buckets.map(function (b) { return { t: new Date(b.key).getTime(), v: b.count }; }).filter(function (p) { return isFinite(p.t); });
+          if (pts.length === buckets.length) {
+            var ch = node("div", "modules-chart"); card.appendChild(ch);
+            window.socChart.area(ch, { points: pts, height: 170, aria: widget.title, unit: "" });
+            drawn = true;
+          }
+        } else {
+          var bx = node("div", "modules-bars"); card.appendChild(bx);
+          window.socChart.bars(bx, { aria: widget.title, items: buckets.map(function (b) { return { label: String(b.key), v: b.count }; }) });
+          drawn = true;
+        }
+      }
+      if (!drawn) buckets.forEach(function (b) {
         var row = node("div", "modules-bucket"), label = String(b.key);
         if (widget.type === "timeseries") { var date = new Date(b.key); if (!isNaN(date.getTime())) label = date.toLocaleString("fr"); }
         row.appendChild(node("span", "modules-bucket-label", label));
@@ -80,8 +115,10 @@
         var dashboard = ((state.catalog && state.catalog.dashboards) || []).find(function (item) { return item.id === id; });
         target.appendChild(graylogLink(id, dashboard ? "Ouvrir " + dashboard.title + " dans Graylog" : "Ouvrir le dashboard Graylog"));
       });
-      var grid = node("div", "modules-widgets"); (result.widgets || []).forEach(function (w) { grid.appendChild(drawWidget(w)); });
+      var grid = node("div", "modules-widgets"), bad = [];
+      (result.widgets || []).forEach(function (w) { var c = drawWidget(w); grid.appendChild(c); if (w.status !== "ok") bad.push({ w: w, card: c }); });
       target.appendChild(grid); if (result.generated) message(target, "Lecture : " + result.generated);
+      stateLine(target, bad, (result.widgets || []).length);
     }).catch(function (e) { if (request === state.serial) { target.replaceChildren(); message(target, e.message, true); } });
   }
   function renderPages() {
@@ -93,7 +130,12 @@
     if (state.me && state.me.is_admin) toolbar.appendChild(button("Configurer les pages et widgets", openEditor));
     root.appendChild(toolbar); if(state.me&&state.me.is_admin)renderIntegrations(); var content = node("div"); content.id = "modulesContent"; root.appendChild(content);
     if (!state.pages.length) {
-      message(content, "Aucune page publiée pour votre rôle. Un administrateur peut choisir les streams de cet environnement et créer ses widgets."); return;
+      /* 22/12/2026 (lot E4) : état vide commun en affichage épuré, message d'origine en affichage classique */
+      if (!classic() && typeof window.socEmpty === "function") {
+        window.socEmpty(content, { title: "Aucune page publiée", text: "Un administrateur peut choisir les streams de cet environnement et créer ses widgets.",
+          action: state.me && state.me.is_admin ? { label: "Configurer les pages et widgets", run: openEditor } : null });
+      } else message(content, "Aucune page publiée pour votre rôle. Un administrateur peut choisir les streams de cet environnement et créer ses widgets.");
+      return;
     }
     if (!state.pages.some(function (p) { return p.id === state.selected; })) state.selected = state.pages[0].id;
     select.value = state.selected; select.addEventListener("change", function () { loadPage(select.value, content); });
@@ -234,7 +276,8 @@
       .catch(function(e){root.replaceChildren();message(root,e.message,true);root.appendChild(button("Retour",load));});
   }
   function renderIntegrations() {
-    var area=node("section","modules-integration-catalog");area.appendChild(node("h2","","Intégrations et qualité de collecte"));
+    var epure=!classic(),area=node(epure?"details":"section","modules-integration-catalog");
+    if(epure)area.appendChild(node("summary","","Intégrations et qualité de collecte"));else area.appendChild(node("h2","","Intégrations et qualité de collecte"));
     message(area,"Le diagnostic est indépendant de la mise à jour du code. Chaque modèle crée un brouillon propre au site ; il n'installe pas la collecte et n'active pas de détection.");
     if(!state.integrations.length)message(area,"Catalogue d'intégrations indisponible : vérifier les fichiers installés et les permissions.",true);
     state.integrations.forEach(function(module){
@@ -257,5 +300,6 @@
     });root.appendChild(area);
   }
   window.loadSocModules=load;
+  document.addEventListener("soc:ui",function(){if(document.getElementById("modulesPage"))load();});
   var link=document.querySelector('#nav a[data-p="modules"]');if(link)link.addEventListener("click",load);
 })();
