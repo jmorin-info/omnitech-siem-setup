@@ -193,6 +193,23 @@ def test_incidents_and_groups_carry_signals_and_tactics(api, monkeypatch):
     group = api.get_case_groups(14)["groups"][0]
     assert group["count"] == 2 and group["signals"] == ["S_A", "S_B", "S_C"] and group["tactics"] == ["Persistence", "Execution"]
     assert api._split_list("None, ,x;y,x") == ["x", "y"]
+def test_report_incident_titles_come_from_the_indexed_message(api, monkeypatch):
+    """Graylog indexes the GELF short message as "message": the report table must not show an empty "Titre" column."""
+    hit = _incident(0)
+    hit["_source"].update({"short_message": None, "message": "[CRITICAL] Domain controller impersonation suspected"})
+    plain = _incident(1)
+    plain["_source"].update({"short_message": None, "message": "None"})
+    monkeypatch.setattr(api, "os_search", _fake_incidents([hit, plain]))
+    api._CACHE.clear()
+    rows = api.get_incidents(10, 7)
+    assert rows[0]["headline"] == "Domain controller impersonation suspected" and rows[0]["title"] is None
+    assert rows[1]["headline"] == ""
+    monkeypatch.setattr(api, "get_attack_matrix", lambda: [])
+    for name in ("get_health", "get_network", "get_fortiems", "get_kpis", "_top_ml", "_top_ueba"):
+        monkeypatch.setattr(api, name, lambda *a, **k: {})
+    monkeypatch.setattr(api, "get_terms", lambda *a, **k: [])
+    report = api.get_report()
+    assert [i["title"] for i in report["incidents"]] == ["Domain controller impersonation suspected", ""]
 def _detail_search(incidents, events, seen):
     def search(index, body):
         if body["query"]["bool"]["must"] == [{"term": {"event_source": "xdr_incident"}}]:
