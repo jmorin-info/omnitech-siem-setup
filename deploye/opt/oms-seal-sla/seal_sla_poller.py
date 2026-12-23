@@ -216,7 +216,7 @@ def evaluate(cfg: dict, groups: list[dict], now_ms: float) -> list[dict]:
     return breaches
 
 
-def load_state(path: str) -> dict[str, Any]:
+def load_state(path: str, keep_aside: bool = True) -> dict[str, Any]:
     """Etat suivi. Fichier absent = premiere execution (etat vide). Fichier present mais illisible ou de mauvaise
     forme (revue 23/12/2026) : il n'est PAS lu comme vide puis ecrase ; une copie est gardee a cote
     (state.json.corrupt-<heure>), l'erreur est journalisee et le suivi repart de zero."""
@@ -233,6 +233,11 @@ def load_state(path: str) -> dict[str, Any]:
         raise StateError(f"etat illisible ({exc}) : {path}") from exc
     except ValueError as exc:
         reason = f"JSON invalide ({exc})"
+    if not keep_aside:
+        # audit 23/12/2026 : un passage sans --apply ne modifie rien, pas meme un etat corrompu
+        log.error("Etat SLA corrompu (%s) : %s laisse en place (simulation), il sera mis de cote au prochain "
+                  "passage reel.", reason, path)
+        return {}
     kept = f"{path}.corrupt-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
     try:
         os.replace(path, kept)
@@ -296,7 +301,7 @@ def run(cfg: dict, apply: bool) -> list[dict]:
     now_ms = time.time() * 1000.0
     groups = scan_groups(cfg)
     breaches = evaluate(cfg, groups, now_ms)
-    state = load_state(cfg["state_file"])
+    state = load_state(cfg["state_file"]) if apply else load_state(cfg["state_file"], keep_aside=False)
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
     active_keys = set()
     emitted = 0
@@ -306,6 +311,8 @@ def run(cfg: dict, apply: bool) -> list[dict]:
         key = f"{b['site']}:{b['group_id']}"
         active_keys.add(key)
         prev = state.get(key)
+        if not isinstance(prev, dict):      # audit 23/12/2026 : entree de mauvaise forme = breche jamais vue
+            prev = None
         # niveau d'escalade = combien de fois l'age a franchi escalation_factor * SLA
         tier = 1
         if cfg["escalation_factor"] > 0:
