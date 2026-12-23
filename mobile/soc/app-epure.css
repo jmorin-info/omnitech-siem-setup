@@ -527,6 +527,23 @@ html:not([data-ui="classic"]) #emc:not(.cs-case) .entMore{ margin-top: var(--sp-
   html:not([data-ui="classic"]) #emc:not(.cs-case) .tlrow{ flex-wrap: wrap; }
   html:not([data-ui="classic"]) #emc:not(.cs-case) .tlrow .evidence-open{ flex-basis: 100%; margin: 0 0 0 110px; text-align: left; }
 }
+/* ---------- 16. Finitions 2 : grammaire commune des tiroirs (incident, entité, détection, DLP, preuves) ----------
+   même titre, mêmes titres de section (phrase, discrets), sections séparées par l'espace, pied d'actions aligné à droite
+   (et réparti en grille à 390 px), en-tête sur une seule rangée. */
+html:not([data-ui="classic"]) #emc h2.ui-drawer__title{ font-size: var(--fs-xl); font-weight: var(--fw-title); letter-spacing: var(--ls-title); }
+html:not([data-ui="classic"]) #emc .cs-body .cs-lbl, html:not([data-ui="classic"]) #emc .cs-grp .cs-lbl{
+  margin: var(--sp-5) 0 var(--sp-2); color: var(--text-3); font-size: var(--fs-sm); font-weight: var(--fw-semi); letter-spacing: 0; text-transform: none;
+}
+html:not([data-ui="classic"]) #emc .cs-grp{ border-top: 0; margin-top: var(--sp-5); padding-top: 0; }
+html:not([data-ui="classic"]) #emc .cs-grp .cs-lbl{ margin-top: 0; }
+html:not([data-ui="classic"]) #emc .ui-drawer__foot.cs-foot{ justify-content: flex-end; }
+html:not([data-ui="classic"]) #emc.cs-case > .cs-wrap > .cs-head{ flex-wrap: nowrap; }
+html:not([data-ui="classic"]) #emc.cs-case .cs-head .cs-head__main{ flex: 1 1 0; min-width: 0; }
+html:not([data-ui="classic"]) #emc.cs-case .cs-head .cs-head__btns{ flex: none; flex-wrap: nowrap; width: auto; margin-left: auto; }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) .ui-drawer__foot > :is(.ui-btn, a.ui-btn){ flex: 1 1 calc(50% - var(--sp-2)); }
+  html:not([data-ui="classic"]) .ui-drawer__foot{ justify-content: stretch; }
+}
 /* ---------- 99. Toujours actif (volontairement SANS le préfixe de l'affichage classique) ---------- */
 /* le bouton et le menu « compte » existent dans les deux affichages : c'est par eux qu'on bascule */
 #acctBtn { display: inline-flex; align-items: center; justify-content: center; }
