@@ -365,6 +365,12 @@
   "correction": "Désactiver l'auth par mot de passe (clés uniquement), fail2ban, restreindre SSH par IP/VLAN admin (pare-feu), MFA SSH, désactiver le login root direct.",
   "remediation": "Si brute force aboutie : isoler le serveur, réinitialiser le compte, chasser persistance (clés ajoutées, cron, comptes). Bloquer l'IP source (FortiGate/feed). Vérifier l'exposition SSH."
  },
+ "linux_admin_ssh_unexpected_source": {
+  "a_verifier": "Quel compte (user), depuis quelle adresse (src_ip), vers quel serveur, quand. L'adresse attendue pour ce compte est dans la table omni-admin-ssh-source. Poste d'administration déplacé ou remplacé, ou connexion non prévue ?",
+  "ce_que_cest": "Ouverture de session SSH réussie d'un compte d'administration listé, depuis une adresse autre que celle attendue (T1021.004). Ce compte lance des scripts en root dont le bruit est écarté : sa source est donc surveillée.",
+  "correction": "Tenir la table omni-admin-ssh-source à jour à chaque changement du poste d'administration ; restreindre le compte par adresse dans sshd (Match / AllowUsers user@adresse) ; clés nominatives.",
+  "remediation": "Si non légitime : traiter le compte comme compromis (révoquer les clés, changer le mot de passe), relire les commandes sudo du compte sur la période (fp_signature:sudo_admin_wrapper comprise), chercher une persistance."
+ },
  "linux_sudo_root": {
   "a_verifier": "Qui (user), quelle commande (command_line), quel serveur, quand. Compte d'admin attendu ou utilisateur applicatif/inhabituel ? Commande sensible (ajout d'utilisateur, modif sudoers, désactivation de logs, téléchargement) ?",
   "ce_que_cest": "Élévation vers root via sudo sur un serveur Linux (USER=root + COMMAND). Légitime pour l'admin attendu ; suspect si compte/horaire/commande inhabituels (T1548.003).",

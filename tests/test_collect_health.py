@@ -161,6 +161,17 @@ def test_a_server_is_never_given_a_longer_threshold(monkeypatch):
     assert mod.host_class("10.1.2.3") == "autre"
 
 
+def test_always_on_workstations_keep_the_server_threshold(monkeypatch):
+    import re
+    mod = load(monkeypatch)
+    assert mod.host_class("BUILD-AGENT1-PC") == "poste"              # default: no always-on name, unchanged behaviour
+    monkeypatch.setattr(mod, "RE_ALWAYS_ON", re.compile(r"(?i)^BUILD-AGENT\d+-PC$"))
+    assert mod.host_class("BUILD-AGENT1-PC") == "serveur" and mod.host_class("build-agent2-pc.corp.example") == "serveur"
+    assert mod.host_class("WS-DESK-PC") == "poste"
+    ev = run(mod, monkeypatch, {"WS-ACTIVE-PC": 1, "BUILD-AGENT1-PC": 30, "WS-DESK-PC": 30})
+    assert darks(ev) == ["BUILD-AGENT1-PC"]                           # 30 h: dark as a server, a desk PC is only absent
+
+
 def test_retired_hosts_leave_the_count_and_are_signalled_once(monkeypatch, tmp_path):
     mod = load(monkeypatch)
     (tmp_path / "r.txt").write_text("# retired\nGONE-LT\n  Gone2-PC.corp.example  # note\n", encoding="utf-8")

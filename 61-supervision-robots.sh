@@ -210,6 +210,7 @@ cat > /usr/local/sbin/omni-collect-health <<'PYEOF'
 # 23/12/2026 (lot bruit-simulation) :
 #   - CLASSES par nom : serveur (-VM/-SV/-AD/-SRV) = seuil historique ; portable (-LT) = 7 jours ;
 #     poste fixe (-PC) = 72 h ; nom inconnu = seuil historique (comportement inchange).
+#     COLLECT_RE_ALWAYS_ON (vide par defaut) : noms a traiter comme des serveurs (postes allumes en continu).
 #     Entre le seuil historique et le seuil de classe, l'hote est "absent" : hors go-dark et hors
 #     denominateur de la couverture, compte dans sla_absent (liste dans la synthese).
 #   - HOTES RETIRES : liste locale COLLECT_RETIRED_FILE (une ligne par hote, produite depuis l'annuaire en
@@ -246,6 +247,9 @@ DESKTOP_HOURS = float(ENV.get("COLLECT_DESKTOP_HOURS", "72"))
 RE_SERVER  = re.compile(ENV.get("COLLECT_RE_SERVER",  r"(?i)-(VM|SV|AD|SRV)\d*$"))
 RE_LAPTOP  = re.compile(ENV.get("COLLECT_RE_LAPTOP",  r"(?i)-LT\d*$"))
 RE_DESKTOP = re.compile(ENV.get("COLLECT_RE_DESKTOP", r"(?i)-PC\d*$"))
+# 23/12/2026 (demande jmorin) : postes allumes en continu (agents de build, bornes) = seuil serveur, quel que soit leur nom.
+# Vide par defaut (aucun nom dans le depot) : expression propre au site dans 00-vars.env.
+RE_ALWAYS_ON = re.compile(ENV.get("COLLECT_RE_ALWAYS_ON") or r"(?!)")
 RETIRED_FILE = ENV.get("COLLECT_RETIRED_FILE", "/etc/omni-siem/collect-retired.txt")
 EMIT_MODE = ENV.get("COLLECT_EMIT_MODE", "change")               # change | hourly
 REMINDER_HOURS = float(ENV.get("COLLECT_REMINDER_HOURS", "20"))  # < 24 h : toute fenetre de 24 h contient un go-dark
@@ -302,7 +306,7 @@ def short_name(host):
     return host if re.match(r"^\d+\.\d+\.\d+\.\d+$", host) else host.split(".")[0]
 def host_class(host):
     n = short_name(host)
-    if RE_SERVER.search(n): return "serveur"
+    if RE_SERVER.search(n) or RE_ALWAYS_ON.search(n): return "serveur"
     if RE_LAPTOP.search(n): return "portable"
     if RE_DESKTOP.search(n): return "poste"
     return "autre"
