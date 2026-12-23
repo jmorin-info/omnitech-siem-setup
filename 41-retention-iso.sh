@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # =============================================================================
-# 41-retention-iso.sh - Retention DIFFERENCIEE (tiered) + reduction de bruit
-#   pour tenir un dossier securite 12 mois dans les 80% du disque (ISO 27001
+# 41-retention-iso.sh - Reduction de bruit + preuve de retention (ISO 27001
 #   A.8.15). 3 volets :
 #     1. TRIM (pipeline stage 30, APRES toute detection) : jette le bruit a fort
 #        volume / faible valeur (Sysmon EID12 registre add/del, winsec 4673/4627).
 #        -> ne casse AUCUNE detection (DCSync=4662, persistance=Sysmon13 conserves).
-#     2. RETENTION tiered via API : sources securite -> 365j ; FortiGate -> 90j.
-#     3. POLITIQUE documentee (preuve d'audit) -> docs/security-model.md.
+#     2. RETENTION : laissee au reglage du site. Les valeurs historiques de ce
+#        script (365 index pour les sources securite, 90 pour FortiGate) ne sont
+#        appliquees qu'avec RETENTION_ISO_FORCE=1 ; un nombre d'index n'est une
+#        duree en jours que pour un index set en rotation quotidienne. Le plan
+#        des retentions se lit avec ./83-retention-consolidee.sh (lecture seule
+#        par defaut), dont les valeurs cibles sont differentes de celles-ci.
+#     3. POLITIQUE (preuve d'audit) : generee a chaque passage a partir des
+#        valeurs LUES dans Graylog, hors du depot : RETENTION_POLICY_OUT, par
+#        defaut /var/lib/omni-siem/retention-policy.md.
 #   Idempotent. Reversible (retirer les regles/pipeline restaure la collecte).
 #   Prerequis : 12 (normalisation event_id). Le disk-guard (80%) reste le backstop.
 # =============================================================================
@@ -53,15 +59,15 @@ done
 ok "reduction de volume active (Sysmon EID12, winsec 4673/4627)"
 
 # --- 2. Retention differenciee (tiered) --------------------------------------
-echo "==> [2/3] Retention tiered (securite 365j / FortiGate 90j)"
-# set_retention <prefix> <jours>  (rotation journaliere P1D deja en place)
+echo "==> [2/3] Retention : reglage du site conserve (valeurs de ce script seulement avec RETENTION_ISO_FORCE=1)"
+# set_retention <prefix> <nombre d'index>  (= jours seulement en rotation journaliere P1D)
 set_retention() {
   local PREFIX="$1" DAYS="$2" ID CUR
   ID="$(api_get "/system/indices/index_sets?limit=50" | jq -r --arg p "$PREFIX" '.index_sets[] | select(.index_prefix==$p) | .id')"
   [[ -n "${ID}" ]] || { warn "index set ${PREFIX} introuvable"; return 0; }
   CUR="$(api_get "/system/indices/index_sets/${ID}")"
   local NOW; NOW="$(echo "${CUR}" | jq -r '.retention_strategy.max_number_of_indices')"
-  if [[ "${NOW}" == "${DAYS}" ]]; then skip "${PREFIX} deja a ${DAYS} index (jours)"; return 0; fi
+  if [[ "${NOW}" == "${DAYS}" ]]; then skip "${PREFIX} deja a ${DAYS} index"; return 0; fi
   # La retention en place appartient au site (disque, rotation mensuelle de certains index sets...). La baisser
   # supprime des index au prochain passage de la retention, sans retour possible ; la monter peut remplir le
   # disque. Ce script ne la change donc plus que sur demande explicite ; le plan se lit avec
@@ -72,7 +78,7 @@ set_retention() {
   fi
   echo "${CUR}" | jq --argjson d "${DAYS}" '.retention_strategy.max_number_of_indices = $d' \
     | api_put "/system/indices/index_sets/${ID}" >/dev/null \
-    && ok "${PREFIX} -> retention ${DAYS} jours (etait ${NOW})" || warn "${PREFIX} : maj retention KO"
+    && ok "${PREFIX} -> retention ${DAYS} index (etait ${NOW})" || warn "${PREFIX} : maj retention KO"
 }
 set_retention "omni-winsec"    365
 set_retention "omni-sysmon"    365
@@ -81,36 +87,60 @@ set_retention "omni-m365"      365
 set_retention "omni-vsphere"   365
 set_retention "omni-fortigate"  90
 
-# --- 3. Politique de retention documentee (preuve ISO 27001 A.8.15) ----------
-echo "==> [3/3] Generation de la politique de retention (preuve d'audit)"
-# Jamais dans le depot : docs/security-model.md est un fichier suivi (un depot modifie bloque les mises a jour),
-# et ce texte decrit les durees de ce script, appliquees seulement avec RETENTION_ISO_FORCE=1.
+# --- 3. Politique de retention (preuve ISO 27001 A.8.15) ---------------------
+echo "==> [3/3] Politique de retention (preuve d'audit) : valeurs lues dans Graylog"
+# Jamais dans le depot (un fichier suivi modifie bloque les mises a jour). Le document decrit ce qui est en
+# place, pas les valeurs de ce script : il est donc ecrit que le forcage soit actif ou non.
 POLITIQUE="${RETENTION_POLICY_OUT:-/var/lib/omni-siem/retention-policy.md}"
-if [[ "${RETENTION_ISO_FORCE:-0}" != "1" ]]; then
-  skip "politique non generee (durees de ce script non appliquees ; RETENTION_ISO_FORCE=1 pour les appliquer et l'ecrire dans ${POLITIQUE})"
-  echo
-  echo "=== 41-retention-iso.sh termine (reduction de volume ; retention laissee au reglage du site). ==="
-  exit 0
-fi
-mkdir -p "$(dirname "${POLITIQUE}")"
-cat > "${POLITIQUE}" <<'EOF'
-# Politique de rétention des journaux - OMNITECH Security (SIEM Graylog)
+# ecrire_politique <fichier> : code 1, fichier precedent intact, si les index sets ne peuvent pas etre lus.
+ecrire_politique() {
+  local OUT="$1" SETS LIGNES TMP JUSTIF
+  JUSTIF='{"omni-winsec":"Dossier sécurité : authentification, comptes, privilèges, PKI",
+    "omni-sysmon":"Détections, chasse, processus et réseau (hors bruit registre)",
+    "omni-winother":"Sauvegardes, PKI, services",
+    "omni-m365":"Connexions cloud, partages, rôles",
+    "omni-vsphere":"Accès hyperviseur, suppressions de VM",
+    "omni-fortigate":"Trafic volumineux ; événements de sécurité (refus, UTM, VPN)"}'
+  if ! SETS="$(api_get "/system/indices/index_sets?skip=0&limit=200")" \
+     || ! jq -e '.index_sets | type == "array" and length > 0' <<<"${SETS}" >/dev/null 2>&1; then
+    warn "index sets illisibles : politique NON generee (${OUT} laisse tel quel)"; return 1
+  fi
+  if ! LIGNES="$(jq -r --argjson why "${JUSTIF}" '
+      def jours($p): if $p == null then null else {"P1D":1,"P1W":7,"P1M":30,"P1Y":365}[$p] end;
+      def fin: (. // "") | split(".") | last
+        | if test("^Deletion") then "suppression" elif test("^Closing") then "fermeture"
+          elif test("^Noop") then "aucune (conservation sans limite)" elif . == "" then "à relever" else . end;
+      .index_sets | sort_by(.index_prefix)[]
+      | (.rotation_strategy.rotation_period // null) as $p
+      | (.retention_strategy.max_number_of_indices // null) as $k
+      | jours($p) as $d
+      | "| \(.title // "-") | `\(.index_prefix)` | \($p // "non temporelle") | \($k // "?") | \(if $d != null and $k != null then "\($d * $k) j" else "à relever" end) | \(.retention_strategy_class | fin) | \($why[.index_prefix] // "") |"
+      ' <<<"${SETS}")"; then
+    warn "index sets non interpretables : politique NON generee (${OUT} laisse tel quel)"; return 1
+  fi
+  mkdir -p "$(dirname "${OUT}")"
+  TMP="$(mktemp "${OUT}.XXXXXX")"
+  if ! {
+    echo "# Politique de rétention des journaux (SIEM Graylog)"
+    echo
+    echo "_Relevé du $(date '+%d/%m/%Y %H:%M') sur $(hostname -s 2>/dev/null || echo '?') : valeurs lues dans Graylog (index sets), pas des valeurs cibles._"
+    cat <<'EOF'
 
 Référence ISO/IEC 27001:2022 — A.8.15 (Journalisation), A.8.16 (Surveillance),
-A.8.17 (Synchronisation des horloges). Approche **risque-based** : durée adaptée
-à la valeur sécurité/forensic de chaque source, dans la limite du stockage.
+A.8.17 (Synchronisation des horloges). Approche fondée sur le risque : durée adaptée
+à la valeur sécurité et forensique de chaque source, dans la limite du stockage.
 
-## Durées de conservation (en ligne, consultable)
+## Durées de conservation en place (en ligne, consultable)
 
-| Source                         | Durée  | Justification                                            |
-|--------------------------------|--------|----------------------------------------------------------|
-| Windows Security (AD)          | 365 j  | Dossier sécurité : auth, comptes, privilèges, PKI        |
-| Sysmon (endpoint)              | 365 j  | Détections, chasse, processus/réseau (hors bruit registre)|
-| Windows autres (Veeam, ADCS…)  | 365 j  | Sauvegardes, PKI, services                               |
-| Microsoft 365 / Entra          | 365 j  | Connexions cloud, partages, rôles                        |
-| vSphere                        | 365 j  | Accès hyperviseur, suppressions VM                       |
-| FortiGate (pare-feu)           | 90 j   | Trafic volumineux : fenêtre forensic suffisante ; les    |
-|                                |        | événements sécurité (deny/UTM/VPN) restent corrélés 90 j |
+| Source (index set) | Préfixe | Rotation | Index conservés | Durée estimée | Fin de rétention | Justification |
+|---|---|---|---|---|---|---|
+EOF
+    printf '%s\n' "${LIGNES}"
+    cat <<'EOF'
+
+Durée estimée = index conservés × période de rotation (P1D 1 j, P1W 7 j, P1M 30 j, P1Y 365 j) ; c'est une
+estimation, pas un âge minimal garanti. « à relever » : rotation non temporelle, la durée dépend du volume.
+Les durées cibles et leurs écarts avec ce relevé se lisent avec `./83-retention-consolidee.sh` (plan, lecture seule).
 
 ## Événements explicitement EXCLUS (risque accepté, faible valeur / fort volume)
 
@@ -134,10 +164,20 @@ DCSync) et **4688** (traçabilité de création de processus).
   occupation > 80% (omni-disk-guard) -> empêche toute saturation, en dernier
   recours. Revue mensuelle du Go/jour (cf. supervision collecte).
 
-_Document généré par 41-retention-iso.sh — à valider et dater par le RSSI._
+_Document généré par 41-retention-iso.sh à partir des valeurs en place — à valider et dater par le RSSI._
 EOF
-ok "politique ecrite -> ${POLITIQUE}"
+  } > "${TMP}" || ! chmod 0644 "${TMP}" || ! mv -f "${TMP}" "${OUT}"; then
+    rm -f "${TMP}"; warn "ecriture de ${OUT} impossible : politique NON generee"; return 1
+  fi
+  ok "politique ecrite -> ${OUT} ($(wc -l <<<"${LIGNES}") index sets, valeurs en place)"
+}
+POL_RC=0
+ecrire_politique "${POLITIQUE}" || POL_RC=1
 
 echo
-echo "=== 41-retention-iso.sh termine. Projection ~5,1 To (dossier securite 12 mois). ==="
-echo "    Surveiller le Go/jour reel (la reduction s'applique au flux POSTERIEUR)."
+if (( POL_RC )); then
+  echo "=== 41-retention-iso.sh termine AVEC RESERVE : preuve de retention non generee, relancer ce script. ==="
+  exit 1
+fi
+echo "=== 41-retention-iso.sh termine (reduction de volume ; retention laissee au reglage du site sauf forcage). ==="
+echo "    La reduction s'applique au flux POSTERIEUR : surveiller le Go/jour reel."
