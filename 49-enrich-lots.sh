@@ -251,25 +251,10 @@ end
 EOF
 
 # ---- Enrichissement MASQUERADING/LOLBIN avance (Sysmon EID1) ----
-# Brancher les 2 regles dans le pipeline dedie (ajouter les 2 lignes 'rule' au
-# stage 10 'match either' de 'OMNI - Detections complementaires'). Bloc complet :
-PL="$(ensure_pipeline "OMNI - Detections complementaires" <<'EOF'
-pipeline "OMNI - Detections complementaires"
-stage 10 match either
-rule "omni-extra-10-gpo"
-rule "omni-extra-10-asrep"
-rule "omni-extra-10-lolbin"
-rule "omni-extra-10-autorun"
-rule "omni-extra-10-oauth"
-rule "omni-extra-10-masq-path"
-rule "omni-extra-10-masq-name"
-end
-EOF
-)"
-for ST in "OMNI - Windows Security" "OMNI - Sysmon" "OMNI - M365"; do
-  SID="$(get_stream_id "${ST}")"
-  [[ -n "${SID}" ]] && connect_pipeline "${SID}" "${PL}" || warn "stream absent: ${ST}"
-done
+# Les 2 regles sont branchees dans 'OMNI - Detections complementaires' par l'unique ecriture du pipeline,
+# plus bas (bloc « credentials explicites »). L'ecriture intermediaire qui se trouvait ici remplacait, a chaque
+# lancement, la source complete par une liste de 7 regles : 7 detections detachees jusqu'a l'ecriture suivante,
+# et pour de bon si le script s'arretait entre les deux.
 
 # ---- Enrichissement MASQUERADING/LOLBIN avance (Sysmon EID1) ----
 # Ajout MITRE (CSV 37 / fonction add_mitre du 47) :
@@ -741,6 +726,8 @@ when
   to_string($message.event_source) == "fortigate"
   AND to_string($message.net_direction) == "entrant"
   AND has_field("port_class")
+  AND to_string($message.subtype) != "local"
+  AND NOT has_field("vpntype")
   AND (to_string($message.action) == "accept"
     OR to_string($message.action) == "pass"
     OR to_string($message.action) == "permit")

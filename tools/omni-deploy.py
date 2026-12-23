@@ -24,7 +24,7 @@ from omni_deploy.engine import COMPONENTS, DEFAULT_HOME, DEFAULT_STATE, Deployer
 from omni_deploy import health  # noqa: E402
 
 STATE_LABELS = {"identique": "identique", "creer": "à créer", "remplacer": "à remplacer", "bloque": "BLOQUÉ",
-                "droits": "droits à corriger",
+                "droits": "droits à corriger", "site": "conservé (site)",
                 "construire": "à construire", "reconstruire": "à reconstruire"}
 
 
