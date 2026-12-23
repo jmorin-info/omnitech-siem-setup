@@ -416,13 +416,17 @@ html:not([data-ui="classic"]) #p-entities .entmore{ margin-top: var(--sp-2); }
 @media (max-width: 640px) {
   html:not([data-ui="classic"]) #p-detections .card:not(.det--more) :is(#detGroup, .dfmobmore){ display: none; }
   html:not([data-ui="classic"]) #p-detections .dfilter .search{ flex: 1 1 0; min-width: 0; }
-  html:not([data-ui="classic"]) #incFeed .inc.grp::after{ content: ""; order: 4; flex: 0 0 100%; height: 0; margin-top: -2px; }
-  html:not([data-ui="classic"]) #incFeed .inc.grp .ttl{ order: 2; flex: 1 1 0; }
-  html:not([data-ui="classic"]) #incFeed .inc.grp .ts{ order: 3; margin-left: 0; }
-  html:not([data-ui="classic"]) #incFeed .inc.grp .meta > :first-child{ order: 5; flex: 1 1 0; min-width: 0; max-width: none; }
-  html:not([data-ui="classic"]) #incFeed .inc.grp .gcount{ order: 6; }
-  html:not([data-ui="classic"]) #incFeed .inc.grp .ui-pill{ order: 7; }
+  /* 23/12/2026 : le titre prend toute la largeur (deux lignes au plus) ; entité, nombre, état, âge et action sont sur la rangée du dessous */
+  html:not([data-ui="classic"]) #incFeed .inc.grp::after{ content: ""; order: 3; flex: 0 0 100%; height: 0; margin-top: -2px; }
+  html:not([data-ui="classic"]) #incFeed .inc.grp .ttl{ order: 2; flex: 1 1 0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  html:not([data-ui="classic"]) #incFeed .inc.grp .meta > :first-child{ order: 4; flex: 1 1 0; min-width: 0; max-width: none; }
+  html:not([data-ui="classic"]) #incFeed .inc.grp .gcount{ order: 5; }
+  html:not([data-ui="classic"]) #incFeed .inc.grp .ui-pill{ order: 6; }
+  html:not([data-ui="classic"]) #incFeed .inc.grp .ts{ order: 7; margin-left: 0; min-width: 0; }
   html:not([data-ui="classic"]) #incFeed .inc.grp .gacts .ui-btn{ order: 8; margin-left: auto; }
+  /* en-tête de page : le bouton « À propos » reste à droite du titre, jamais seul sur sa ligne */
+  html:not([data-ui="classic"]) .pro-heading{ display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title about" "context context"; align-items: start; }
+  html:not([data-ui="classic"]) .pro-heading .pro-about{ grid-area: about; margin: 2px 0 0; justify-self: end; }
 }
 /* tiroir de détection : de l'air entre la grille « Occurrences » et la liste d'exemples */
 html:not([data-ui="classic"]) .ui-drawer .ui-kv + .ui-timeline{ margin-top: var(--sp-5, 20px); }
