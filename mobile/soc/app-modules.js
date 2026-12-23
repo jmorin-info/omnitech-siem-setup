@@ -117,7 +117,7 @@
       });
       var grid = node("div", "modules-widgets"), bad = [];
       (result.widgets || []).forEach(function (w) { var c = drawWidget(w); grid.appendChild(c); if (w.status !== "ok") bad.push({ w: w, card: c }); });
-      target.appendChild(grid); if (result.generated) message(target, "Lecture : " + result.generated);
+      target.appendChild(grid); if (result.generated) message(target, "Lecture : " + (window.socTimeText ? window.socTimeText(result.generated) : result.generated));   // 23/12/2026 : heure locale comme ailleurs
       stateLine(target, bad, (result.widgets || []).length);
     }).catch(function (e) { if (request === state.serial) { target.replaceChildren(); message(target, e.message, true); } });
   }
