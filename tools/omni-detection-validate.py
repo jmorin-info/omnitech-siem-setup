@@ -707,8 +707,18 @@ def executer_fixtures(fixtures: list[dict], definitions_live: dict | None, maint
 # =============================================================================
 # 4. Traduction vers OpenSearch
 # =============================================================================
+# Bornes `gl2_receive_timestamp:>=now-17m` : une définition M365 ne regarde que les messages reçus depuis son dernier
+# passage (87-m365-late-arrival.sh). Rejouée sur 30 jours avec `now` actuel, la borne ne laisse que les 17 dernières
+# minutes et classait la définition « muette ». La mesure de vivacité la remplace par une borne qui ne retient rien
+# (10 ans) : le reste de la requête est compté sur toute la fenêtre.
+_BORNE_RECEPTION = re.compile(r"(gl2_receive_timestamp:\s*(?:>=|>|\[\s*|\{\s*))now(?:-\d+[smhdw])?")
+_BORNE_RECEPTION_HAUTE = re.compile(r"(gl2_receive_timestamp:\s*(?:<=|<))now(?:[+-]\d+[smhdw])?")
+def sans_borne_de_reception(requete: str) -> str:
+    """Requête dont les bornes de `gl2_receive_timestamp` relatives à `now` ne limitent plus rien."""
+    q = _BORNE_RECEPTION.sub(lambda m: m.group(1) + "now-3650d", requete or "")
+    return _BORNE_RECEPTION_HAUTE.sub(lambda m: m.group(1) + "now+3650d", q)
 def corps_requete(requete: str, flux_ids: list[str], depuis: str) -> dict:
-    q = (requete or "").strip()
+    q = sans_borne_de_reception((requete or "").strip())
     must = ([{"match_all": {}}] if q in ("", "*") else
             [{"query_string": {"query": q, "allow_leading_wildcard": True, "analyze_wildcard": True}}])
     filtres = [{"range": {"timestamp": {"gte": depuis}}}]
@@ -1000,17 +1010,30 @@ def _date(s):
         return None
 
 
-def producteur_champ(champ: str, ctx: dict) -> str | None:
+def producteur_champ(champ: str, ctx: dict, valeurs: tuple = ()) -> str | None:
     """Règle de pipeline connectée qui pose `champ` (set_field), sinon robot GELF du dépôt
     qui émet le champ additionnel `_champ`, sinon None.
+    `valeurs` : valeurs recherchées dans la requête ; une règle qui pose une de ces valeurs en littéral passe avant
+    les autres règles qui posent le même champ (v5_tag est posé par des dizaines de règles : l'émettrice de
+    `lsass_lecture` n'est pas la première règle qui touche v5_tag). Sans règle littérale, on retient une règle qui
+    pose le champ avec une valeur calculée, jamais une règle qui en pose seulement d'autres.
 
     Pour les robots, seule la clé GELF (`"_champ":` ou `["_champ"]`) est reconnue : le nom
     nu d'un champ apparaît aussi dans le code qui le lit, la recherche littérale serait
     trompeuse ; le préfixe « _ » est propre à l'émission GELF."""
     motif = re.compile(r"""set_field\(\s*["']""" + re.escape(champ) + r"""["']""")
-    for nom, src in ctx["regles"].items():
-        if nom in ctx["regles_connectees"] and motif.search(src):
-            return f"règle « {nom} »"
+    posent = [nom for nom, src in ctx["regles"].items() if nom in ctx["regles_connectees"] and motif.search(src)]
+    valeurs = tuple(v for v in valeurs if v and "*" not in v and "?" not in v)
+    if valeurs and posent:
+        for v in valeurs:
+            litteral = re.compile(r"""set_field\(\s*["']""" + re.escape(champ) + r"""["']\s*,\s*["']""" + re.escape(v) + r"""["']""")
+            for nom in posent:
+                if litteral.search(ctx["regles"][nom]):
+                    return f"règle « {nom} »"
+        calculee = re.compile(r"""set_field\(\s*["']""" + re.escape(champ) + r"""["']\s*,(?!\s*["'])""")
+        posent = [nom for nom in posent if calculee.search(ctx["regles"][nom])] or posent   # sinon : repli historique
+    if posent:
+        return f"règle « {posent[0]} »"
     if ctx.get("corpus") and re.search(r"""["']_""" + re.escape(champ) + r"""["']\s*[\]:]""", ctx["corpus"]):
         return f"robot GELF du dépôt (champ _{champ})"
     return None
@@ -1027,12 +1050,16 @@ def controle_champs(r: Resultat, d: dict, arbre, existants: set, ctx: dict):
     champs = champs_requete(arbre) if arbre is not None else {}
     absents = {c for c in champs if c and c not in CHAMPS_INTEGRES and c not in existants and "*" not in c}
 
+    valeurs = {}
+    for terme, negatif in (termes(arbre) if arbre is not None else []):
+        if not negatif and terme.champ and terme.nature in ("exact", "phrase"):
+            valeurs.setdefault(terme.champ, []).append(str(terme.valeur))
     def origine(c):
-        prod = producteur_champ(c, ctx)
+        prod = producteur_champ(c, ctx, tuple(valeurs.get(c, ())))
         return f"{c} (posé par {prod}, jamais observé)" if prod else f"{c} (aucun producteur connu)"
 
     if absents:
-        orphelins = {c for c in absents if not producteur_champ(c, ctx)}
+        orphelins = {c for c in absents if not producteur_champ(c, ctx, tuple(valeurs.get(c, ())))}
         liste = ", ".join(origine(c) for c in sorted(absents))
         if arbre is not None and satisfiable(arbre, absents) == "non":
             grav = "critique" if arbre is not None and satisfiable(arbre, orphelins) == "non" else "elevee"

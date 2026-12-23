@@ -253,7 +253,7 @@ class FauxOpenSearch:
             if "terms" in f:
                 flux = set(f["terms"]["streams"])
         return [d for d in docs if (jours is None or d.get("_age_j", 0) <= jours)
-                and (flux is None or flux & set(d.get("streams", []))) and dv.correspond(arbre, d)]
+                and (flux is None or flux & set(d.get("streams", []))) and dv.correspond(arbre, {**d, "_ts": MAINTENANT - d.get("_age_j", 0) * 86400, "_now": MAINTENANT})]
 
 
 S_WIN, S_OFF, S_VIDE = "a" * 24, "b" * 24, "c" * 24
@@ -638,3 +638,79 @@ def test_la_fixture_legacy_passe_sur_la_requete_resserree_de_production():
     prod["query"] = f"({prod['query']}) AND gl2_receive_timestamp:>=now-12m"
     prod["search_within_ms"] = 900000
     assert all(dv.verifier_cas(prod, c, MAINTENANT)["ok"] for c in fx["cas"])
+# ------------------------------------------------ 23/12/2026 : deux défauts du validateur
+def test_borne_de_reception_relative_ne_rend_plus_la_definition_muette():
+    """Une définition M365 ne lit que les messages reçus depuis son dernier passage (`gl2_receive_timestamp:>=now-17m`) :
+    rejouée sur 30 jours, la borne ne laissait que 17 minutes et la classait « muette »."""
+    res = _valider([
+        _definition("def-m365", "OMNI - M365 borne", "(alert_tag:canary) AND gl2_receive_timestamp:>=now-17m"),
+        _definition("def-m365b", "OMNI - M365 borne 62", "alert_tag:canary AND gl2_receive_timestamp:>=now-62m"),
+        _definition("def-m365c", "OMNI - M365 borne 7", "alert_tag:canary AND gl2_receive_timestamp:>=now-7m"),
+    ])
+    p = _par_titre(res)
+    for titre in ("OMNI - M365 borne", "OMNI - M365 borne 62", "OMNI - M365 borne 7"):
+        assert p[titre].vivacite["etat"] in ("vivante", "rare"), (titre, p[titre].vivacite)
+        assert p[titre].vivacite["correspondances_fenetre"] == 1
+
+
+def test_une_vraie_definition_muette_reste_muette_avec_borne_de_reception():
+    res = _valider([_definition("def-m365", "OMNI - M365 muette", "alert_tag:jamais AND gl2_receive_timestamp:>=now-17m")])
+    assert _par_titre(res)["OMNI - M365 muette"].vivacite["etat"] == "muette"
+
+
+@pytest.mark.parametrize("avant,apres", [
+    ("a:1 AND gl2_receive_timestamp:>=now-17m", "a:1 AND gl2_receive_timestamp:>=now-3650d"),
+    ("gl2_receive_timestamp:>now-62m AND a:1", "gl2_receive_timestamp:>now-3650d AND a:1"),
+    ("a:1 AND gl2_receive_timestamp:[now-32m TO now]", "a:1 AND gl2_receive_timestamp:[now-3650d TO now]"),
+    ("a:1 AND timestamp:>=now-1h", "a:1 AND timestamp:>=now-1h"),              # autre champ : inchangé
+    ("a:1", "a:1"),
+    ("", ""),
+])
+def test_neutralisation_des_bornes_de_reception(avant, apres):
+    assert dv.sans_borne_de_reception(avant) == apres
+
+
+def test_la_requete_de_production_est_inchangee_pour_les_controles_statiques():
+    """La neutralisation ne vaut que pour le comptage : l'analyseur voit toujours la requête telle que déployée."""
+    q = "alert_tag:canary AND gl2_receive_timestamp:>=now-17m"
+    assert dv.analyser(q) is not None
+    assert "now-17m" in _definition("d", "t", q)["config"]["query"]
+
+
+def _ctx_v5():
+    regles = {
+        "r-adcs": 'rule "a" when true then set_field("v5_tag", "adcs_modele_ca"); set_field("v5_ttp", "T1649"); end',
+        "r-lsass": 'rule "l" when true then set_field("v5_tag", "lsass_lecture"); end',
+        "r-calcul": 'rule "c" when true then set_field("v5_tag", concat("x_", to_string($message.k))); end',
+        "r-inconnue": 'rule "i" when true then set_field("autre", "y"); end',
+    }
+    return {"regles": regles, "regles_connectees": set(regles), "corpus": ""}
+
+
+def test_producteur_attribue_a_la_regle_qui_pose_la_valeur_recherchee():
+    ctx = _ctx_v5()
+    assert "r-lsass" in dv.producteur_champ("v5_tag", ctx, ("lsass_lecture",))
+    assert "r-adcs" in dv.producteur_champ("v5_tag", ctx, ("adcs_modele_ca",))
+    # comportement historique conservé sans valeur : première règle qui pose le champ
+    assert "r-adcs" in dv.producteur_champ("v5_tag", ctx)
+
+
+def test_producteur_valeur_inconnue_retient_une_regle_a_valeur_calculee_jamais_une_autre_valeur_litterale():
+    ctx = _ctx_v5()
+    assert "r-calcul" in dv.producteur_champ("v5_tag", ctx, ("valeur_construite",))
+    ctx["regles"].pop("r-calcul"); ctx["regles_connectees"].discard("r-calcul")
+    # plus de règle calculée : le champ reste posé par une règle, la première (pas de faux positif sur l'absence)
+    assert dv.producteur_champ("v5_tag", ctx, ("valeur_construite",)) is not None
+    assert dv.producteur_champ("v5_tag", ctx, ("a*",)) is not None          # joker : valeur ignorée
+    assert dv.producteur_champ("champ_nulle_part", ctx, ("x",)) is None
+
+
+def test_le_constat_de_champ_absent_nomme_la_bonne_regle():
+    inv = _inventaire([_definition("d1", "OMNI - Lsass", "alert_tag:canary AND v5_tag:lsass_lecture")])
+    inv["regles"] = [{"title": "r-canary", "source": 'then set_field("alert_tag", "canary"); end'},
+                     {"title": "r-adcs", "source": 'then set_field("v5_tag", "adcs_modele_ca"); end'},
+                     {"title": "r-lsass", "source": 'then set_field("v5_tag", "lsass_lecture"); end'}]
+    inv["pipelines"] = [{"id": "p1", "stages": [{"rules": ["r-canary", "r-adcs", "r-lsass"]}]}]
+    res = dv.valider(inv, FauxOpenSearch(_index_win()), controles={"statique"}, fixtures=[], exceptions={}, depot=None)
+    constat = " ".join(d.constat for d in _par_titre(res)["OMNI - Lsass"].defauts)
+    assert "r-lsass" in constat and "r-adcs" not in constat

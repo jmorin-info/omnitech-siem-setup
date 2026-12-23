@@ -1,0 +1,14 @@
+# OMNI v5 TI - exceptions de hachages de binaires SYSTEME signes (23/12/2026). Copier en /etc/omni-v5-ti/exclusions-systeme.csv.
+# Une ligne par binaire : sha256;fichier;editeur;signature;verifie_le;preuve   (# = commentaire)
+#   editeur   : « Microsoft Windows » (signataire des composants du systeme), tel que rendu par Get-AuthenticodeSignature
+#   signature : « Valid » uniquement ; toute autre valeur fait ignorer la ligne (et la journalise)
+# Verifier d'abord sur un poste sain, avec le binaire lui-meme (jamais d'apres le seul nom ou le seul hachage de l'indicateur) :
+#   $f = 'C:\Windows\System32\regsvr32.exe'
+#   $s = Get-AuthenticodeSignature $f
+#   '{0};{1};{2};{3};{4};{5}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf),
+#       ($s.SignerCertificate.Subject -replace '^.*?CN=([^,]+).*$','$1'), $s.Status, (Get-Date -Format yyyy-MM-dd), 'verifie sur <poste sain>'
+# Retirer une ligne rend l'indicateur a la prochaine execution du robot. Une ligne refusee est comptee dans le GELF ti_fetch
+# (_ti_excl_systeme_refus) et nommee dans /var/log/omni-v5-ti/fetch.log.
+# Exemple (hachage fictif, a ne pas copier) :
+# 0000000000000000000000000000000000000000000000000000000000000000;example.exe;Microsoft Windows;Valid;2026-01-01;verifie sur un poste sain
+

@@ -266,10 +266,17 @@ EOF
 # --- ESET : triage menace remediee vs non remediee (base + override) ---
 # Base : toute menace ESET porteuse d'une action (eset_action sur HIPS/FilteredWebsites,
 # eset_action_taken sur Threat_Event) part "non remediee", l'override stage 7 la requalifie.
+# 23/12/2026 (demande jmorin) : seuls les types d'evenement qui portent un resultat de remediation. Un Audit_Event
+# a lui aussi un champ eset_action (l'action d'administration : connexion, modification de politique...) : plus de
+# 10 000 evenements d'audit par mois etaient marques "non remediee". Les deux regles (06 et 07) partagent la meme liste.
 ensure_rule "omni-eset-06-outcome-base" <<'EOF'
 rule "omni-eset-06-outcome-base"
 when
   to_string($message.event_source) == "eset"
+  AND ( to_string($message.eset_event_type) == "Threat_Event"
+     OR to_string($message.eset_event_type) == "HipsAggregated_Event"
+     OR to_string($message.eset_event_type) == "FilteredWebsites_Event"
+     OR to_string($message.eset_event_type) == "FirewallAggregated_Event" )
   AND ( has_field("eset_action") OR has_field("eset_action_taken") )
 then
   set_field("eset_outcome", "non_remediee");
@@ -282,6 +289,10 @@ ensure_rule "omni-eset-07-outcome-ok" <<'EOF'
 rule "omni-eset-07-outcome-ok"
 when
   to_string($message.event_source) == "eset"
+  AND ( to_string($message.eset_event_type) == "Threat_Event"
+     OR to_string($message.eset_event_type) == "HipsAggregated_Event"
+     OR to_string($message.eset_event_type) == "FilteredWebsites_Event"
+     OR to_string($message.eset_event_type) == "FirewallAggregated_Event" )
   AND ( contains(lowercase(to_string($message.eset_action)), "clean")
      OR contains(lowercase(to_string($message.eset_action)), "delet")
      OR contains(lowercase(to_string($message.eset_action)), "quarant")

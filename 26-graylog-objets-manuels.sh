@@ -7,7 +7,9 @@
 #   G2 et G3), et CONTROLE ceux dont la creation releve d'un autre script :
 #     - definitions d'evenements (CREEES ici, aucun autre script ne les porte) :
 #       balayage IKE FortiGate (-> SOAR), scan applicatif WAF (404), lecture
-#       d'un mot de passe LAPS (couche v3) ;
+#       d'un mot de passe LAPS (couche v3), incidents critiques du moteur de
+#       correlation oms-xdr (remplace l'ancienne definition sur event_source:incident,
+#       voir 87-retire-dead-incident-alert.sh) ;
 #     - regles de pipeline omni-v3-laps-lecture, omni-v3-laps-lecture-it et les
 #       15 omni-fp-26-*, et leur raccordement a l'etape attendue (CONTROLE seul,
 #       aucune ecriture).
@@ -26,7 +28,7 @@
 #     objets-graylog/raccordements.txt    inventaire : regle, source, pipeline, etape
 #     objets-graylog/regles/*.rule        6 regles (2 LAPS + 4 omni-fp-26-* v3)
 #     tools/alertes-v2/regles/*.rule      11 regles omni-fp-26-* v2
-#     objets-graylog/definitions/*.json   3 definitions ; flux et notifications
+#     objets-graylog/definitions/*.json   4 definitions ; flux et notifications
 #                                         designes par TITRE, resolus a l'execution
 #                                         (flux_par_titre, notifications_par_titre).
 #   Le flux de stockage 000000000000000000000002 est la constante Graylog du flux
@@ -58,7 +60,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --vars) VARS_FILE="${2:-}"; shift ;;
-    -h|--help) sed -n '2,51p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,53p' "$0"; exit 0 ;;
     *) echo "option inconnue : $1 (voir --help)" >&2; exit 2 ;;
   esac
   shift
@@ -79,6 +81,7 @@ DEFINITIONS=(
   objets-graylog/definitions/fortigate-balayage-ike.json
   objets-graylog/definitions/waf-scan-applicatif-404.json
   objets-graylog/definitions/v3-laps-lecture.json
+  objets-graylog/definitions/xdr-incident-critique.json
 )
 
 N_PRESENT=0; N_CREER=0; N_ECART=0; N_MANQUE=0; N_REFUS=0

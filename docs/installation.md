@@ -659,6 +659,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `86-services-versioning.sh` | Versions certificate check, renewal and post-boot robots | extension | yes |
 | `87-detection-extra4.sh` | Privilege escalation and lateral movement | extension | yes |
 | `87-m365-late-arrival.sh` | Microsoft 365 detections evaluate records by arrival time (audit delay up to ~2 h) | extension | yes |
+| `87-retire-dead-incident-alert.sh` | Switches off (and keeps) the old critical-incident definition that can no longer fire, once its replacement runs | extension | yes (plan by default) |
 | `88-deception-honeytokens.sh` | [Deception](glossary.md#deception) layer | extension | yes (simulation by default) |
 | `89-attack-graph.sh` | `oms-graph` exposure graph | extension | yes |
 | `90-fortiems.sh` | FortiClient [EMS](glossary.md#ems) syslog TLS 1518 | extension | yes |
