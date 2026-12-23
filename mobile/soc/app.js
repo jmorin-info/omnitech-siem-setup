@@ -546,11 +546,14 @@ function rkChip(r){if(!r||r.score==null)return '';var c=r.score>=80?"rk-c":r.sco
 function entRow(e,k,i){return '<div class="entrow" data-onclick="openEntB(\''+k+'\','+i+')">'+rkChip(e.risk)+'<span class="entk">'+(k==='m'?ic("cpu"):'👤')+'</span><span class="entn mono">'+esc(e.entity)+(e.watched?' <span class="weye" title="'+t("watch_on")+'">👁</span>':'')+'</span>'+(entWhy(e)?'<span class="entwhy">'+esc(entWhy(e))+'</span>':'')+'<span class="entn2 mono">'+((e.n||0).toLocaleString('fr'))+(epureOn()?' '+socT("dét.","det."):'')+'</span></div>';}
 function openEntB(k,i){const e=(k==='m'?ENTB.machines:ENTB.users)[i];if(e)openEntity(e.entity,e.entity,20,k==='m'?"host":"user");}
 function openEntS(i){const e=ENTS[i];if(e)openEntity(e.entity,e.entity,20,e.kind||"user");}
+/* 23/12/2026 : une requête par pause de frappe (250 ms) et non par touche ; une réponse plus ancienne que la dernière saisie est ignorée. */
+let ENT_Q_TOK=0,ENT_Q_TIMER=0;
 function entSearchDo(q){q=(q||"").trim();const r=$("#entResults");if(!r)return;
+  const tok=++ENT_Q_TOK;clearTimeout(ENT_Q_TIMER);
   if(q.length<2){r.innerHTML="";return;}
-  j("/entity-search?q="+encodeURIComponent(q)).then(d=>{ENTS=d.results||[];
+  ENT_Q_TIMER=setTimeout(()=>j("/entity-search?q="+encodeURIComponent(q)).then(d=>{if(tok!==ENT_Q_TOK)return;ENTS=d.results||[];
     r.innerHTML=ENTS.length?'<div class="lbl2">'+t("ent_res")+'</div>'+ENTS.map((e,i)=>'<div class="entrow" data-onclick="openEntS('+i+')"><span class="entk">'+(e.kind==='host'?ic("cpu"):'👤')+'</span><span class="entn mono">'+esc(e.entity)+'</span><span class="entn2 mono">'+(e.n||0).toLocaleString('fr')+' '+t("pal_evts")+'</span></div>').join(""):'<div class="muted gpad">'+t("ent_nores")+'</div>';
-  }).catch(()=>{});}
+  }).catch(()=>{}),250);}
 // --- Chronologie unifiée (timeline d'entité, dans le dossier) ---
 function loadTimeline(who,kind){const w=$("#tlWrap");if(!w)return;w.innerHTML="";
   j("/entity-timeline?kind="+encodeURIComponent(kind||"user")+"&u="+encodeURIComponent(who)+"&days=14").then(d=>renderTimeline(w,d)).catch(()=>{if(w.isConnected)w.innerHTML='<div class="blk muted">'+(LANG==="en"?"Timeline unavailable.":"Chronologie indisponible.")+'</div>';});}
@@ -1915,7 +1918,9 @@ function palDetSearch(q){const b=palDetBox();if(!b)return;q=(q||"").trim();const
   }).catch(()=>{if(tok===palDetTok)b.innerHTML="";});}
 function palDetGo(){const q=PALDETQ;closePal();if(window.socGo)window.socGo("detections",{q:q,kind:"all",w:7});else goNav("detections");}
 window.addEventListener("load",()=>{const base=window.renderPal;if(typeof base!=="function")return;
-  window.renderPal=function(q){const r=base.apply(this,arguments);try{palDetSearch(q);}catch(e){}return r;};});// deep-link depuis un mail : #e=<entite> -> ouvre directement le dossier 360
+  /* 23/12/2026 : la recherche de détections de la palette attend une pause de frappe (250 ms) au lieu de partir à chaque touche. */
+  let palDetTimer=0;
+  window.renderPal=function(q){const r=base.apply(this,arguments);clearTimeout(palDetTimer);palDetTimer=setTimeout(()=>{try{palDetSearch(q);}catch(e){}},250);return r;};});// deep-link depuis un mail : #e=<entite> -> ouvre directement le dossier 360
 function deepLink(){var h=location.hash||"";var m=h.match(/[#&]e=([^&]+)/);if(!m)return;try{var ent=decodeURIComponent(m[1]);if(ent)openEntity(ent,((ent||"")+"").split("\\").pop());}catch(e){}}
 var LEAK_CATS=[
   {id:"extortion",ic:ic("flame"),lab:"Extorsion ransomware",lab_en:"Ransomware extortion",sub:"sites de fuite (RansomLook)",sub_en:"leak sites (RansomLook)",kpi:"red",sev:"critical",vc:"red"},

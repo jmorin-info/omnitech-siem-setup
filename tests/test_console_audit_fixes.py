@@ -81,3 +81,34 @@ def test_only_the_last_scope_chosen_is_drawn():
     result = execute(script)
     assert result["asked"] == 6
     assert result["drawn"] == ["det:all", "tac:all", "ts:all"]
+
+
+@needs_node
+def test_entity_search_sends_one_request_per_typing_pause_and_ignores_older_answers():
+    search = piece(read("app.js"), "let ENT_Q_TOK=", "\n// --- Chronologie unifiée")
+    script = (TIMERS + 'let queries=[],pending={},ENTS=[];const box={innerHTML:""};\n'
+              'function $(){return box;} function t(k){return k;} function ic(){return "";} function esc(v){return String(v);}\n'
+              'function j(p){queries.push(p);return new Promise(ok=>{pending[decodeURIComponent(p.split("q=")[1])]=ok;});}\n' + search
+              + '\n["de","dem","demo"].forEach(q=>entSearchDo(q));\n'
+              'const waiting=timers.filter(x=>x.on);waiting.forEach(x=>x.f());const afterBurst=queries.slice();\n'
+              'entSearchDo("demo-new");timers.filter(x=>x.on).slice(-1)[0].f();\n'
+              'pending["demo-new"]({results:[{entity:"new",n:1}]});\n'
+              'setImmediate(()=>{pending["demo"]({results:[{entity:"old",n:1}]});\n'
+              ' setImmediate(()=>{entSearchDo("d");console.log(JSON.stringify({afterBurst,delays:waiting.map(x=>x.ms),shown:ENTS.map(e=>e.entity),cleared:box.innerHTML===""}));});});')
+    result = execute(script)
+    assert result["afterBurst"] == ["/entity-search?q=demo"] and result["delays"] == [250]
+    assert result["shown"] == ["new"], "an older answer replaced the newer one"
+    assert result["cleared"], "a query under two characters empties the list at once"
+
+
+@needs_node
+def test_palette_detection_search_waits_for_a_typing_pause():
+    wrapper = piece(read("app.js"), 'window.addEventListener("load",()=>{const base=window.renderPal;', "// deep-link depuis un mail")
+    script = (TIMERS + 'let calls=[],loaded;const window={renderPal(q){return "base:"+q;},addEventListener(n,f){loaded=f;}};\n'
+              'function palDetSearch(q){calls.push(q);}\n' + wrapper
+              + '\nloaded();const shown=["d","de","dem","demo"].map(q=>window.renderPal(q));const before=calls.length;\n'
+              'const waiting=timers.filter(x=>x.on);waiting.forEach(x=>x.f());\n'
+              'console.log(JSON.stringify({shown,before,calls,delays:waiting.map(x=>x.ms)}));')
+    result = execute(script)
+    assert result["shown"][-1] == "base:demo", "the palette itself is still drawn at every key"
+    assert result["before"] == 0 and result["calls"] == ["demo"] and result["delays"] == [250]
