@@ -163,7 +163,10 @@ def read_csv(path):
     try:
         with open(path, newline="") as f:
             return {r[0]: r[1] for r in list(csv.reader(f))[1:] if len(r) >= 2 and r[0]}
-    except OSError:
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, csv.Error) as e:      # illisible, mal encode (UnicodeDecodeError) ou malforme
+        print(f"IOC: lookup precedent illisible ({os.path.basename(path)}: {type(e).__name__}) -> aucune entree precedente reprise")
         return {}
 
 def main():

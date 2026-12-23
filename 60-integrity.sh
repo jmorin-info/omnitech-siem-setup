@@ -97,17 +97,29 @@ def append_link(now_iso):
     return rec
 
 def verify():
-    chain = read_chain(); ok = True; prev = "0" * 64
-    for rec in chain:
-        body = {k: rec[k] for k in ("seq","ts","prev_hash","index_count","total_docs","total_bytes","indices")}
-        mh = sha(canon(body))
-        if mh != rec["manifest_hash"]:
-            print(f"[!] maillon #{rec['seq']} : HASH ALTERE"); ok = False
-        if not hmac.compare_digest(sign(mh.encode()), rec["hmac"]):
-            print(f"[!] maillon #{rec['seq']} : SIGNATURE INVALIDE"); ok = False
-        if rec["prev_hash"] != prev:
-            print(f"[!] maillon #{rec['seq']} : CHAINAGE ROMPU (prev attendu {prev[:12]})"); ok = False
-        prev = rec["manifest_hash"]
+    # 23/12/2026 (audit de code) : une ligne qui n'est pas du JSON, ou a laquelle il manque un champ, faisait
+    # sortir la verification en erreur (code 1) SANS emettre integrity_state=compromis : la forme d'alteration
+    # la plus grossiere passait pour une panne du robot. Elle compte maintenant comme un maillon altere.
+    # La chaine est lue en octets et decodee ligne par ligne DANS le try : un octet non UTF-8 est lui aussi
+    # un maillon altere (UnicodeDecodeError est une ValueError), pas une panne.
+    lines = []
+    if os.path.exists(CHAIN):
+        with open(CHAIN, "rb") as f: lines = [l for l in f.read().split(b"\n") if l.strip()]
+    chain = lines; ok = True; prev = "0" * 64
+    for n, line in enumerate(lines, 1):
+        try:
+            rec = json.loads(line.decode("utf-8"))
+            body = {k: rec[k] for k in ("seq","ts","prev_hash","index_count","total_docs","total_bytes","indices")}
+            mh = sha(canon(body))
+            if mh != rec["manifest_hash"]:
+                print(f"[!] maillon #{rec['seq']} : HASH ALTERE"); ok = False
+            if not hmac.compare_digest(sign(mh.encode()), str(rec["hmac"])):
+                print(f"[!] maillon #{rec['seq']} : SIGNATURE INVALIDE"); ok = False
+            if rec["prev_hash"] != prev:
+                print(f"[!] maillon #{rec['seq']} : CHAINAGE ROMPU (prev attendu {prev[:12]})"); ok = False
+            prev = rec["manifest_hash"]
+        except (ValueError, KeyError, TypeError) as e:
+            print(f"[!] ligne {n} : MAILLON ILLISIBLE ({type(e).__name__})"); ok = False
     msg = f"chaine OK ({len(chain)} maillons)" if ok else "CHAINE COMPROMISE"
     gelf({"event_source": "siem_integrity", "event_action": "verification",
           "integrity_state": "ok" if ok else "compromis", "integrity_links": len(chain),

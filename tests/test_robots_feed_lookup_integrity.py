@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import runpy
 import urllib.error
 import urllib.request
@@ -77,6 +78,28 @@ def test_feodo_outage_keeps_the_previous_entries(tmp_path, monkeypatch):
     assert rows == {"192.0.2.10": "Emotet", "203.0.113.5": "OldThreatFoxFamily", "198.51.100.20": "Cobalt"}
 
 
+@pytest.mark.parametrize("previous", [b"ip,malware\n203.0.113.5,Fam\xe9ly\xff\n", b"ip,malware\n203.0.113.5,\"a\x00b\n" + b"x" * 200000])
+def test_unreadable_previous_lookup_does_not_stop_the_run(tmp_path, monkeypatch, capsys, previous):
+    (tmp_path / "ti-c2-ip.csv").write_bytes(previous)
+    rows = _feeds(tmp_path, monkeypatch, FEODO, urllib.error.URLError("timed out"))
+    assert rows == {"192.0.2.10": "Emotet"}                       # the source that answers is still written
+    assert "lookup precedent illisible (ti-c2-ip.csv" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ installers embed the deployed robots
+@pytest.mark.parametrize("installer,robot", [("66-threatintel.sh", "omni-ti-feeds"),
+                                             ("56-fortidhcp.sh", "omni-fortidhcp-fetch"),
+                                             ("60-integrity.sh", "omni-integrity")])
+def test_installer_embeds_the_deployed_robot(installer, robot):
+    # 56 and 60 write through "$SBIN": the generic pair guard, which looks for a literal path, does not see them
+    text = (ROOT / installer).read_text(encoding="utf-8")
+    assert f"/usr/local/sbin/{robot}" in text
+    bodies = re.findall(r"cat > (?:\"\$SBIN\"|/usr/local/sbin/%s) <<'(\w+)'\n(.*?)\n\1\n" % re.escape(robot), text, re.S)
+    assert len(bodies) == 1, f"{installer}: one embedded copy of {robot} expected, found {len(bodies)}"
+    assert bodies[0][1] + "\n" == (SBIN / robot).read_text(encoding="utf-8"), \
+        f"{installer} embeds a copy of {robot} that differs from deploye/sbin: a reinstallation would bring it back"
+
+
 # ------------------------------------------------------------------ omni-fortidhcp-fetch
 def test_dhcp_host_name_cannot_add_a_row_to_the_lookup(tmp_path, monkeypatch):
     lookup = tmp_path / "lookup" / "dhcp-attribution.csv"
@@ -139,12 +162,17 @@ def test_intact_chain_verifies(integrity):
     assert module["verify"]() == 0 and _state(events) == ["ok"]
 
 
-@pytest.mark.parametrize("damage", ["truncated", "not-json", "missing-key", "not-an-object", "edited"])
+@pytest.mark.parametrize("damage", ["truncated", "not-json", "missing-key", "not-an-object", "edited", "not-utf8"])
 def test_damaged_link_is_reported_as_a_compromised_chain(integrity, damage, capsys):
     module, chain, events = integrity
     module["append_link"]("2026-12-23T00:00:00+00:00")
     module["append_link"]("2026-12-24T00:00:00+00:00")
     lines = chain.read_text(encoding="utf-8").splitlines()
+    if damage == "not-utf8":
+        chain.write_bytes(chain.read_bytes().replace(b'"seq"', b'"s\xe9\xffq"', 1))
+        assert module["verify"]() == 2 and _state(events) == ["compromis"]
+        assert "MAILLON ILLISIBLE (UnicodeDecodeError)" in capsys.readouterr().out
+        return
     if damage == "truncated":
         lines[1] = lines[1][: len(lines[1]) // 2]
     elif damage == "not-json":
