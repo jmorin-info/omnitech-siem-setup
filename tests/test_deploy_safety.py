@@ -1,4 +1,4 @@
-"""Failure paths of omni-deploy and omni-update: full disk, unwritable journal."""
+"""Failure paths of omni-deploy and omni-update: full disk, unwritable journal, site-owned files."""
 from __future__ import annotations
 
 import errno
@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import omni_deploy.engine as engine  # noqa: E402
-from omni_deploy.engine import Deployer, DeployError  # noqa: E402
+from omni_deploy.engine import SITE_OWNED, Deployer, DeployError, parse_manifest  # noqa: E402
 
 SPEC = importlib.util.spec_from_file_location("omni_update_safety", ROOT / "tools/omni-update.py")
 updater = importlib.util.module_from_spec(SPEC)
@@ -104,3 +104,27 @@ def test_unwritable_journal_does_not_prevent_the_automatic_rollback(source, tmp_
     assert robot.read_text() == "#!/bin/sh\necho old\n"
     assert snippet.read_text() == "add_header X-Old 1;\n"
     assert not (deployer.state / "deploy.lock").exists()
+
+
+def test_site_owned_file_is_created_when_absent_and_never_replaced(source, tmp_path):
+    root = tmp_path / "root"
+    deployer = Deployer(source, home=source, root=root, runner=Runner())
+    deployer.apply(["etc", "nginx"])
+    assert (root / "etc/oms-snap-siem.conf").read_text() == "GARDER=7\n", "fresh host: the default is installed"
+    tuned = write(root / "etc/oms-snap-siem.conf", "GARDER=3\nDEPOT=site_repository\n", 0o600)
+    zones = write(root / "etc/nginx/conf.d/omni-ratelimit.conf", "limit_req_zone $binary_remote_addr zone=omni_api:10m rate=20r/s;\n")
+    plan = deployer.plan(["etc", "nginx"])
+    states = {item["target"]: item["state"] for item in plan["files"]}
+    assert states["/etc/oms-snap-siem.conf"] == "site" and states["/etc/nginx/conf.d/omni-ratelimit.conf"] == "site"
+    assert any("/etc/oms-snap-siem.conf" in warning for warning in plan["warnings"])
+    assert not plan["blockers"] and not plan["actions"]
+    report = deployer.apply(["etc", "nginx"])
+    assert report["transaction"] is None
+    assert tuned.read_text() == "GARDER=3\nDEPOT=site_repository\n" and tuned.stat().st_mode & 0o777 == 0o600
+    assert "rate=20r/s" in zones.read_text()
+
+
+def test_site_owned_targets_are_real_manifest_entries():
+    entries, errors = parse_manifest((ROOT / "manifeste-deploye.txt").read_text(encoding="utf-8"))
+    assert not errors
+    assert set(SITE_OWNED) <= {target for target, _ in entries}

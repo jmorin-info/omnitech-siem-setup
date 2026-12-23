@@ -60,6 +60,9 @@ NOTES = {
     "apt": "Préférences APT : aucune commande apt n'est lancée ; vérifier que la série épinglée est celle validée par la procédure de mise à jour.",
     "console": "Les routes nginx de /soc/ relèvent de tools/deploy-console.py (installation).",
 }
+# Fichiers réglés par chaque site : posés s'ils sont absents (valeurs par défaut du dépôt), jamais remplacés
+# ensuite. Un écart avec le dépôt est signalé dans le plan et se traite à la main.
+SITE_OWNED = ("/etc/oms-snap-siem.conf", "/etc/nginx/conf.d/omni-ratelimit.conf")
 TRANSACTION_RE = re.compile(r"[a-f0-9]{32}")
 SETTLE_SECONDS = 5
 SECRET_ENV = re.compile(rb"(?im)^\s*Environment=.*(pass|secret|token|key)")
@@ -272,6 +275,9 @@ class Deployer:
                     item["note"] = "identique à la production mais référence encore " + LEGACY_HOME
                 # Contenu identique, droits non conformes (ex. unités 0600 qui saturent le journal).
                 return {**item, "state": "droits" if current_mode != item["mode"] else "identique"}
+            if target in SITE_OWNED:
+                return {**item, "state": "site", "sha_before": before, "mode_before": current_mode,
+                        "reason": "fichier de site différent du dépôt : conservé"}
             item.update(state="remplacer", sha_before=before, mode_before=current_mode)
         else:
             item.update(state="creer", sha_before=None)
@@ -408,6 +414,10 @@ class Deployer:
         perms = [item for item in changed if item["state"] == "droits"]
         if perms:
             actions.append(f"chmod {len(perms)} fichier(s) à contenu identique vers 0644 (droits non conformes)")
+        site_kept = [item["target"] for item in files if item["state"] == "site"]
+        if site_kept:
+            warnings.append("fichier(s) de site différent(s) du dépôt, conservé(s) (comparer et reporter à la main) : "
+                            + ", ".join(site_kept))
         legacy = [item["target"] for item in files if item.get("note")]
         if legacy:
             warnings.append(f"{len(legacy)} fichier(s) identique(s) à la production référencent encore {LEGACY_HOME} "
