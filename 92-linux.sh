@@ -103,6 +103,38 @@ when ( to_string($message.application_name)=="audit" OR to_string($message.appli
      AND ( contains(to_string($message.message),"omni_passwd") OR contains(to_string($message.message),"omni_sudoers") OR contains(to_string($message.message),"omni_shadow") OR contains(to_string($message.message),"omni_sshkeys") )
 then set_field("alert_tag","linux_sensitive_tamper"); set_field("event_action","modif_fichier_sensible"); end
 EOF
+# --- Bruit sudo : scripts d'administration automatisee (23/12/2026, lot bruit-simulation) -----------------------------
+# Le compte d'administration lance ses scripts temporaires par un SEUL gabarit (bash -c 'bash <dir>/.oms_FIN_<n> ...').
+# Cette regle retire l'etiquette linux_sudo_root (l'evenement reste indexe : fp_signature) UNIQUEMENT si TOUT est vrai :
+#   - le couple compte -> hote est dans la table locale 'omni-fp-sudo-admin' (CSV du site, jamais dans le depot, cree vide) ;
+#   - cible root, PWD = /home/<meme compte>, terminal pts/N ;
+#   - commande = le gabarit exact, le meme numero <n> repete 3 fois, dossier /dev/shm ou /tmp (meme dossier 2 fois).
+# Tout autre sudo du meme compte, le meme gabarit depuis un autre hote, ou un autre repertoire courant reste detecte.
+# Limite connue : un detenteur du compte peut rendre invisible ce gabarit exact ; la ligne sudo ne porte pas l'adresse source.
+ensure_rule "omni-linux-20-sudo-admin-wrapper" <<'EOF'
+rule "omni-linux-20-sudo-admin-wrapper"
+when
+  to_string($message.alert_tag) == "linux_sudo_root"
+  AND to_string($message.target_user) == "root"
+  AND is_not_null(lookup_value("omni-fp-sudo-admin", lowercase(to_string($message.user))))
+  AND to_string(lookup_value("omni-fp-sudo-admin", lowercase(to_string($message.user)))) == lowercase(to_string($message.source))
+  AND regex("^\\S+ sudo(?:\\[[0-9]+\\])?: (\\S+) : TTY=pts/[0-9]+ ; PWD=/home/\\1 ; USER=root ; COMMAND=/usr/bin/bash -c 'bash (/dev/shm|/tmp)/\\.oms_FIN_([0-9]{1,12}) </dev/null 2>&1; echo RC=\\$\\?; rm -f \\2/\\.oms_FIN_\\3; echo; echo FIN_\\3'$", to_string($message.message)).matches == true
+then
+  set_field("fp_allowlist", true);
+  set_field("fp_signature", "sudo_admin_wrapper");
+  set_field("fp_allowlist_reason", "linux_sudo_root: administration script launcher (exact template, listed account on its listed host)");
+  remove_single_field("alert_tag");
+end
+EOF
+LOOKUP_DIR="${LOOKUP_DIR:-/etc/graylog/lookup}"
+# Liste locale compte,hote (ex. "<compte>,<hote en minuscules>") : creee VIDE, jamais ecrasee. Vide = rien n'est retire.
+if [[ ! -e "${LOOKUP_DIR}/fp-sudo-admin.csv" ]]; then
+  printf 'match_key,host\n' > "${LOOKUP_DIR}/fp-sudo-admin.csv"
+  chmod 644 "${LOOKUP_DIR}/fp-sudo-admin.csv"
+  chown root:graylog "${LOOKUP_DIR}/fp-sudo-admin.csv" 2>/dev/null || true
+  ok "fp-sudo-admin.csv cree VIDE (a remplir : <compte en minuscules>,<hote en minuscules>)"
+else skip "fp-sudo-admin.csv existe (liste du site, non modifiee)"; fi
+ensure_lookup "fp-sudo-admin" "OMNI Allowlist FP - compte d'administration -> hote (sudo)" "fp-sudo-admin.csv" "match_key" "host"
 # NB stages : un stage "match either" ne CONTINUE au suivant que si >=1 regle matche.
 # On met base (toujours vrai) + parse dans le MEME stage 0 -> le pipeline atteint
 # toujours le stage 10 des detections (sinon un useradd, qui ne matche aucun parse,
@@ -119,6 +151,8 @@ rule "omni-linux-10-sshok"
 rule "omni-linux-10-sudo-root"
 rule "omni-linux-10-useradd"
 rule "omni-linux-10-audit-sensitive"
+stage 20 match either
+rule "omni-linux-20-sudo-admin-wrapper"
 end
 PIPE
 )"
@@ -148,3 +182,4 @@ echo
 echo "=== 92 termine. Recepteur Linux pret. DEPLOYER LE KIT sur chaque serveur Debian :"
 echo "    kit/linux-omni.sh <IP_DU_SIEM>   (rsyslog forward 1519 + auditd fichiers sensibles)"
 echo "    Firewall : 1519/tcp ouvert au VLAN interne (restreindre aux IP serveurs en prod). ==="
+
