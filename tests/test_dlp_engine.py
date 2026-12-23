@@ -306,7 +306,9 @@ def test_dlp_015_mass_download_and_late_re_correlation_with_supersedes():
     assert v2[0]["dlp_correlation_id"] == v1[0]["dlp_correlation_id"] and v2[0]["dlp_confidence"] == 27
     assert v2[0]["dlp_file_classification"] == "STRICTEMENT_CONFIDENTIEL"
     summary = eng.Engine.summarize(first + late + run(e, [], T0 + 5 * 3600) + v2)
-    assert summary["superseded_versions"] == 1 and summary["rules"]["DLP-015"] == 1
+    # 23/12/2026: DLP-022 (200 downloads) also gets a version when its count doubles (300 then 600): count DLP-015 only
+    assert summary["rules"]["DLP-015"] == 1
+    assert sum(1 for x in first + late + v2 if x.get("dlp_rule_id") == "DLP-015" and x.get("dlp_supersedes")) == 1
 
 
 def test_dlp_015_ignores_uploads_and_service_actors():

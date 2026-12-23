@@ -133,6 +133,7 @@ class Engine:
         """hits: list of (source name, source dict). Returns the events to emit (raw first, then rule events)."""
         raw, aggregates, per_user = [], {}, {}
         ai_aggregates, ai_users = {}, {}
+        context = {}          # 23/12/2026: member event identifier -> recipient and host, for the rule events of this pass
         seen = self.state["seen"]
         self._learn_sessions_and_applications(hits)
         for source, src in hits:
@@ -196,17 +197,25 @@ class Engine:
                 continue
             if rec is not None:
                 rec["ei"] = event["dlp_event_id"]
+                if event.get("dlp_target_account") or event.get("host_name"):
+                    context[event["dlp_event_id"]] = {"t": event.get("dlp_target_account", ""), "h": event.get("host_name", "")}
             raw.append(event)
         raw.extend(aggregates.values())
         for agg in ai_aggregates.values():
             raw.append(agg["event"])
+            if agg["event"].get("host_name"):
+                context[agg["event"]["dlp_event_id"]] = {"t": "", "h": agg["event"]["host_name"]}
             slot = ai_users.setdefault(agg["key"], {"u": agg["display"], "r": []})
             slot["r"].append(agg["rec"])
         for key, slot in per_user.items():
             self.correlator.ingest(key, slot["u"], slot["at"], slot["r"])
         for key, slot in ai_users.items():
             self.correlator.ingest(key, slot["u"], None, slot["r"])
-        rule_events = self.correlator.evaluate(now)
+        self.correlator.context = context
+        try:
+            rule_events = self.correlator.evaluate(now)
+        finally:
+            self.correlator.context = {}
         out = []
         for event in raw + rule_events:
             problems = validate_event(event, self.schema)
