@@ -152,3 +152,38 @@ def test_escalade_non_enregistree_si_envoi_en_echec(poller, tmp_path, monkeypatc
 
 def test_deux_copies_identiques():
     assert SRC.read_bytes() == DEPLOYED.read_bytes()
+
+
+# --- revue 23/12/2026 : un etat illisible n'est plus lu comme vide puis ecrase -------------------------------
+def test_etat_absent_est_vide(poller, tmp_path):
+    assert poller.load_state(str(tmp_path / "state.json")) == {}
+
+
+@pytest.mark.parametrize("contenu", ["{pas du json", "[1, 2]", "", "null"])
+def test_etat_corrompu_est_garde_a_cote(poller, tmp_path, contenu):
+    (tmp_path / "state.json").write_text(contenu, encoding="utf-8")
+    assert poller.load_state(str(tmp_path / "state.json")) == {}
+    kept = list(tmp_path.glob("state.json.corrupt-*"))
+    assert len(kept) == 1 and kept[0].read_text(encoding="utf-8") == contenu
+    assert not (tmp_path / "state.json").exists()
+
+
+def test_etat_illisible_par_droits_n_est_pas_touche(poller, tmp_path, monkeypatch):
+    (tmp_path / "state.json").write_text(json.dumps(SUIVI), encoding="utf-8")
+    def refuse(*a, **k):
+        raise PermissionError(13, "refuse")
+    monkeypatch.setattr("builtins.open", refuse)
+    with pytest.raises(poller.StateError):
+        poller.load_state(str(tmp_path / "state.json"))
+    monkeypatch.undo()
+    assert _lu(tmp_path) == SUIVI and not list(tmp_path.glob("*.corrupt-*"))
+
+
+def test_main_renvoie_1_si_etat_non_lisible(poller, tmp_path, monkeypatch):
+    monkeypatch.setenv("SEAL_SLA_STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(poller, "scan_groups", lambda cfg: [])
+    def boom(path):
+        raise poller.StateError("x")
+    monkeypatch.setattr(poller, "load_state", boom)
+    monkeypatch.setattr("sys.argv", ["seal_sla_poller.py"])
+    assert poller.main() == 1
