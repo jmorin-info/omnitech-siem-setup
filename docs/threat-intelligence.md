@@ -142,6 +142,14 @@ reviewed by an analyst; they never trigger a mail by themselves.
 Site-specific exclusions (one value per line) go to `/etc/omni-v5-ti/exclusions.txt`
 (template `tools/omni-v5-ti/exclusions.exemple.txt`).
 
+A hash that a feed attributes to malware but that belongs to a genuine operating-system binary (a feed once listed the
+SHA-256 of the Windows `regsvr32.exe`, raising one critical alert per workstation) is handled by a narrower list,
+`/etc/omni-v5-ti/exclusions-systeme.csv` (template `tools/omni-v5-ti/exclusions-systeme.exemple.csv`). A line is kept only
+when it carries signed evidence: a SHA-256, a file name, the publisher `Microsoft Windows`, the signature status `Valid` and
+the date of the check, all obtained with `Get-AuthenticodeSignature` on a clean host. A refused line is ignored, counted in
+the `ti_fetch` status event (`ti_excl_systeme_refus`) and named in the log; the other lines still apply. The hash is then
+removed from the enrichment tables whichever feed carries it, and the feed itself stays fully in use.
+
 ## Operating it
 
 1. Check the last run:

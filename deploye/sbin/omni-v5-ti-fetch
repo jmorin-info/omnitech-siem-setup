@@ -79,6 +79,39 @@ def charge_exclusions():
             v = l.split("#", 1)[0].strip().lower()
             if v: EXCLUS.add(v)
     except OSError: pass
+# 23/12/2026 (demande jmorin) : exceptions de hachages de binaires SYSTEME, SIGNES par l'editeur du systeme.
+# Un indicateur ThreatFox a un jour designe le hachage d'un executable Windows authentique (regsvr32.exe) : une alerte
+# critique par poste et par lancement. Retirer la source n'est pas la reponse ; une exception ne vaut que pour un
+# hachage dont la signature a ete verifiee (Get-AuthenticodeSignature : Status Valid, signataire « Microsoft Windows »).
+# Fichier /etc/omni-v5-ti/exclusions-systeme.csv, une ligne par binaire, # = commentaire :
+#   sha256;fichier;editeur;signature;verifie_le;preuve
+# Une ligne n'est retenue que si le hachage est un SHA-256, le fichier un nom d'executable ou de bibliotheque, l'editeur
+# l'un de SYS_EDITEURS, la signature « Valid » et la date de verification valide ; sinon elle est ignoree et journalisee
+# (jamais d'arret du robot). Le hachage est retire des tables d'enrichissement quelle que soit la source qui le porte.
+SYS_EXCL_F = os.environ.get("OMNI_V5_TI_EXCL_SYSTEME", "/etc/omni-v5-ti/exclusions-systeme.csv")
+SYS_EDITEURS = ("microsoft windows",)
+EXCLUS_SYS = {}        # sha256 (minuscules) -> nom du fichier
+SYS_APPLIQUEES = {}    # sha256 -> nombre de lignes de flux retirees pendant ce passage
+SYS_REFUS = []
+def charge_exclusions_systeme():
+    try: lignes = open(SYS_EXCL_F, encoding="utf-8").read().splitlines()
+    except OSError: return
+    for n, brut in enumerate(lignes, 1):
+        l = brut.split("#", 1)[0].strip()
+        if not l: continue
+        c = [x.strip() for x in l.split(";")]
+        if len(c) < 5: motif = "moins de 5 champs"
+        elif not re.fullmatch(r"[0-9a-fA-F]{64}", c[0]): motif = "sha256 invalide"
+        elif not re.fullmatch(r"[\w.\-]{1,64}\.(exe|dll|sys|ocx|cpl)", c[1], re.I): motif = "nom de fichier invalide"
+        elif c[2].lower() not in SYS_EDITEURS: motif = "editeur non systeme"
+        elif c[3].lower() != "valid": motif = "signature non Valid"
+        else:
+            try: dt.date.fromisoformat(c[4]); motif = ""
+            except ValueError: motif = "date de verification invalide"
+        if motif:
+            SYS_REFUS.append(f"ligne {n} : {motif}"); continue
+        EXCLUS_SYS[c[0].lower()] = c[1].lower()
+    log(f"exceptions systeme : {len(EXCLUS_SYS)} retenue(s), {len(SYS_REFUS)} refusee(s)" + ("".join(f" ; {r}" for r in SYS_REFUS[:5])))
 def partage(h):
     if "." not in h or h in EXCLUS: return True   # valeurs ThreatFox invalides (« http », « none ») ou exclues
     if h in EXACT or h in POPULAIRES or (h.startswith("www.") and h[4:] in POPULAIRES): return True
@@ -289,6 +322,9 @@ def val(source, typ, malware, conf, ports="", first="", ref=""):
 def ajoute(tab, k, v, prio):
     k = k.strip().lower().rstrip(".")
     if not k or k in EXCLUS: return
+    if k in EXCLUS_SYS:
+        SYS_APPLIQUEES[k] = SYS_APPLIQUEES.get(k, 0) + 1
+        return
     if k not in tab or prio < tab[k][0]: tab[k] = (prio, v)
     elif prio == tab[k][0] and v.split("|")[4] != ";":
         # même source : on cumule les ports (";443;8787;")
@@ -385,6 +421,7 @@ def main():
     # Tranco ne sert qu'aux tables de domaines, alimentées par les flux à clé (ThreatFox, URLhaus)
     if cle(): charge_populaires()
     charge_exclusions()
+    charge_exclusions_systeme()
     src_feodo(); src_tor(); src_threatfox("--force-threatfox" in sys.argv); src_urlhaus(); src_mb("--amorcer-mb" in sys.argv)
     T, soar = construit()
     refus = [r for r in (ecrit(n, t) for n, t in T.items()) if r]
@@ -407,6 +444,8 @@ def main():
             except OSError as e:
                 log(f"option SOAR Feodo demandee mais publication impossible ({e}) : aucune action")
     tailles = {n: len(t) for n, t in T.items()}
+    if SYS_APPLIQUEES:
+        log("exceptions systeme appliquees : " + ", ".join(f"{EXCLUS_SYS[h]}={n}" for h, n in sorted(SYS_APPLIQUEES.items())))
     actives = [s for s in ETAT["sources"].values() if s["ok"] is not None]
     statut = "ok" if not ETAT["erreurs"] else ("erreur" if all(not s["ok"] for s in actives) else "degrade")
     resume = " ".join(f"{n}={c}" for n, c in tailles.items())
@@ -414,7 +453,8 @@ def main():
     m = {"version": "1.1", "host": socket.gethostname(), "short_message": f"OMNI v5 TI fetch {statut} : {resume}",
          "_event_source": "ti_fetch", "_ti_fetch_statut": statut, "_ti_fetch_duree_s": round(time.time() - t0, 1),
          "_ti_fetch_erreurs": "; ".join(ETAT["erreurs"])[:900] or "aucune", "_ti_soar_feodo_option": "active" if SOAR_FEODO else "desactivee",
-         "_ti_soar_feodo_n": len(soar), "level": 6 if statut == "ok" else 4}
+         "_ti_soar_feodo_n": len(soar), "_ti_excl_systeme_n": len(EXCLUS_SYS), "_ti_excl_systeme_refus": len(SYS_REFUS),
+         "_ti_excl_systeme_appliquees": len(SYS_APPLIQUEES), "level": 6 if statut == "ok" else 4}
     for n, c in tailles.items(): m["_ti_table_" + n.replace("-", "_")] = c
     for s, v in ETAT["sources"].items(): m["_ti_src_" + s] = v["n"]; m["_ti_src_" + s + "_ok"] = "desactivee" if v["ok"] is None else v["ok"]
     if SIMULER: print(json.dumps(m, ensure_ascii=False, indent=1))
