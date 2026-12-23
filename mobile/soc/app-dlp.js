@@ -139,7 +139,8 @@
     "DLP-034": ["Suppression après téléchargement massif", "Deletion after a mass download", "Un téléchargement massif est suivi d'une suppression de fichiers dans les 4 heures.", "A mass download is followed by file deletions within 4 hours."],
     "DLP-035": ["Partages en masse ou héritage de droits rompu", "Mass sharing or broken permission inheritance", "Beaucoup de partages, ou de ruptures d'héritage de droits, en une heure.", "Many shares, or permission inheritance breaks, within an hour."],
     "DLP-036": ["Accès accordé à un invité ou un compte externe", "Access granted to a guest or external account", "Un droit a été donné à un invité externe ou par un lien ouvert à tous.", "A right was given to an external guest or through a link open to anyone."],
-    "DLP-037": ["Changement dans un groupe donnant accès à des partages classés", "Change in a group granting access to classified shares", "Un membre a été ajouté à un groupe qui ouvre des partages classés.", "A member was added to a group that opens classified shares."]
+    "DLP-037": ["Changement dans un groupe donnant accès à des partages classés", "Change in a group granting access to classified shares", "Un membre a été ajouté à un groupe qui ouvre des partages classés.", "A member was added to a group that opens classified shares."],
+    "DLP-038": ["Collecte massive suivie d'une sortie", "Mass collection followed by an outbound transfer", "Une personne a rassemblé de nombreux fichiers puis en a fait sortir peu après (partage externe ou envoi vers un service en ligne).", "A person gathered many files and shortly afterwards sent data out (external share or upload to an online service)."]
   };
   function L(map, key) {
     var v = map[key];

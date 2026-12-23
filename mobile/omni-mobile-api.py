@@ -7532,7 +7532,8 @@ get_attack_matrix = cached_swr(90, 180)(get_attack_matrix)
 get_risk          = cached_swr(45, 120)(get_risk)
 get_health        = cached_swr(30, 600)(get_health)   # ~7 s sans cache : servie tout de suite, recalculée en fond
 get_geo_threats   = cached_swr(45, 120)(get_geo_threats)
-get_report        = cached()(get_report)
+# 23/12/2026 : get_report n'est enveloppe qu'une fois (cached(300), plus bas). Deux enveloppes partageaient la
+# meme cle : celle de l'interieur attendait CACHE_WAIT secondes celle de l'exterieur a chaque calcul a froid.
 get_timeseries    = cached(20)(get_timeseries)
 get_dlp_status    = cached(30)(get_dlp_status)
 get_dlp_overview  = cached(60)(get_dlp_overview)
