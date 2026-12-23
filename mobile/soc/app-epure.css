@@ -555,6 +555,8 @@ html:not([data-ui="classic"]) #emc.cs-case .cs-head .cs-head__btns{ flex: none; 
   html:not([data-ui="classic"]) .modules-toolbar button{ flex: 0 1 auto; white-space: nowrap; }
 }
 html:not([data-ui="classic"]) #emc .cgmem summary, html:not([data-ui="classic"]) #emc .cs-ev summary{ text-transform: none; letter-spacing: 0; }
+/* 23/12/2026 : la légende du globe se pose toujours sur la texture sombre : son texte reste clair, même en thème clair (contraste 1,6 mesuré) */
+html:not([data-ui="classic"]) .globe-legend{ color: #d5dbe6; }
 /* ---------- 99. Toujours actif (volontairement SANS le préfixe de l'affichage classique) ---------- */
 /* le bouton et le menu « compte » existent dans les deux affichages : c'est par eux qu'on bascule */
 #acctBtn { display: inline-flex; align-items: center; justify-content: center; }
