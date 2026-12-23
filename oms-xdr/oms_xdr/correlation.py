@@ -72,6 +72,8 @@ class Correlator:
         self.window = window_minutes
         self._sessions: dict[str, dict] = {}
         self.signal_windows: dict[str, dict] = {}
+        self.skipped: list[str] = []
+        self.sessions_failed = False
         self.rule_version = hashlib.sha256(rules_bytes).hexdigest()
 
     def _build_sessions(self) -> dict[str, dict]:
@@ -86,7 +88,11 @@ class Correlator:
             swin = int(cfg.get("window", self.window))
             u2h = self.gl.pairs(cfg.get("query", ""), cfg.get("stream", ""),
                                 cfg["user_field"], cfg["host_field"], swin)
-        except Exception:
+        except Exception as exc:
+            # Every `bridge: user_host` rule is off for this cycle: say so (log + xdr_health)
+            # instead of returning empty maps that look like "nobody logged on".
+            log.warning("Cartes de session user_host indisponibles: %s", exc)
+            self.sessions_failed = True
             return out
         h2u: dict[str, set[str]] = {}
         for u, hosts in u2h.items():
@@ -152,18 +158,33 @@ class Correlator:
         fired: dict[str, dict[str, int]] = {}
         self.signal_windows = {}
         failed: list[str] = []
+        # Signals whose stream alias is declared empty in the configuration: the source is
+        # switched off on purpose, so the signal is skipped (no query, no warning, no
+        # xdr_health event every cycle). An alias missing from the configuration, or any
+        # search error, still goes through the failure path below.
+        self.skipped = []
+        disabled = getattr(getattr(self, "gl", None), "stream_disabled", None)
         for sid in self.signals:
+            stream = self.signals[sid].get("stream", "")
+            if stream and callable(disabled) and disabled(stream):
+                log.debug("Signal %s ignoré : flux « %s » non configuré (source désactivée).", sid, stream)
+                fired[sid] = {}
+                self.skipped.append(sid)
+                continue
             try:
                 fired[sid] = self._eval_signal(sid)
             except Exception as exc:  # robustesse : un signal cassé ne bloque pas le reste
                 log.warning("Signal %s en échec: %s", sid, exc)
                 fired[sid] = {}
                 failed.append(sid)
-        if failed:  # ne pas masquer la dégradation : la rendre visible dans le SIEM
-            self._emit_health(failed)
 
         # cartes de session (1 requête) si au moins une règle utilise le pont cross-entité
+        self.sessions_failed = False
         self._sessions = self._build_sessions() if any(r.get("bridge") for r in self.rules.values()) else {}
+        if self.sessions_failed:
+            failed.append("sessions:user_host")
+        if failed:  # ne pas masquer la dégradation : la rendre visible dans le SIEM
+            self._emit_health(failed)
 
         incidents: list[Incident] = []
         for rid, rule in self.rules.items():

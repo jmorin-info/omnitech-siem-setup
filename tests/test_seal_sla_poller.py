@@ -187,3 +187,25 @@ def test_main_renvoie_1_si_etat_non_lisible(poller, tmp_path, monkeypatch):
     monkeypatch.setattr(poller, "load_state", boom)
     monkeypatch.setattr("sys.argv", ["seal_sla_poller.py"])
     assert poller.main() == 1
+
+
+def test_simulation_ne_met_pas_de_cote_un_etat_corrompu(poller, tmp_path, monkeypatch):
+    # audit 23/12/2026 : un passage sans --apply ne modifie rien, pas meme un etat corrompu
+    (tmp_path / "state.json").write_text("{pas du json", encoding="utf-8")
+    monkeypatch.setattr(poller.requests, "post", lambda *a, **k: _Resp({"aggregations": {"g": {"buckets": []}}}))
+    poller.run(_cfg(poller, tmp_path), apply=False)
+    assert (tmp_path / "state.json").read_text(encoding="utf-8") == "{pas du json"
+    assert not list(tmp_path.glob("state.json.corrupt-*"))
+    poller.run(_cfg(poller, tmp_path), apply=True)                # le passage reel, lui, le met de cote
+    assert len(list(tmp_path.glob("state.json.corrupt-*"))) == 1 and _lu(tmp_path) == {}
+
+
+def test_entree_d_etat_de_mauvaise_forme_ne_bloque_pas_le_passage(poller, tmp_path, monkeypatch):
+    # audit 23/12/2026 : une valeur qui n'est pas un objet faisait echouer chaque passage (prev.get)
+    _etat(tmp_path, {"bx-seal-omega:222": "2026-12-20T00:00:00+00:00"})
+    monkeypatch.setattr(poller.requests, "post",
+                        lambda *a, **k: _Resp({"aggregations": {"g": {"buckets": [_bucket(222)]}}}))
+    envoyes = []
+    monkeypatch.setattr(poller, "send_gelf", lambda cfg, p: envoyes.append(p) or True)
+    poller.run(_cfg(poller, tmp_path), apply=True)
+    assert len(envoyes) == 1 and _lu(tmp_path)["bx-seal-omega:222"]["escalation"] >= 1

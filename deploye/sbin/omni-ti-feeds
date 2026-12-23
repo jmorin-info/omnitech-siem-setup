@@ -30,7 +30,7 @@ def feodo():
     try:
         txt = fetch("https://feodotracker.abuse.ch/downloads/ipblocklist.csv")
     except Exception as e:
-        print("feodo KO:", e); return out
+        print("feodo KO:", e); return None
     for row in csv.reader(io.StringIO(txt)):
         if not row or row[0].startswith("#") or row[0] == "first_seen_utc":
             continue
@@ -54,9 +54,10 @@ def threatfox():
                      "Content-Type": "application/json"})
         data = json.load(urllib.request.urlopen(req, timeout=60))
     except Exception as e:
-        print("threatfox KO:", e); return out
+        print("threatfox KO:", e); return None
     if data.get("query_status") != "ok":
-        print("threatfox:", data.get("query_status")); return out
+        print("threatfox:", data.get("query_status"))
+        return out if data.get("query_status") == "no_result" else None    # « aucun resultat » n'est pas une panne
     for ioc in (data.get("data") or []):
         if ioc.get("ioc_type") == "ip:port":
             ip = str(ioc.get("ioc", "")).split(":")[0].strip()
@@ -135,9 +136,26 @@ def urlhaus():
         print(f"urlhaus: {skipped} domaine(s) d'infra partagee exclus (detection -> couche URL, pas DNS)")
     return out
 
+def read_csv(path):
+    """Contenu actuel d'un lookup {cle: valeur} (sans l'en-tete) ; vide s'il n'existe pas encore."""
+    try:
+        with open(path, newline="") as f:
+            return {r[0]: r[1] for r in list(csv.reader(f))[1:] if len(r) >= 2 and r[0]}
+    except OSError:
+        return {}
+
 def main():
-    c2 = feodo(); feodo_n = len(c2)
-    tfox = threatfox(); c2.update(tfox)   # ThreatFox augmente/complete Feodo
+    # 23/12/2026 (audit de code) : le CSV des IP C2 reunit deux sources. Si l'une est en panne (None) et que
+    # l'autre repond, il etait reecrit avec la seule source restante : les IOC de l'autre disparaissaient sans
+    # trace. Les entrees precedentes sont maintenant gardees tant qu'une source est en panne.
+    feo = feodo(); tfox = threatfox()
+    c2 = {}
+    if feo is None or tfox is None:
+        prev = read_csv(f"{LOOKUP}/ti-c2-ip.csv"); c2.update(prev)
+        print(f"IOC: source en panne ({'feodo' if feo is None else ''}{' ' if feo is None and tfox is None else ''}"
+              f"{'threatfox' if tfox is None else ''}) -> {len(prev)} entree(s) precedente(s) conservee(s)")
+    feo = feo or {}; tfox = tfox or {}; feodo_n = len(feo)
+    c2.update(feo); c2.update(tfox)       # ThreatFox augmente/complete Feodo
     dom = urlhaus()
     if c2:  write_csv(f"{LOOKUP}/ti-c2-ip.csv", ["ip", "malware"], sorted(c2.items()))
     if dom: write_csv(f"{LOOKUP}/ti-mal-domain.csv", ["domain", "source"], sorted(dom.items()))

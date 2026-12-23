@@ -112,7 +112,11 @@ os.makedirs(os.path.dirname(DECISIONS), exist_ok=True)
 with open(DECISIONS, "a") as f: f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "action": "ip_debloquee", "ip": ip, "par": os.environ.get("SUDO_USER", "root")}) + "\n")
 print(f"{ip} : {'debloquee' if etait else 'n etait pas bloquee'} (effet sur les FortiGate en 2 min max)")
 if len(a) >= 3 and a[1] == "--exclure":
-    motif = " ".join(a[2:]).replace("#", "")
-    with open(FIX, "a") as f: f.write(f"{ip}  # {motif} (ajout {time.strftime('%d/%m/%Y')} par {os.environ.get('SUDO_USER', 'root')})\n")
+    # 23/12/2026 (audit de code) : une seule ligne par exclusion, quoi que contiennent le motif ou SUDO_USER
+    # (un saut de ligne y ajoutait une ligne libre, donc une exclusion non controlee, a la liste fixe).
+    def une_ligne(s): return "".join(c for c in " ".join(str(s).replace("#", " ").split()) if c.isprintable())
+    motif = une_ligne(" ".join(a[2:]))
+    ip = str(ipaddress.ip_address(ip))
+    with open(FIX, "a") as f: f.write(f"{ip}  # {motif} (ajout {time.strftime('%d/%m/%Y')} par {une_ligne(os.environ.get('SUDO_USER', 'root'))[:80]})\n")
     gelf("ip_exclue_ajout", ip, motif)
     print(f"{ip} ajoutee a la liste d'exclusion fixe : {motif}")

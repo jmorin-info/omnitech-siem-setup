@@ -345,8 +345,17 @@ def revoke_session(tok: str) -> bool:
 _revoked_load()
 
 
+class AuthBackendUnavailable(Exception):
+    """Graylog n'a pas pu répondre à la vérification des identifiants (arrêt, délai dépassé, erreur 5xx)."""
+
+
 def graylog_login(user: str, pwd: str) -> bool:
-    """Valide les identifiants via la session Graylog (backend AD/LDAPS)."""
+    """Valide les identifiants via la session Graylog (backend AD/LDAPS).
+
+    False = identifiants refusés par Graylog. Une panne de Graylog n'est pas un refus (audit de code du
+    23/12/2026) : elle lève AuthBackendUnavailable, pour que la connexion réponde 503 sans compter un échec
+    dans le verrouillage par adresse (cinq essais pendant un redémarrage de Graylog verrouillaient l'adresse,
+    et un délai de lecture dépassé fermait la connexion sans aucune réponse)."""
     body = json.dumps({"username": user, "password": pwd, "host": ""}).encode()
     req = urllib.request.Request(f"{GL_URL}/system/sessions", data=body,
                                  headers={"Content-Type": "application/json",
@@ -355,10 +364,12 @@ def graylog_login(user: str, pwd: str) -> bool:
     try:
         with urllib.request.urlopen(req, timeout=15, context=_ssl_ctx) as r:
             return r.status in (200, 201)
-    except urllib.error.HTTPError:
+    except urllib.error.HTTPError as exc:
+        if exc.code >= 500:
+            raise AuthBackendUnavailable(f"HTTP {exc.code}") from None
         return False
-    except urllib.error.URLError:
-        return False
+    except (OSError, http.client.HTTPException) as exc:      # URLError, délai dépassé, connexion coupée
+        raise AuthBackendUnavailable(type(exc).__name__) from None
 
 
 def _read_state_json(path, kind, default):
@@ -1916,7 +1927,16 @@ _SEARCH_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _SEARCH_LEADING_WILDCARD = re.compile(r'(?:^|[\s(:+!-])[*?]')
 
 
+def _json_for_script(obj):
+    """JSON sûr à écrire dans un bloc <script> : ni balise ni séparateur de ligne JavaScript en clair."""
+    out = json.dumps(obj)
+    for ch in ("<", ">", "&", "\u2028", "\u2029"):
+        out = out.replace(ch, "\\u%04x" % ord(ch))
+    return out
+
+
 def _search_rate_ok(user):
+    user = str(user or "").strip().lower()       # un seul compteur par compte, quelle que soit la casse saisie
     now = time.time()
     with _ADMIN_LOCK:
         hist = [t for t in _SEARCH_RATE.get(user or "", []) if now - t < 60]
@@ -5687,6 +5707,7 @@ _ERR_MESSAGES = {
     "forbidden": "Accès refusé.",
     "auth": "Session absente ou expirée : reconnectez-vous.",
     "rate_limited": "Trop de tentatives : patientez quelques minutes avant de réessayer.",
+    "auth_unavailable": "Vérification des identifiants momentanément indisponible : réessayez dans un instant.",
     "search_unavailable": "Les données de recherche sont indisponibles. Réessayer après vérification du service.",
     "requete invalide": "Requête invalide : vérifiez la saisie.",
     "ip requise": "Une adresse IP est requise.",
@@ -6112,6 +6133,7 @@ def _dlp_check_subject(subject):
         raise DlpError(400, "bad_subject", "Caractères non pris en charge dans la recherche : retirez " + shown + "." if shown
                        else "Caractères de contrôle non pris en charge dans la recherche.")
 def _dlp_rate_ok(user):
+    user = str(user or "").strip().lower()       # un seul compteur par compte, quelle que soit la casse saisie
     now = time.time()
     with _ADMIN_LOCK:
         hist = [t for t in _DLP_RATE.get(user, []) if now - t < 300]
@@ -6669,7 +6691,9 @@ class H(BaseHTTPRequestHandler):
                 return self._html_page("Lien invalide ou expiré",
                     '<p style="color:#495057">Ce lien n\'est plus valide (expiré ou altéré). Ouvrez la console SOC pour agir.</p>', 403)
             who = _eh.escape(ent.split("=", 1)[-1]); t_h = _eh.escape(tag or "(toutes)")
-            payload = json.dumps({"a": a, "e": ent, "tag": tag, "exp": exp, "sig": sig})
+            # Ce JSON est écrit dans un <script> : l'entité signée vient des journaux (un nom de compte choisi
+            # par un attaquant, par exemple), donc « </script> » ne doit pas pouvoir fermer le bloc.
+            payload = _json_for_script({"a": a, "e": ent, "tag": tag, "exp": exp, "sig": sig})
             if a == "block":
                 title = "Bloquer une IP au pare-feu"
                 question = (f'<p style="color:#343a40;line-height:1.5">Bloquer l\'IP <b>{who}</b> au pare-feu '
@@ -7201,7 +7225,12 @@ class H(BaseHTTPRequestHandler):
             ip = self.headers.get("X-Real-IP") or self.client_address[0]
             if login_locked(ip):
                 return self._json({"ok": False, "error": "rate_limited"}, 429)
-            if graylog_login(str(b.get("username", "")), str(b.get("password", ""))):
+            try:
+                accepted = graylog_login(str(b.get("username", "")), str(b.get("password", "")))
+            except AuthBackendUnavailable as exc:
+                print(f"login: vérification des identifiants indisponible ({exc})", file=sys.stderr)
+                return self._json({"ok": False, "error": "auth_unavailable"}, 503)
+            if accepted:
                 LOGIN_FAILS.pop(ip, None)
                 tok = sign_session(str(b.get("username")))
                 ck = f"oms_session={tok}; Path=/m; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_TTL}"
@@ -7287,7 +7316,8 @@ class H(BaseHTTPRequestHandler):
             # webhook Graylog (localhost) : secret partagé (query ?secret=, body ou header)
             import urllib.parse as _up
             qsec = _up.parse_qs(self.path.split("?", 1)[1]).get("secret", [""])[0] if "?" in self.path else ""
-            if PUSH_SECRET not in (qsec, b.get("secret"), self.headers.get("X-Push-Secret")):
+            given = (qsec, b.get("secret"), self.headers.get("X-Push-Secret"))
+            if not any(isinstance(g, str) and hmac.compare_digest(g.encode(), PUSH_SECRET.encode()) for g in given):
                 return self._json({"error": "forbidden"}, 403)
             # accepte un payload {title,body} OU le format de notification Graylog
             title = b.get("title") or b.get("event_definition_title") or "Alerte SIEM critique"

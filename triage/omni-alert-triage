@@ -504,9 +504,28 @@ def tiers():
     except Exception: pass
     return _valid_patterns(crit), _valid_patterns(noise)
 
+def _read_json_state(path, kind, empty):
+    """23/12/2026 (audit de code) : un fichier absent est un premier demarrage ; un fichier present mais
+    illisible (JSON invalide, mauvais type) n'est plus lu comme vide puis ecrase sans trace : il est garde a
+    cote sous <nom>.corrupt-<heure UTC> et signale (journal du service + evenement SIEM)."""
+    try:
+        with open(path) as f: d = json.load(f)
+        if isinstance(d, kind): return d
+        why = "type inattendu"
+    except FileNotFoundError: return empty()
+    except ValueError as ex: why = f"JSON invalide ({str(ex)[:80]})"
+    except OSError as ex:
+        print(f"[etat] {path} illisible ({ex!r}) : etat vide pour cette alerte", file=sys.stderr, flush=True)
+        return empty()
+    kept = path + ".corrupt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    try: os.replace(path, kept)
+    except OSError: kept = "(copie impossible)"
+    print(f"[etat] {path} illisible ({why}) : copie gardee dans {kept}, reprise a vide", file=sys.stderr, flush=True)
+    try: gelf("erreur", "etat du triage illisible", "-", 0, [], f"{os.path.basename(path)} : {why} ; copie {os.path.basename(kept)}")
+    except Exception: pass
+    return empty()
 def load():
-    try: return json.load(open(STATE))
-    except Exception: return {}
+    return _read_json_state(STATE, dict, dict)
 def save(d):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"; json.dump(d, open(tmp, "w")); os.replace(tmp, STATE)
@@ -1554,8 +1573,7 @@ def bump(d, decision):
 # JAMAIS appliquee a un CRITICAL, et chaque suppression est tracee (GELF fp_drop).
 FP_FILE = "/var/lib/omni-alert-triage/fp.json"
 def load_fp():
-    try: return json.load(open(FP_FILE))
-    except Exception: return []
+    return _read_json_state(FP_FILE, list, list)
 def save_fp(lst):
     os.makedirs(os.path.dirname(FP_FILE), exist_ok=True)
     tmp = FP_FILE + ".tmp"; json.dump(lst, open(tmp, "w")); os.replace(tmp, FP_FILE)
@@ -2240,6 +2258,20 @@ class _AsyncHandler(Handler):
             return Handler.do_DELETE(self)
 def _noop(*a, **k):
     return None
+def _worker_failed(body, ex):
+    """23/12/2026 (audit de code) : l'alerte a deja recu « queued » ; si son traitement echoue, elle ne doit pas
+    disparaitre avec une seule ligne sur stderr. Trace dans le SIEM (decision « erreur ») et dans les compteurs."""
+    try:
+        try: p = json.loads(body)
+        except Exception: p = {}
+        p = p if isinstance(p, dict) else {}
+        ev = p.get("event") if isinstance(p.get("event"), dict) else {}
+        title = str(p.get("event_definition_title") or ev.get("message") or p.get("title") or "(titre inconnu)")[:200]
+        gelf("erreur", title, "-", 0, [], f"traitement de l'alerte en echec : {type(ex).__name__}: {str(ex)[:200]}")
+        with _STATE_LOCK:
+            d = load(); bump(d, "erreur"); save(d)
+    except Exception as ex2:
+        print(f"[async] trace de l'echec impossible : {ex2!r}", file=sys.stderr, flush=True)
 def _worker():
     while True:
         path, headers, body, addr = _Q.get()
@@ -2256,6 +2288,7 @@ def _worker():
             print(f"[async] traite en {time.time()-t0:.1f}s, reste {_Q.qsize()} : {out}", flush=True)
         except Exception as ex:
             print(f"[async] ERREUR apres {time.time()-t0:.1f}s : {ex!r}", file=sys.stderr, flush=True)
+            _worker_failed(body, ex)
         finally:
             _Q.task_done()
 def _start_worker():

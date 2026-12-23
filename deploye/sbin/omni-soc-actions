@@ -7,7 +7,7 @@
 #   Chaque demande est revalidee ici (IP publique, motif propre) et journalisee (GELF + fichier).
 # OMNITECH 11/11/2026
 # =============================================================================
-import glob, ipaddress, json, os, subprocess, time, urllib.request
+import glob, ipaddress, json, os, re, subprocess, time, urllib.request
 
 BASE = "/var/lib/omni-mobile/soc-requests"
 PEND, DONE = os.path.join(BASE, "pending"), os.path.join(BASE, "done")
@@ -36,15 +36,35 @@ def recentes():
             n += 1
     return n
 
+# 23/12/2026 (audit de code) : ce robot tourne avec tous les droits et lit/ecrit dans un dossier ou le
+# service de la console peut ecrire. Il ne suit donc aucun lien symbolique (dossiers, demande, resultat) et ne
+# recopie le nom du demandeur vers l'outil de deblocage qu'apres l'avoir reduit a des caracteres surs : un saut de
+# ligne dans ce nom ajoutait une ligne libre (par exemple 0.0.0.0/0) a la liste d'exclusion fixe du SOAR.
+_NOM_SUR = re.compile(r"[^A-Za-z0-9._@\\-]")
+
+def ecrire_resultat(nom, donnees):
+    tmp = os.path.join(DONE, "." + nom)
+    try: os.unlink(tmp)
+    except FileNotFoundError: pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as f:
+        json.dump(donnees, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(DONE, nom))
+
 def main():
     os.makedirs(PEND, exist_ok=True); os.makedirs(DONE, exist_ok=True)
+    for d in (BASE, PEND, DONE):
+        if os.path.islink(d):
+            raise SystemExit(f"omni-soc-actions: {d} est un lien symbolique, rien n'est traite")
     for p in sorted(glob.glob(os.path.join(PEND, "*.json")))[:20]:
         try:
-            r = json.load(open(p))
+            if os.path.islink(p): raise ValueError("lien symbolique")
+            with open(p) as f: r = json.load(f)
+            if not isinstance(r, dict): raise ValueError("objet JSON attendu")
         except Exception:
             os.replace(p, os.path.join(DONE, os.path.basename(p) + ".illisible")); continue
         r.setdefault("action", "debloquer")
-        ip = str(r.get("ip", "")); user = str(r.get("user", ""))[:64]
+        ip = str(r.get("ip", "")); user = _NOM_SUR.sub("", str(r.get("user", "")))[:64]
         motif = " ".join(str(r.get("motif", "")).replace("#", " ").split())[:80]
         err = None
         try:
@@ -70,9 +90,7 @@ def main():
             except Exception as ex:
                 r.update(status="echec", resultat=type(ex).__name__)
         journal(r)
-        tmp = os.path.join(DONE, "." + os.path.basename(p))
-        json.dump(r, open(tmp, "w"), ensure_ascii=False)
-        os.replace(tmp, os.path.join(DONE, os.path.basename(p)))
+        ecrire_resultat(os.path.basename(p), r)
         os.remove(p)
     # retention : 60 jours de demandes traitees
     lim = time.time() - 60 * 86400

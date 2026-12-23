@@ -142,12 +142,23 @@ def atomic_write_text(path, text, ref=None):
 
 
 def own(path):
-    """Les fichiers créés dans le répertoire partagé appartiennent au compte du backend."""
+    """Les fichiers créés dans le répertoire partagé appartiennent au compte du backend.
+    Jamais à travers un lien symbolique (audit de code du 23/12/2026) : le backend peut écrire dans ce
+    répertoire, et un lien posé à la place d'un fichier attendu faisait changer le propriétaire de sa cible."""
     try:
         st = os.stat(ADMIN_DIR)
-        os.chown(path, st.st_uid, st.st_gid)
+        os.chown(path, st.st_uid, st.st_gid, follow_symlinks=False)
     except OSError:
         pass
+
+
+def open_new(path, mode=0o644):
+    """Crée `path` pour écriture sans jamais suivre un lien symbolique ni réutiliser un fichier existant."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), "w", encoding="utf-8")
 
 
 def backup(path):
@@ -237,7 +248,10 @@ def exclusion_add(value, motif, actor):
     clean = " ".join(motif.replace("#", " ").split())[:120]
     if text and not text.endswith("\n"):
         text += "\n"
-    text += f"{value}  # {clean} (ajout {time.strftime('%d/%m/%Y')} par soc:{actor})\n"
+    # une seule ligne par exclusion : le nom de l'approbateur vient du fichier de demande, écrit par le backend
+    who = "".join(c for c in " ".join(str(actor).replace("#", " ").split()) if c.isprintable())[:64]
+    clean = "".join(c for c in clean if c.isprintable())
+    text += f"{value}  # {clean} (ajout {time.strftime('%d/%m/%Y')} par soc:{who})\n"
     bk = backup(SOAR_FIX)
     atomic_write_text(SOAR_FIX, text)
     return bk
@@ -268,7 +282,7 @@ def audit(actor, action, target, result, rid, before=None, after=None, motif="")
     entry = {"ts": now_iso(), "actor": str(actor)[:64], "role": "executeur", "ip": "", "event": "execution_privilegiee",
              "action": action, "target": str(target)[:200], "motif": str(motif)[:300], "before": before,
              "after": after, "result": str(result)[:500], "request_id": rid}
-    fd = os.open(AUDIT, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o640)
+    fd = os.open(AUDIT, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o640)
     with os.fdopen(fd, "rb+") as fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         try:
@@ -402,9 +416,12 @@ def main():
     for d in (os.path.join(ADMIN_DIR, "exec"), PEND, DONE):
         os.makedirs(d, exist_ok=True)
         own(d)
+    for d in (ADMIN_DIR, os.path.join(ADMIN_DIR, "exec"), PEND, DONE, REQS):
+        if os.path.islink(d):
+            sys.exit(f"omni-soc-admin-exec : {d} est un lien symbolique, rien n'est traité")
     for path in sorted(glob.glob(os.path.join(PEND, "*.json")))[:20]:
         base = os.path.basename(path)
-        job = load_json(path)
+        job = None if os.path.islink(path) else load_json(path)
         res = {"id": base[:-5], "kind": "", "t_traitement": now_iso()}
         if not isinstance(job, dict):
             res.update(status="refusee", resultat="fichier illisible")
@@ -427,7 +444,7 @@ def main():
         except Exception as ex:
             print(f"audit impossible : {ex}", file=sys.stderr)
         tmp = os.path.join(DONE, "." + base + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open_new(tmp) as f:
             json.dump(res, f, ensure_ascii=False)
         own(tmp)
         out_name = base
@@ -442,9 +459,10 @@ def main():
         if os.path.getmtime(p) < lim:
             os.remove(p)
     hb = os.path.join(ADMIN_DIR, "exec", "executor-heartbeat")
-    with open(hb, "w") as f:
+    with open_new(hb + ".tmp") as f:
         f.write(now_iso() + "\n")
-    own(hb)
+    own(hb + ".tmp")
+    os.replace(hb + ".tmp", hb)
 
 
 if __name__ == "__main__":
