@@ -260,14 +260,19 @@
     var srcs = (a.par_source || []).filter(function (x) { return !rawId(x.titre); });
     var lost = (a.par_source || []).filter(function (x) { return rawId(x.titre); });
     var unresolved = lost.length > 0;
+    /* 23/12/2026 : une alerte peut porter plusieurs flux ; la somme des lignes « flux » dépasse donc le total. La ligne « non identifiés »
+     * affiche les alertes DISTINCTES (calculées par l'API) quand elle les fournit, jamais la somme des flux. */
+    var fsn = a.flux_sans_nom && !isNull(a.flux_sans_nom.alertes_distinctes) ? a.flux_sans_nom : null;
     if (unresolved) {
-      var lostN = lost.reduce(function (s, x) { return s + (Number(x.alertes) || 0); }, 0);
-      srcs.push({ titre: T("Flux non identifiés (", "Unidentified streams (") + lost.length + ")", alertes: lostN, part: null, lost: true });   // pas de part : une alerte peut porter plusieurs flux, la somme dépasserait 100 %
+      var lostN = fsn ? Number(fsn.alertes_distinctes) : lost.reduce(function (s, x) { return s + (Number(x.alertes) || 0); }, 0);
+      srcs.push({ titre: T("Flux non identifiés (", "Unidentified streams (") + lost.length + (fsn ? T(" flux ; alertes distinctes)", " streams; distinct alerts)") : ")"),
+        alertes: lostN, part: fsn ? fsn.part : null, lost: !fsn });
     }
-    var c2 = card(T("Alertes par source", "Alerts by source"), perLabel, T("Flux Graylog d'origine de l'alerte.", "Graylog stream the alert comes from."));
+    var c2 = card(T("Alertes par source", "Alerts by source"), perLabel, T("Flux Graylog d'origine de l'alerte. Une alerte peut porter plusieurs flux : elle est comptée dans chacun, la somme des lignes peut dépasser le total.", "Graylog stream the alert comes from. An alert can carry several streams and is counted in each, so the sum of the rows can exceed the total."));
     c2.appendChild(table([T("Source", "Source"), T("Alertes", "Alerts"), T("Part", "Share")], srcs.slice(0, 12).map(function (x) { return [x.titre, num(x.alertes), x.lost ? "–" : pct(x.part)]; }), 1,
-      (srcs.length > 12 ? T("12 premières sources sur ", "Top 12 sources of ") + srcs.length : "") +
-      (unresolved ? (srcs.length > 12 ? " · " : "") + T("Les noms de " + lost.length + " flux n'ont pas pu être lus : l'API Graylog n'a pas répondu et aucun nom n'était en mémoire. Ils sont regroupés ici ; un flux peut porter plusieurs alertes, la somme peut dépasser le total.", "The names of " + lost.length + " streams could not be read: the Graylog API did not answer and no name was cached. They are grouped here; an alert can carry several streams, so the sum can exceed the total.") : "")));
+      (srcs.length > 12 ? T("12 premières sources sur ", "Top 12 sources of ") + srcs.length : "")));
+    if (unresolved) c2.appendChild(para(T("Les noms de " + lost.length + " flux n'ont pas pu être lus (l'API Graylog n'a pas répondu et aucun nom n'était en mémoire). Ils sont regroupés sur une ligne qui compte chaque alerte une seule fois" + (fsn ? "." : " ; la somme n'est pas disponible ici et peut dépasser le total."),
+      "The names of " + lost.length + " streams could not be read (the Graylog API did not answer and no name was cached). They are grouped on one row that counts each alert once" + (fsn ? "." : "; no distinct count is available here and the sum can exceed the total."))));
     g1.appendChild(c2);
     root.appendChild(g1);
 

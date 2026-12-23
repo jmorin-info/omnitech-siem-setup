@@ -223,3 +223,18 @@ html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-pill:is(.ui-pil
   html:not([data-ui="classic"]) #kpiRoot .kpi-heads .ui-stat { padding: 0; border-left: 0 !important; }
   html:not([data-ui="classic"]) #kpiRoot .ui-grid--wide > * { flex-basis: 100%; }
 }html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-note .ui-pill { white-space: normal; max-width: 100%; }
+
+/* 23/12/2026 : Indicateurs en grammaire commune. Plus de cadre autour des tableaux (lignes fines seulement), libellés des deux bornes du MTTD visibles. */
+html:not([data-ui="classic"]) #kpiRoot .ui-tablewrap { border: 0; border-radius: 0; background: transparent; overflow: visible; max-height: none; }
+html:not([data-ui="classic"]) #kpiRoot .ui-table td.ui-cell-num, html:not([data-ui="classic"]) #kpiRoot .ui-table th.ui-cell-num { text-align: right; font-variant-numeric: tabular-nums; }
+html:not([data-ui="classic"]) #kpiRoot .ui-table tbody tr:last-child td { border-bottom: var(--hairline); }
+html:not([data-ui="classic"]) #kpiRoot .ui-grid--wide { align-items: start; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .kpi-range__cell .ui-stat__sub { display: block; font-size: var(--fs-xs); font-weight: 500; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-heads .kpi-range { flex-wrap: nowrap; }
+html:not([data-ui="classic"]) #kpiRoot .kpi-card .ui-card__title { min-height: 28px; align-items: center; }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary { flex-wrap: wrap; row-gap: 2px; }
+  html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary > span:first-child { flex: 1 1 70%; min-width: 0; }
+  html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary .kpi-more__tag { order: 3; flex: 1 0 100%; }
+  html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary::after { order: 2; }
+}
