@@ -93,7 +93,7 @@ def test_manifeste_classe_identique_different_absents(plateforme):
     ctx, rapport = lancer(depot, racine, faux)
     suivis = occ.controle_manifeste(ctx, rapport)
     stats = rapport.stats["manifeste"]
-    assert stats == {"identiques": 2, "differents": 1, "absents_prod": 1, "absents_depot": 1, "entrees": 5}
+    assert stats == {"identiques": 2, "differents": 1, "site": 0, "absents_prod": 1, "absents_depot": 1, "entrees": 5}
     diff = [e for e in rapport.ecarts if e.objet == "/usr/local/sbin/omni-b"][0]
     assert "production plus récente" in diff.constat and diff.gravite == "elevee"
     assert any(e.objet == "/usr/local/sbin/omni-c" and "absent du dépôt" in e.constat for e in rapport.ecarts)
@@ -249,3 +249,16 @@ def test_lire_env_developpe_les_variables(tmp_path):
     env = occ.lire_env(f)
     assert env["URL"] == "https://siem.example.org:9000" and env["LIT"] == "${H}"
     assert occ.lire_env(f, {"URL"}) == {"URL": "https://siem.example.org:9000"}
+
+
+def test_fichier_de_site_different_n_est_pas_un_ecart_eleve(plateforme):
+    depot, racine = plateforme
+    ecrire(depot / "deploye/etc/oms-snap-siem.conf", "GARDER=3\n")
+    ecrire(racine / "etc/oms-snap-siem.conf", "GARDER=5\n")
+    with open(depot / "manifeste-deploye.txt", "a", encoding="utf-8") as f:
+        f.write("/etc/oms-snap-siem.conf\tdeploye/etc/oms-snap-siem.conf\n")
+    ctx, rapport = lancer(depot, racine, FauxSysteme(git={(str(depot), "log"): "1000\n"}))
+    occ.controle_manifeste(ctx, rapport)
+    assert rapport.stats["manifeste"]["site"] == 1 and rapport.stats["manifeste"]["differents"] == 1
+    ecart = [e for e in rapport.ecarts if e.objet == "/etc/oms-snap-siem.conf"]
+    assert len(ecart) == 1 and ecart[0].gravite == "info" and "fichier de site" in ecart[0].constat

@@ -570,7 +570,10 @@ As a last resort, follow the full restore in [Backup and restore](backup-and-res
 - **Tuned `/etc` files.** `/etc/oms-snap-siem.conf` and `/etc/nginx/conf.d/omni-ratelimit.conf` belong to the site:
   `omni-deploy` installs them when they are absent and never replaces them afterwards. The plan lists them as
   `conservé (site)` with a warning when they differ from the repository; compare them and carry a new default over by
-  hand. The `etc` component still replaces `/etc/default/omni-v5-ti-fetch`: check the plan diff before applying it.
+  hand. When the kept rate-limit file does not declare an nginx zone that blocks of the repository use, the plan names
+  the zone and prints the line to add; the file is still left alone. `omni-update.py status` and
+  `omni-coherence-check.py` list these two files as site files, not as drift. The `etc` component still replaces
+  `/etc/default/omni-v5-ti-fetch`: check the plan diff before applying it.
 - **Site edits inside the checkout.** `oms-xdr/config.yaml` is read from the checkout; editing it makes the tree dirty
   and blocks updates.
 - **New units stay disabled** after a deploy.

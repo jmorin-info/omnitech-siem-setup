@@ -103,6 +103,11 @@ def sha256(chemin: Path) -> str:
     return h.hexdigest()
 
 
+# Même liste que omni_deploy.engine.SITE_OWNED (un test les tient égales) : fichiers réglés par chaque site,
+# posés s'ils sont absents et jamais remplacés ; leur différence avec le dépôt est attendue.
+FICHIERS_DE_SITE = ("/etc/oms-snap-siem.conf", "/etc/nginx/conf.d/omni-ratelimit.conf")
+
+
 def lire_manifeste(chemin: Path) -> list[tuple[str, str]]:
     entrees = []
     for ligne in chemin.read_text(encoding="utf-8").splitlines():
@@ -129,7 +134,7 @@ def controle_manifeste(ctx: Contexte, rapport: Rapport) -> set[str]:
         rapport.ajouter("manifeste", "elevee", str(man), "manifeste absent", correctif="./generer-manifeste.sh")
         return set()
     entrees = lire_manifeste(man)
-    n = {"identiques": 0, "differents": 0, "absents_prod": 0, "absents_depot": 0}
+    n = {"identiques": 0, "differents": 0, "site": 0, "absents_prod": 0, "absents_depot": 0}
     for prod, rel in entrees:
         p, d = ctx.prod(prod), ctx.depot / rel
         if not p.is_file():
@@ -144,6 +149,11 @@ def controle_manifeste(ctx: Contexte, rapport: Rapport) -> set[str]:
             continue
         if sha256(p) == sha256(d):
             n["identiques"] += 1
+            continue
+        if prod in FICHIERS_DE_SITE:
+            n["site"] += 1
+            rapport.ajouter("manifeste", "info", prod, f"fichier de site différent de {rel} : réglage du site, conservé par le déploiement",
+                            preuve=f"diff {prod} {rel}", correctif="aucun ; reporter à la main une nouveauté du dépôt si elle est utile au site")
             continue
         n["differents"] += 1
         t_prod, t_depot = p.stat().st_mtime, date_commit(ctx, rel)

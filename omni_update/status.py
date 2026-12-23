@@ -270,6 +270,11 @@ def _sha(system, path):
     return hashlib.sha256(data).hexdigest() if data is not None else None
 
 
+# Same list as omni_deploy.engine.SITE_OWNED (a test keeps them equal): files each site tunes, installed when
+# absent and never replaced, so a difference with the repository is expected and is not drift.
+SITE_OWNED = ("/etc/oms-snap-siem.conf", "/etc/nginx/conf.d/omni-ratelimit.conf")
+
+
 def collect_content(system, source, graylog=None):
     items = []
     catalog = json_or_none(system.read(Path(source) / "integrations/catalog.json")) or {}
@@ -298,7 +303,7 @@ def collect_content(system, source, graylog=None):
     if manifest_text is None:
         items.append(item("code déployé (manifeste)", "inconnu", "manifeste-deploye.txt absent"))
     else:
-        identical, different, absent = 0, [], []
+        identical, different, absent, site = 0, [], [], []
         for line in manifest_text.splitlines():
             if not line.strip() or line.startswith("#") or "\t" not in line:
                 continue
@@ -308,14 +313,18 @@ def collect_content(system, source, graylog=None):
                 continue
             if _sha(system, deployed) == _sha(system, Path(source) / repository.strip()):
                 identical += 1
+            elif deployed.strip() in SITE_OWNED:
+                site.append(deployed.strip())
             else:
                 different.append(repository.strip())
         status = "attention" if different else "ok"
         detail = f"{identical} identique(s), {len(different)} différent(s), {len(absent)} absent(s) en service"
+        if site:
+            detail += f", {len(site)} fichier(s) de site conservé(s)"
         if different:
             detail += " : " + ", ".join(different[:8]) + (" ..." if len(different) > 8 else "")
             detail += " (comparer avec ./synchro-manifeste.sh avant toute publication)"
-        items.append(item("code déployé (manifeste)", status, detail, identical=identical, different=different, absent=absent))
+        items.append(item("code déployé (manifeste)", status, detail, identical=identical, different=different, absent=absent, site=site))
     items.extend(threat_intel_feeds(system))
     return layer("content", items, f"{len(modules)} module(s) au catalogue")
 
