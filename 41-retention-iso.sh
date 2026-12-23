@@ -62,6 +62,14 @@ set_retention() {
   CUR="$(api_get "/system/indices/index_sets/${ID}")"
   local NOW; NOW="$(echo "${CUR}" | jq -r '.retention_strategy.max_number_of_indices')"
   if [[ "${NOW}" == "${DAYS}" ]]; then skip "${PREFIX} deja a ${DAYS} index (jours)"; return 0; fi
+  # La retention en place appartient au site (disque, rotation mensuelle de certains index sets...). La baisser
+  # supprime des index au prochain passage de la retention, sans retour possible ; la monter peut remplir le
+  # disque. Ce script ne la change donc plus que sur demande explicite ; le plan se lit avec
+  # ./83-retention-consolidee.sh (lecture seule par defaut).
+  if [[ "${RETENTION_ISO_FORCE:-0}" != "1" ]]; then
+    warn "${PREFIX} : retention en place ${NOW} index, valeur de ce script ${DAYS} -> NON modifiee (reglage du site ; plan : ./83-retention-consolidee.sh ; forcer : RETENTION_ISO_FORCE=1)"
+    return 0
+  fi
   echo "${CUR}" | jq --argjson d "${DAYS}" '.retention_strategy.max_number_of_indices = $d' \
     | api_put "/system/indices/index_sets/${ID}" >/dev/null \
     && ok "${PREFIX} -> retention ${DAYS} jours (etait ${NOW})" || warn "${PREFIX} : maj retention KO"
@@ -75,8 +83,17 @@ set_retention "omni-fortigate"  90
 
 # --- 3. Politique de retention documentee (preuve ISO 27001 A.8.15) ----------
 echo "==> [3/3] Generation de la politique de retention (preuve d'audit)"
-mkdir -p docs
-cat > docs/security-model.md <<'EOF'
+# Jamais dans le depot : docs/security-model.md est un fichier suivi (un depot modifie bloque les mises a jour),
+# et ce texte decrit les durees de ce script, appliquees seulement avec RETENTION_ISO_FORCE=1.
+POLITIQUE="${RETENTION_POLICY_OUT:-/var/lib/omni-siem/retention-policy.md}"
+if [[ "${RETENTION_ISO_FORCE:-0}" != "1" ]]; then
+  skip "politique non generee (durees de ce script non appliquees ; RETENTION_ISO_FORCE=1 pour les appliquer et l'ecrire dans ${POLITIQUE})"
+  echo
+  echo "=== 41-retention-iso.sh termine (reduction de volume ; retention laissee au reglage du site). ==="
+  exit 0
+fi
+mkdir -p "$(dirname "${POLITIQUE}")"
+cat > "${POLITIQUE}" <<'EOF'
 # Politique de rétention des journaux - OMNITECH Security (SIEM Graylog)
 
 Référence ISO/IEC 27001:2022 — A.8.15 (Journalisation), A.8.16 (Surveillance),
@@ -119,7 +136,7 @@ DCSync) et **4688** (traçabilité de création de processus).
 
 _Document généré par 41-retention-iso.sh — à valider et dater par le RSSI._
 EOF
-ok "politique ecrite -> docs/security-model.md"
+ok "politique ecrite -> ${POLITIQUE}"
 
 echo
 echo "=== 41-retention-iso.sh termine. Projection ~5,1 To (dossier securite 12 mois). ==="
