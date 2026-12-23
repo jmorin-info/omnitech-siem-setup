@@ -505,6 +505,15 @@ class Deployer:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_atomic(directory / "journal.json", (json.dumps(journal, indent=2, ensure_ascii=False) + "\n").encode(), 0o600)
 
+    def _save_best_effort(self, journal):
+        """Journal write on the failure path: False instead of an exception when it cannot be written."""
+        try:
+            self.save(journal)
+            return True
+        except OSError as exc:
+            self.emit("journal de la transaction non écrit : " + type(exc).__name__)
+            return False
+
     def load(self, transaction):
         path = self.tx_dir(transaction) / "journal.json"
         if not path.is_file() or path.is_symlink():
@@ -537,15 +546,18 @@ class Deployer:
             except BaseException as exc:
                 journal["status"] = "echec"
                 journal["error"] = str(exc) if isinstance(exc, DeployError) else type(exc).__name__
-                self.save(journal)
+                # The journal may be unwritable for the very reason of the failure (state volume full):
+                # the files already replaced are restored anyway.
+                self._save_best_effort(journal)
                 self.emit("échec : retour arrière automatique de la transaction " + journal["id"])
                 problems = self._restore(journal, force=True)
                 journal["status"] = "annulee_automatiquement" if not problems else "annulation_incomplete"
                 journal["rollback_problems"] = problems
                 journal["finished_at"] = now()
-                self.save(journal)
+                recorded = self._save_best_effort(journal)
                 raise DeployError(f"déploiement annulé ({journal['error']}) ; transaction {journal['id']} : "
-                                  + ("état antérieur restauré" if not problems else "restauration incomplète, voir le journal")) from None
+                                  + ("état antérieur restauré" if not problems else "restauration incomplète, voir le journal")
+                                  + ("" if recorded else " ; journal de la transaction non mis à jour (écriture impossible)")) from None
             journal["status"] = "appliquee"
             journal["finished_at"] = now()
             self.save(journal)
@@ -648,7 +660,10 @@ class Deployer:
             self._must(["systemctl", "restart", unit], done)
             if self.system and not self._settled_active(unit):
                 raise DeployError("service inactif après redémarrage : " + unit)
-        self.save(journal)
+        if rollback:
+            self._save_best_effort(journal)  # the restore is done; an unwritable journal is reported by the caller
+        else:
+            self.save(journal)
 
     def _settled_active(self, unit):
         """Actif immédiatement puis encore après un délai (un service qui plante au démarrage
@@ -787,10 +802,12 @@ def exec_paths(unit_text):
 
 def write_atomic(path: Path, data: bytes, mode: int, owner=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".omni-deploy-", delete=False) as handle:
-        handle.write(data)
-        temporary = Path(handle.name)
+    handle = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".omni-deploy-", delete=False)
+    temporary = Path(handle.name)
     try:
+        # Inside the try: a write that fails (disk full) must not leave the temporary file behind.
+        with handle:
+            handle.write(data)
         temporary.chmod(mode)
         if owner and os.geteuid() == 0:
             os.chown(temporary, *owner)

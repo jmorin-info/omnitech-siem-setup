@@ -99,10 +99,12 @@ def write_json(path, data):
 
 def atomic(path, data, mode):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-        handle.write(data)
-        temporary = Path(handle.name)
+    handle = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(handle.name)
     try:
+        # Inside the try: a write that fails (disk full) must not leave the temporary file in the checkout.
+        with handle:
+            handle.write(data)
         temporary.chmod(mode)
         os.replace(temporary, path)
     finally:
