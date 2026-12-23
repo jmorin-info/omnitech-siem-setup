@@ -374,7 +374,7 @@ class Correlator:
                     findings = self._window_findings(rule_id, spec, ukey, recs)
                 if spec["mode"] not in ("event", "novelty"):
                     findings = self._merge_episode_findings(rule_id, spec, entry, findings)
-                if spec["mode"] in ("slide", "chain"):
+                if spec["mode"] in ("slide", "chain", "sequence"):
                     for finding in findings:
                         self._measure(rule_id, spec, recs, finding)
                 for finding in findings:
@@ -439,15 +439,21 @@ class Correlator:
         the window, an outbound transfer by the same person: a share with an external recipient or an anyone link, or at
         least `sent_mib` sent to a personal cloud, file-sharing or unlisted service, or to an AI service whose status is
         personal, unauthorized or unknown. The stages are joined by person and time (probable); the chain is correlated
-        when the shared file is one of the collected files. Only collection records before the outbound one count."""
+        when the shared file is one of the collected files. Only collection records before the outbound one count.
+
+        Linear (23/12/2026, review: rebuilding the collected files for every outbound record took 50 s for 20,000 reads and
+        2,000 shares of one person, beyond the 5-minute cadence). The buffer is in time order: the collected files enter and
+        leave one sliding window (two indices, counters) while the outbound records are walked once; the window is the
+        `size_minutes` before the start of the outbound record. The count and the members of a cluster are measured once."""
         minlevel = self._minlevel(rule_id, spec)
         window = self._window_s(rule_id)
         min_files, min_mib = self._thresholds(rule_id, spec)
-        files = sorted((r for r in recs if r["k"] in COLLECT_KINDS and r["l"] >= minlevel), key=lambda r: r["t"])
+        files = [r for r in recs if r["k"] in COLLECT_KINDS and r["l"] >= minlevel]
         if len({f["f"] for f in files}) < min_files * 0.5:      # not even the tightened threshold can be reached
             return []
-        times = [f["t"] for f in files]
-        out = []
+        counts, levels, latest, sources = {}, [0, 0, 0, 0], {}, {}
+        lo = hi = 0
+        candidates = []
         for o in recs:
             if o["k"] == "grant" and (o["x"] or o["tt"] == "anyone_link"):
                 kind = "share"
@@ -456,33 +462,73 @@ class Correlator:
                 kind = "upload"
             else:
                 continue
+            while hi < len(files) and files[hi]["t"] <= o["t"]:
+                f = files[hi]
+                counts[f["f"]] = counts.get(f["f"], 0) + 1
+                levels[f["l"]] += 1
+                latest[f["l"]] = f
+                sources[f["s"]] = sources.get(f["s"], 0) + 1
+                hi += 1
+            while lo < hi and files[lo]["t"] < o["t"] - window:
+                f = files[lo]
+                if counts[f["f"]] == 1:
+                    del counts[f["f"]]
+                else:
+                    counts[f["f"]] -= 1
+                levels[f["l"]] -= 1
+                sources[f["s"]] -= 1
+                lo += 1
             end = o.get("t2", o["t"])
             factor = 0.5 if self.periods.mode(rule_id, end) == "tighten" else 1.0
-            prior = files[bisect.bisect_left(times, end - window):bisect.bisect_right(times, o["t"])]
-            fids = {f["f"] for f in prior}
-            if not prior or len(fids) < min_files * factor:
+            if lo == hi or len(counts) < min_files * factor:
                 continue
-            top = max(prior, key=lambda f: (f["l"], f["t"]))
-            sources = {}
-            for f in prior:
-                sources[f["s"]] = sources.get(f["s"], 0) + 1
-            cand = {"s": prior[0]["t"], "e": end, "m": len(fids), "n": len(prior) + 1, "lvl": max(f["l"] for f in prior),
-                    "basis": top.get("b", "default"), "src": max(sorted(sources), key=lambda s: sources[s]),
-                    "expo": exposure_rank(o["tt"], o["x"]) if kind == "share" else 0,
-                    "ov": kind == "share" and o["f"] in fids, "gap": max(0.0, o["t"] - prior[-1]["t"]), "doc": o["d"],
-                    "z": None, "thr": min_files,
-                    "eis": list(dict.fromkeys(f.get("ei") for f in prior))[-(MEMBER_MAX - 1):] + [o.get("ei")]}
-            if kind == "upload":
-                weakest = min((entry.get("at") or "unknown", o.get("at") or "unknown"), key=lambda a: ATTRIBUTION_ORDER.get(a, 0))
-                cand.update(vol=o["by"] / (min_mib * MIB), pol=POLICY_POINTS.get(o["st"], 0), ev="n2_transfer", att=weakest,
-                            extra=_extra(o, o["by"], o["n"] + o["q"] + o["ct"]),
-                            msg=f"{len(fids)} files collected, then {o['by'] / MIB:.1f} MiB sent to a "
-                                f"{o['ty'].replace('_', ' ')} service")
+            lvl = max(i for i, c in enumerate(levels) if c > 0)
+            candidates.append({"s": files[lo]["t"], "e": end, "m": len(counts), "lvl": lvl,
+                               "basis": latest[lvl].get("b", "default"),
+                               "src": max(sorted(s for s, c in sources.items() if c > 0), key=lambda s: sources[s]),
+                               "expo": exposure_rank(o["tt"], o["x"]) if kind == "share" else 0,
+                               "ov": kind == "share" and o["f"] in counts, "gap": max(0.0, o["t"] - files[hi - 1]["t"]),
+                               "doc": o["d"], "z": None, "thr": min_files, "kind": kind, "o": o, "outs": [o.get("ei")],
+                               "last": o["t"]})
+        out, cur = [], None
+        for cand in candidates:
+            if cur is not None and cand["e"] - cur["e"] <= window:
+                peak = cand if cand["m"] > cur["m"] else cur
+                cur = dict(peak, s=min(cur["s"], cand["s"]), e=max(cur["e"], cand["e"]), lvl=max(cur["lvl"], cand["lvl"]),
+                           expo=max(cur["expo"], cand["expo"]), ov=cur["ov"] or cand["ov"], gap=cur["gap"], doc=cur["doc"],
+                           outs=(cur["outs"] + cand["outs"])[-50:], last=max(cur["last"], cand["last"]))
+                out[-1] = cur
             else:
-                cand["msg"] = f"{len(fids)} files collected, then an external share"
-            out.append(cand)
-        out.sort(key=lambda c: c["e"])
-        return self._clusters(out, window)
+                cur = cand
+                out.append(cur)
+        if not out:
+            return []
+        times = [f["t"] for f in files]
+        for cluster in out:
+            a, b = bisect.bisect_left(times, cluster["s"]), bisect.bisect_right(times, cluster["last"])
+            cluster["m"] = len({f["f"] for f in files[a:b]})      # every file collected over the cluster, once
+            cluster["n"] = (b - a) + len(cluster["outs"])
+            eis, seen = [], set()
+            for f in reversed(files[a:b]):                          # most recent members first, bounded
+                ident = f.get("ei")
+                if ident and ident not in seen:
+                    seen.add(ident)
+                    eis.append(ident)
+                    if len(eis) >= MEMBER_MAX - len(cluster["outs"]):
+                        break
+            cluster["eis"] = eis[::-1] + cluster["outs"]
+            o = cluster.pop("o")
+            if cluster.pop("kind") == "upload":
+                weakest = min((entry.get("at") or "unknown", o.get("at") or "unknown"), key=lambda x: ATTRIBUTION_ORDER.get(x, 0))
+                cluster.update(vol=o["by"] / (min_mib * MIB), pol=POLICY_POINTS.get(o["st"], 0), ev="n2_transfer", att=weakest,
+                               extra=_extra(o, o["by"], o["n"] + o["q"] + o["ct"]),
+                               msg=f"{cluster['m']} files collected, then {o['by'] / MIB:.1f} MiB sent to a "
+                                   f"{o['ty'].replace('_', ' ')} service")
+            else:
+                cluster["msg"] = f"{cluster['m']} files collected, then an external share"
+            cluster.pop("outs")
+            cluster.pop("last")
+        return out
 
     def _thresholds(self, rule_id, spec):
         values = []
@@ -553,6 +599,13 @@ class Correlator:
         window: two folded clusters of 60 files are 120 files, and a file met twice counts once for a distinct metric.
         A chain counts its second stage (the deletions of DLP-034); DLP-035 the larger of its two operations."""
         minlevel = self._minlevel(rule_id, spec)
+        if spec["mode"] == "sequence":          # DLP-038: the files collected over the whole (folded) extent
+            m = len({r["f"] for r in recs if finding["s"] <= r["t"] <= finding["e"] and r["k"] in COLLECT_KINDS
+                     and r["l"] >= minlevel})
+            if m > finding["m"]:
+                finding["m"] = m
+                finding["msg"] = f"{m} files collected" + finding.get("msg", "").split(" files collected", 1)[-1]
+            return
         stages = ([], [])
         for r in recs:
             if r["t"] < finding["s"]:

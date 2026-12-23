@@ -102,3 +102,18 @@ def test_each_version_carries_all_recipients_of_the_episode_and_the_state_keeps_
         e.process([share_ext("alice", T0 + 400 + i * 10, f"c{i}.docx", target=f"c{i}@other.example")], T0 + 400 + i * 10 + 5)
     episode = e.correlator.state["ep"]["DLP-017|alice"][0]
     assert len(episode["ctx"]["t"]) <= 20 and len(episode["ctx"]["h"]) <= 10
+
+
+# --------------------------------------------------------------------------- DLP-038 cost
+def test_dlp_038_cost_stays_linear_for_one_heavy_person():
+    """20,000 reads and 2,000 external shares of one person in one buffer: one pass must stay far below the 5-minute
+    cadence (it took tens of seconds when the collected files were rebuilt for every outbound record)."""
+    cor = Correlator(settings(), None, {})
+    recs = [_rec(T0 + i * 0.5, "read", f"f{i % 5000}", _uid(i), s="file_server") for i in range(20000)]
+    recs += [_rec(T0 + 600 + i * 5, "grant", f"g{i}", _uid(100000 + i), x=1, tt="guest") for i in range(2000)]
+    cor.ingest("alice", "alice", "deterministic", recs)
+    start = time.perf_counter()
+    events = cor.evaluate(T0 + 11000)
+    elapsed = time.perf_counter() - start
+    assert [x for x in events if x["dlp_rule_id"] == "DLP-038"]
+    assert elapsed < 3.0, elapsed
