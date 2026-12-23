@@ -72,7 +72,7 @@ def gather(idx, query, geo_field, country_field):
         "g": {"terms": {"field": geo_field, "size": 1000},
               "aggs": {"c": {"terms": {"field": country_field, "size": 1}}}}}}
     out = {}
-    for b in es(idx, body)["aggregations"]["g"]["buckets"]:
+    for b in es(idx, body).get("aggregations", {}).get("g", {}).get("buckets", []):   # index absent : rien
         g = parse_geo(b["key"])
         if not g:
             continue
@@ -90,9 +90,9 @@ def rng(extra):
 def main():
     sources = [
         ("deny",   "omni-fortigate_*", rng([{"term": {"action": "deny"}},
-                    {"exists": {"field": "src_ip_geolocation"}}]), "src_ip_geolocation", "src_country"),
+                    {"exists": {"field": "src_ip_geolocation"}}]), "src_ip_geolocation", "srccountry"),
         ("threat", "omni-fortigate_*", rng([{"term": {"alert_tag": "threat_intel"}},
-                    {"exists": {"field": "src_ip_geolocation"}}]), "src_ip_geolocation", "src_country"),
+                    {"exists": {"field": "src_ip_geolocation"}}]), "src_ip_geolocation", "srccountry"),
         ("m365",   "omni-m365_*",      rng([{"term": {"alert_tag": "m365_etranger"}},
                     {"exists": {"field": "src_ip_geolocation"}}]), "src_ip_geolocation", "src_country"),
         ("vpn",    "omni-fortigate_*", rng([{"term": {"subtype": "vpn"}}, {"term": {"action": "ssl-login-fail"}},

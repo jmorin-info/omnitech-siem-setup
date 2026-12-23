@@ -159,9 +159,12 @@ def test_health_expects_site_sources_and_lists_every_input(site_api, monkeypatch
     assert site_api._site_expected_sources()["watchguard"] == 15
     def search(index, body):
         bucket = {"key": "b" * 24, "doc_count": 7, "last": {"value_as_string": "2026-11-28T09:00:00Z"},
-                  "d1": {"doc_count": 3}, "raw": {"doc_count": 1},
+                  "raw": {"doc_count": 1},
                   "src": {"buckets": [{"key": "host1", "doc_count": 7}]}, "es": {"buckets": [{"key": "sysmon", "doc_count": 6}]},
                   "doc": {"hits": {"hits": [{"_source": {"message": "x", "gl2_source_input": "b" * 24, "user": "u", "host": "h"}}]}}}
+        if "_request_cache" not in body:          # 23/12/2026 : le comptage des 24 h est une requête à part
+            return {"hits": {"total": {"value": 3}, "hits": []},
+                    "aggregations": {"inp": {"buckets": [{"key": "b" * 24, "doc_count": 3}]}}}
         return {"hits": {"total": {"value": 7}, "hits": []}, "aggregations": {"inp": {"buckets": [bucket]}}}
     monkeypatch.setattr(site_api, "os_search", search)
     row = site_api.get_inputs_collect()[0]

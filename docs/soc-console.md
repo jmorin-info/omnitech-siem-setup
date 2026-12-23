@@ -373,6 +373,7 @@ Settings are read from `/etc/default/omni-mobile` (path overridable with `MOBILE
 | `MOBILE_SESSION_TTL` | `43200` | Session lifetime in seconds. |
 | `MOBILE_LOGIN_MAX` / `MOBILE_LOGIN_WINDOW` | `5` / `900` | Login attempts allowed per client and window (seconds). |
 | `MOBILE_CACHE_TTL` | `30` | Default read cache in seconds; `0` disables it. |
+| `MOBILE_WARM_IDLE_S` | `7200` | The background warm-up of the heaviest pages stops when nobody has used the console for this many seconds (the next visit computes cold); `0` keeps warming around the clock. |
 | `MOBILE_REDACT` | *(empty)* | `1` pseudonymizes accounts, hosts and IPs consistently in read responses (demonstrations, screenshots). |
 | `GRAYLOG_API` | `http://127.0.0.1:9000/api` | Graylog API used for login and detections. |
 | `GRAYLOG_CACERT` | *(site CA path)* | CA bundle used to verify the Graylog API certificate. |

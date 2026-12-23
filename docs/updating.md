@@ -610,7 +610,7 @@ As a last resort, follow the full restore in [Backup and restore](backup-and-res
 | `verification_failed` after a stack upgrade | Inputs or ingestion did not come back | Check `journalctl -u graylog-server`; decide on rollback |
 | `unlock` refuses: lock belongs to a running process | A deploy or update is genuinely in progress | Wait for it; never delete the lock file by hand |
 | `unlock` refuses: lock is empty or unreadable | A run is starting (the process id is written just after the file is created), or the file was damaged | Retry in a few seconds; if it stays empty and nothing runs, remove it by hand |
-| `oms-maj-siem` ends `ANNULE (prealables)` with a `[KO]` line | Not enough memory, `/var` space, or backup space for the pre-update backup | Free the space or add memory; thresholds `OMS_MAJ_MEM_MIN_MO`, `OMS_MAJ_VAR_MIN_MO`, `OMS_MAJ_SAUV_MIN_MO`, `OMS_MAJ_DISQUE_MAX_PCT` in `00-vars.env` |
+| `oms-maj-siem` ends `ANNULE (prealables)` with a `[KO]` line | Not enough memory, `/var` space, or backup space for the pre-update backup | Free the space or add memory; thresholds `OMS_MAJ_MEM_MIN_MO`, `OMS_MAJ_VAR_MIN_MO`, `OMS_MAJ_SAUV_MIN_MO`, `OMS_MAJ_DISQUE_MAX_PCT` in `00-vars.env`; the backup estimate is the MongoDB directory size times `OMS_MAJ_MONGODUMP_FACTOR` (default 2, because `mongodump` writes uncompressed documents) plus 1 GiB. `./update.sh` reads the same variables |
 | `--layer os` reports the last real run older than 8 days | The host was off on Sunday morning | Start `oms-maj-siem.service` at a chosen time |
 
 ## Security notes

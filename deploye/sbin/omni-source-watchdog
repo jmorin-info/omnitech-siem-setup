@@ -19,26 +19,36 @@ def gelf(f):
     urllib.request.urlopen(urllib.request.Request(GELF, data=json.dumps(f).encode(),
         headers={"Content-Type": "application/json"}), timeout=10).read()
 
-body = {"size": 0, "query": {"range": {"timestamp": {"gte": "now-30d"}}},
-        "aggs": {"src": {"terms": {"field": "event_source", "size": 60},
-                         "aggs": {"last": {"max": {"field": "timestamp"}}}}}}
-req = urllib.request.Request(OS + "/omni-*,graylog_*/_search", data=json.dumps(body).encode(),
-                            headers={"Content-Type": "application/json"})
-def interroger():
+# 23/12/2026 : deux temps au lieu d'une agrégation de 30 jours sur tout omni-* toutes les 15 minutes.
+# 1) les sources surveillées vues sur 2 jours (fenêtre arrondie à l'heure, cache de requêtes) ; 2) seulement celles
+# qui manquent, cherchées sur 30 jours (arrondis au jour). Le dernier horodatage obtenu est le même qu'avant.
+def agreger(fenetre, noms):
+    body = {"size": 0, "track_total_hits": False,
+            "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": fenetre}}},
+                                          {"terms": {"event_source": sorted(noms)}}]}},
+            "aggs": {"src": {"terms": {"field": "event_source", "size": max(len(noms), 1)},
+                             "aggs": {"last": {"max": {"field": "timestamp"}}}}}}
+    req = urllib.request.Request(OS + "/omni-*,graylog_*/_search?request_cache=true", data=json.dumps(body).encode(),
+                                headers={"Content-Type": "application/json"})
     for essai in range(2):
         try:
-            return json.load(urllib.request.urlopen(req, timeout=120))
+            res = json.load(urllib.request.urlopen(req, timeout=120))
+            break
         except Exception:
             if essai == 1:
                 raise
             time.sleep(20)
-res = interroger()
+    vus = {}
+    for b in res.get("aggregations", {}).get("src", {}).get("buckets", []):
+        last = (b.get("last", {}) or {}).get("value")
+        if last:
+            vus[b["key"]] = last
+    return vus
 now = time.time() * 1000
-seen = {}
-for b in res.get("aggregations", {}).get("src", {}).get("buckets", []):
-    last = (b.get("last", {}) or {}).get("value")
-    if last:
-        seen[b["key"]] = last
+seen = agreger("now-2d/h", TH) if TH else {}
+manquantes = [s for s in TH if s not in seen]
+if manquantes:
+    seen.update(agreger("now-30d/d", manquantes))
 alerts = 0
 for src, thr in TH.items():
     last = seen.get(src)

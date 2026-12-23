@@ -83,9 +83,12 @@ cat > /usr/local/sbin/omni-leak-ransomwarelive <<'PYEOF'
 de rancongiciel (2e source d'extorsion, complementaire de RansomLook). Stdlib, gratuit, sans cle."""
 import json, os, urllib.request
 ENV = {}
-for l in open("/etc/default/omni-leak"):
-    if "=" in l and not l.lstrip().startswith("#"):
-        k, v = l.strip().split("=", 1); ENV[k] = v.strip()
+try:
+    for l in open("/etc/default/omni-leak"):
+        if "=" in l and not l.lstrip().startswith("#"):
+            k, v = l.strip().split("=", 1); ENV[k] = v.strip()
+except OSError:
+    pass
 GELF = ENV.get("GELF_URL", "http://127.0.0.1:12201/gelf")
 TERMS = [t.strip().lower() for t in ENV.get("RANSOMWARELIVE_TERMS", ENV.get("RANSOMLOOK_TERMS", "omnitech")).split(",") if t.strip()]
 STATE = ENV.get("RANSOMWARELIVE_STATE", "/var/lib/omni-leak/ransomwarelive.json")

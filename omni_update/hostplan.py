@@ -18,7 +18,8 @@ from .system import json_or_none, read_simple_env
 MiB = 1024 ** 2
 LAYERS = ("code", "deploy", "os", "stack")
 ORDER = {"code": 1, "deploy": 2, "os": 3, "stack": 4}
-VARIABLES = {"DATA_MOUNT", "BACKUP_DIR", "OS_HEAP", "GL_HEAP", "MONGO_CACHE_GB"}
+VARIABLES = {"DATA_MOUNT", "BACKUP_DIR", "OS_HEAP", "GL_HEAP", "MONGO_CACHE_GB",
+             "OMS_MAJ_MEM_MIN_MO", "OMS_MAJ_VAR_MIN_MO", "OMS_MAJ_SAUV_MIN_MO", "OMS_MAJ_DISQUE_MAX_PCT", "OMS_MAJ_MONGODUMP_FACTOR"}
 COEXISTING = re.compile(r"^(mysql|mariadb|postgresql|docker|containerd|apache2|php[0-9.]*-fpm|passbolt|redis-server|memcached)"
                         r"[@\w.-]*\.service$")
 # Margins in MiB, equal to the ones the tools enforce themselves (oms-maj-siem, omni-stack-upgrade, console updater)
@@ -28,6 +29,21 @@ BACKUP_MIN_MIB = {"os": 3072, "stack": 5120}
 DISK_ATTENTION_PCT = 85
 DISK_BLOCKING_PCT = 95
 PROJECTED_MAX_PCT = 97
+# Site thresholds of oms-maj-siem (00-vars.env), read here with the same names and defaults so that the preflight
+# agrees with the tool: OMS_MAJ_MEM_MIN_MO, OMS_MAJ_VAR_MIN_MO, OMS_MAJ_SAUV_MIN_MO, OMS_MAJ_DISQUE_MAX_PCT and
+# OMS_MAJ_MONGODUMP_FACTOR (mongodump writes uncompressed documents; the MongoDB directory is compressed).
+MAJ_DEFAULTS = {"mem_min_mib": MEMORY_AVAILABLE["os"], "var_min_mib": 3072, "backup_min_mib": BACKUP_MIN_MIB["os"],
+                "disk_max_pct": PROJECTED_MAX_PCT, "dump_factor": 2}
+def maj_thresholds(variables):
+    """Numbers of the OMS_MAJ_* variables; a missing or non-numeric value gives the tool's default."""
+    def number(key, default, low=0, high=10 ** 9):
+        value = (variables.get(key) or "").strip()
+        return int(value) if re.fullmatch(r"[0-9]{1,9}", value) and low <= int(value) <= high else default
+    return {"mem_min_mib": number("OMS_MAJ_MEM_MIN_MO", MAJ_DEFAULTS["mem_min_mib"]),
+            "var_min_mib": number("OMS_MAJ_VAR_MIN_MO", MAJ_DEFAULTS["var_min_mib"]),
+            "backup_min_mib": number("OMS_MAJ_SAUV_MIN_MO", MAJ_DEFAULTS["backup_min_mib"]),
+            "disk_max_pct": number("OMS_MAJ_DISQUE_MAX_PCT", MAJ_DEFAULTS["disk_max_pct"]),
+            "dump_factor": number("OMS_MAJ_MONGODUMP_FACTOR", MAJ_DEFAULTS["dump_factor"], 1, 999)}
 # Items of the shared health layer (status.collect_health) that stop each layer when they are not ok.
 HEALTH_BLOCKS = {"code": ("",), "deploy": (), "os": ("disque /var", "disque /", "cluster OpenSearch", "API Graylog"),
                  "stack": ("",)}
@@ -143,6 +159,7 @@ def profile(system, source, *, updater_state="/var/lib/omni-siem-updater", deplo
                          "memory_total_mib": meminfo.get("MemTotal"), "memory_available_mib": meminfo.get("MemAvailable"),
                          "swap_total_mib": meminfo.get("SwapTotal")},
             "site": {"data_mount": data_mount, "data_mount_declared": declared, "backup_dir": backup_dir,
+                     "maj": maj_thresholds(variables),
                      "heap_budget_mib": budget, **{k.lower(): variables.get(k) for k in ("OS_HEAP", "GL_HEAP", "MONGO_CACHE_GB")}},
             "volumes": volumes, "mongo_data_mib": mongo_mib,
             "modules": modules, "legacy_modules": modules is None,
@@ -166,7 +183,8 @@ def preflight(system, host, layer, *, source=None, repository=None):
     """Checks for one layer. Each is ok, attention (read it, go on) or blocking (do not start)."""
     checks, platform, volumes = [], host["platform"], host["volumes"]
     available = platform["memory_available_mib"]
-    minimum = MEMORY_AVAILABLE[layer]
+    maj = {**MAJ_DEFAULTS, **(host["site"].get("maj") or {})}
+    minimum = maj["mem_min_mib"] if layer == "os" else MEMORY_AVAILABLE[layer]
     if available is None:
         checks.append(check("memory", "attention", "available memory could not be read"))
     elif available < minimum:
@@ -189,16 +207,19 @@ def preflight(system, host, layer, *, source=None, repository=None):
     if layer == "os":
         target = volumes["update_backup"]
         mongo = host["mongo_data_mib"]
-        need = max(BACKUP_MIN_MIB["os"], (mongo or 0) + 1024)
+        need = max(maj["backup_min_mib"], (mongo or 0) * maj["dump_factor"] + 1024)
+        var = volumes["var"]
+        if var["known"] and var["free_mib"] < maj["var_min_mib"]:
+            checks.append(check("var space", "blocking", f"{var['free_mib']} MiB free on /var, {maj['var_min_mib']} MiB needed by oms-maj-siem"))
         if not target["known"]:
             checks.append(check("backup space", "blocking", f"cannot read the volume of {target['path']}"))
         elif target["free_mib"] < need:
             checks.append(check("backup space", "blocking",
-                                f"{target['free_mib']} MiB free where oms-maj-siem writes its backup, {need} MiB needed (MongoDB {mongo} MiB + margin)"))
+                                f"{target['free_mib']} MiB free where oms-maj-siem writes its backup, {need} MiB needed (MongoDB {mongo} MiB x {maj['dump_factor']} + margin)"))
         else:
             projected = round(100 * (target["total_mib"] - target["free_mib"] + need) / target["total_mib"], 1)
-            state = "blocking" if projected >= PROJECTED_MAX_PCT else "ok"
-            checks.append(check("backup space", state, f"{target['free_mib']} MiB free, volume at {projected} % after the backup (maximum {PROJECTED_MAX_PCT} %)"))
+            state = "blocking" if projected >= maj["disk_max_pct"] else "ok"
+            checks.append(check("backup space", state, f"{target['free_mib']} MiB free, volume at {projected} % after the backup (maximum {maj['disk_max_pct']} %)"))
         if not host["site"]["data_mount_declared"]:
             checks.append(check("data mount", "attention", f"{host['site']['data_mount']} is not a declared mount: the weekly "
                                 "backup goes to a plain directory of the system filesystem"))

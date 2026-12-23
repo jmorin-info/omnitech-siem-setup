@@ -150,7 +150,13 @@ def os_search(index: str, body: dict) -> dict:
     # Graylog's default index set instead of an omni-* source-specific index.
     if index == "omni-*":
         index = LOG_INDICES
-    req = urllib.request.Request(f"{OS_URL}/{index}/_search",
+    # 23/12/2026 : le marqueur "_request_cache" (jamais envoyé à OpenSearch) demande le cache de requêtes des
+    # shards ; il ne sert que si les bornes de date sont arrondies (now-7d/h), sinon la clé change à chaque appel.
+    cache = ""
+    if "_request_cache" in body:
+        body = {k: v for k, v in body.items() if k != "_request_cache"}
+        cache = "?request_cache=true"
+    req = urllib.request.Request(f"{OS_URL}/{index}/_search{cache}",
                                  data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
@@ -355,20 +361,49 @@ def graylog_login(user: str, pwd: str) -> bool:
         return False
 
 
-def load_subs() -> list:
+def _read_state_json(path, kind, default):
+    """JSON state file of the console. Missing file: ``default`` (first run). Present but not parsable or of the
+    wrong type (review 23/12/2026): the damaged file is set aside as ``<name>.corrupt-<UTC time>`` and logged, so the
+    next write can no longer replace the whole history with an empty document. A read error that is not
+    "file missing" (permissions, I/O) is raised: nothing is overwritten on the strength of a failed read."""
     try:
-        with open(SUBS_FILE) as fh:
-            return json.load(fh)
-    except Exception:
-        return []
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, kind):
+            return data
+        why = "unexpected type " + type(data).__name__
+    except FileNotFoundError:
+        return default
+    except ValueError as ex:
+        why = "invalid JSON (" + str(ex)[:80] + ")"
+    kept = path + ".corrupt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    try:
+        os.replace(path, kept)
+        sys.stderr.write("state file %s unreadable (%s): kept as %s\n" % (path, why, kept))
+    except FileNotFoundError:
+        pass                      # another request set it aside first
+    return default
+
+
+def _write_state_json(path, data):
+    """Atomic write with a temporary name of its own (two requests never share one)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d-%s.tmp" % (path, os.getpid(), threading.get_ident())
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def load_subs() -> list:
+    return _read_state_json(SUBS_FILE, list, [])
 
 
 def save_subs(subs: list) -> None:
-    os.makedirs(os.path.dirname(SUBS_FILE), exist_ok=True)
-    tmp = SUBS_FILE + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(subs, fh)
-    os.replace(tmp, SUBS_FILE)
+    _write_state_json(SUBS_FILE, subs)
 
 
 # ------------------------------------------------------- capacités du site (socle)
@@ -475,14 +510,19 @@ def _graylog_input_states():
 def get_inputs_collect():
     """Toutes les données reçues, par entrée Graylog : volume, dernier message, émetteurs, champs.
     Couvre aussi les messages non normalisés (sans event_source) et les entrées arrêtées."""
-    res = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-7d"}}},
+    # 23/12/2026 : fenêtre de 7 jours arrondie à l'heure + cache de requêtes (les shards des jours révolus sont
+    # servis du cache, seuls les index actifs sont recalculés) ; le comptage des 24 h, qui ne peut pas être
+    # arrondi sans fausser le chiffre, passe dans une requête à part qui ne lit que les deux derniers jours.
+    res = os_search("omni-*", {"size": 0, "_request_cache": True, "query": {"range": {"timestamp": {"gte": "now-7d/h"}}},
         "aggs": {"inp": {"terms": {"field": "gl2_source_input", "size": 40},
                          "aggs": {"last": {"max": {"field": "timestamp"}},
-                                  "d1": {"filter": {"range": {"timestamp": {"gte": "now-24h"}}}},
                                   "src": {"terms": {"field": "source", "size": 5}},
                                   "es": {"terms": {"field": "event_source", "size": 4}},
                                   "raw": {"filter": {"bool": {"must_not": [{"exists": {"field": "event_source"}}]}}},
                                   "doc": {"top_hits": {"size": 1, "sort": [{"timestamp": {"order": "desc"}}]}}}}}})
+    res24 = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-24h"}}},
+        "aggs": {"inp": {"terms": {"field": "gl2_source_input", "size": 40}}}})
+    n24 = {b.get("key"): b.get("doc_count", 0) for b in res24.get("aggregations", {}).get("inp", {}).get("buckets", [])}
     labels = (site_profile()["profile"] or {}).get("inputs", {})
     states = _graylog_input_states()
     hidden = {"message", "full_message", "timestamp", "streams", "source"}
@@ -495,7 +535,7 @@ def get_inputs_collect():
                     # running / stopped (arrêtée volontairement : pas une panne de collecte) / deleted / "" (inconnu)
                     "state": st.get("state", "deleted" if states else ""),
                     "n_7d": b["doc_count"],
-                    "n_24h": (b.get("d1") or {}).get("doc_count", 0),
+                    "n_24h": n24.get(b["key"], 0),
                     "last": (b.get("last") or {}).get("value_as_string"),
                     "unnormalized_7d": (b.get("raw") or {}).get("doc_count", 0),
                     "sources": [{"k": _rd(x["key"]), "n": x["doc_count"]} for x in b.get("src", {}).get("buckets", [])],
@@ -1136,19 +1176,11 @@ _CASES_LOCK = threading.Lock()   # serialise read-modify-write (ThreadingHTTPSer
 
 
 def load_cases():
-    try:
-        with open(CASES_FILE) as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    return _read_state_json(CASES_FILE, dict, {})
 
 
 def save_cases(c):
-    os.makedirs(os.path.dirname(CASES_FILE), exist_ok=True)
-    tmp = CASES_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(c, f)
-    os.replace(tmp, CASES_FILE)
+    _write_state_json(CASES_FILE, c)
 
 
 def get_cases():
@@ -1488,19 +1520,11 @@ _WATCH_LOCK = threading.Lock()
 
 
 def load_watch():
-    try:
-        with open(WATCH_FILE) as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    return _read_state_json(WATCH_FILE, dict, {})
 
 
 def save_watch(w):
-    os.makedirs(os.path.dirname(WATCH_FILE), exist_ok=True)
-    tmp = WATCH_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(w, f)
-    os.replace(tmp, WATCH_FILE)
+    _write_state_json(WATCH_FILE, w)
 
 
 def _watch_key(ent):
@@ -6577,6 +6601,7 @@ class H(BaseHTTPRequestHandler):
         return body if isinstance(body, dict) else {}
 
     def do_GET(self):
+        _LAST_ACTIVITY["t"] = time.monotonic()
         try:
             return self._get()
         except SearchBackendError as exc:
@@ -7103,6 +7128,7 @@ class H(BaseHTTPRequestHandler):
             pass
     def do_POST(self):
         """Toute exception inattendue devient une réponse JSON (plus de connexion coupée sans réponse)."""
+        _LAST_ACTIVITY["t"] = time.monotonic()
         try:
             return self._post()
         except _BodyRefused as ex:
@@ -7456,6 +7482,14 @@ try:
     get_report = cached(300)(get_report)
 except NameError:
     pass
+# 23/12/2026 : le fil de préchauffage recalculait toutes les 4 minutes, jour et nuit, les pages les plus lourdes
+# (déploiement ~17 s, rapport ~6 s, état SIEM ~10 s : près de 600 recherches lourdes par jour, la première source
+# de charge d'OpenSearch relevée). Il s'arrête quand plus personne n'a ouvert la console depuis MOBILE_WARM_IDLE_S
+# secondes (défaut 2 h ; 0 = comportement d'avant, toujours préchauffer) ; la première visite suivante calcule à froid.
+WARM_IDLE_S = int(CONF.get("MOBILE_WARM_IDLE_S", "7200") or 0)
+_LAST_ACTIVITY = {"t": time.monotonic()}
+def _warm_due(now=None):
+    return WARM_IDLE_S <= 0 or ((now if now is not None else time.monotonic()) - _LAST_ACTIVITY["t"]) <= WARM_IDLE_S
 def _soc_warm():
     import time as _t
     _t.sleep(20)
@@ -7465,11 +7499,12 @@ def _soc_warm():
         except Exception:
             pass
     while True:
-        for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
-            try:
-                globals()[fn]()
-            except Exception:
-                pass
+        if _warm_due():
+            for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
+                try:
+                    globals()[fn]()
+                except Exception:
+                    pass
         _t.sleep(240)
 if __name__ == "__main__":
     threading.Thread(target=_soc_warm, daemon=True).start()

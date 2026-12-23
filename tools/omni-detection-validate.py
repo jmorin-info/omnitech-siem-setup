@@ -407,9 +407,62 @@ def _compare(v, op, borne) -> bool:
     return {">": a > b, ">=": a >= b, "<": a < b, "<=": a <= b}[op]
 
 
+# Champs d'horodatage que Graylog pose sur chaque message : un document de fixture n'en porte pas, ils
+# sont déduits de `_ts` (heure du faux message) ; `_now` (heure de l'évaluation) résout `now-12m`.
+CHAMPS_HORODATAGE = ("gl2_receive_timestamp", "timestamp")
+_UNITES_S = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+
+
+def _borne_temps(borne, maintenant: float):
+    """Epoch d'une borne de plage temporelle : `now`, `now-12m`, `now+1h`, nombre ou date ISO ; None sinon."""
+    b = str(borne).strip()
+    m = re.fullmatch(r"now(?:([+-])(\d+)([smhdw]))?", b)
+    if m:
+        if not m.group(1):
+            return maintenant
+        delta = int(m.group(2)) * _UNITES_S[m.group(3)]
+        return maintenant + delta if m.group(1) == "+" else maintenant - delta
+    n = _nombre(b)
+    if n is not None:
+        return n
+    try:
+        return dt.datetime.fromisoformat(b.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _correspond_horodatage(t: Terme, doc: dict):
+    """Plage sur un champ d'horodatage Graylog : True/False, ou None si non applicable (comportement inchangé)."""
+    if t.champ not in CHAMPS_HORODATAGE or t.champ in doc or "_ts" not in doc or "_now" not in doc:
+        return None
+    ts, now = float(doc["_ts"]), float(doc["_now"])
+    if t.nature == "cmp":
+        op, borne = t.valeur
+        b = _borne_temps(borne, now)
+        return None if b is None else _compare(ts, op, b)
+    if t.nature == "range":
+        inc_bas, bas, haut, inc_haut = t.valeur
+        ok = True
+        if bas is not None:
+            b = _borne_temps(bas, now)
+            if b is None:
+                return None
+            ok = _compare(ts, ">=" if inc_bas else ">", b)
+        if ok and haut is not None:
+            b = _borne_temps(haut, now)
+            if b is None:
+                return None
+            ok = _compare(ts, "<=" if inc_haut else "<", b)
+        return ok
+    return None
+
+
 def _correspond_terme(t: Terme, doc: dict) -> bool:
     if t.nature == "exists":
         return bool(_valeurs(doc, t.champ))
+    horodatage = _correspond_horodatage(t, doc)
+    if horodatage is not None:
+        return horodatage
     if t.champ is None:
         # Terme sans champ : on cherche dans message (comportement le plus courant).
         return _correspond_terme(Terme("message", t.nature, t.valeur), doc)
@@ -577,6 +630,7 @@ def documents_cas(cas: dict, maintenant: float) -> list[dict]:
             d = {k: _formater(v, i) for k, v in (modele.get("champs") or {}).items()}
             d["_flux"] = modele.get("flux")
             d["_ts"] = maintenant - float(modele.get("age_s", 60)) - i * float(modele.get("pas_s", 0))
+            d["_now"] = maintenant
             docs.append(d)
     return docs
 

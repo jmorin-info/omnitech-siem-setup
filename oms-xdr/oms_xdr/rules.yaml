@@ -75,7 +75,9 @@ signals:
   S_LOGON_SUCCESS_IP:
     description: "Connexion réussie (4624) indexée par IP source — pour corréler un spray (IP) à un succès depuis la MÊME IP"
     stream: windows
-    query: 'event_id:4624 AND _exists_:src_ip AND NOT account_class:machine AND NOT account_class:service'
+    # 23/12/2026 (pertinence) : la boucle locale n'identifie aucune machine (chaque poste a la sienne) ;
+    # elle rapprochait des postes sans rapport et alimentait de faux « spray puis succès ».
+    query: 'event_id:4624 AND _exists_:src_ip AND NOT src_ip:"127.0.0.1" AND NOT src_ip:"::1" AND NOT account_class:machine AND NOT account_class:service'
     type: presence
     entity_field: src_ip
 
@@ -291,7 +293,9 @@ signals:
   S_SPRAY_WIN:
     description: "Spray AD : une IP source échoue sur >=5 comptes DISTINCTS (4625/4771, hors machine/service)"
     stream: windows
-    query: 'event_id:(4625 OR 4771) AND NOT account_class:machine AND NOT account_class:service'
+    # 23/12/2026 (pertinence) : hors boucle locale (127.0.0.1 / ::1), partagée par tous les postes du parc :
+    # 35 à 43 comptes « distincts » par jour venaient de 35 à 44 postes différents, un compte par poste.
+    query: 'event_id:(4625 OR 4771) AND NOT src_ip:"127.0.0.1" AND NOT src_ip:"::1" AND NOT account_class:machine AND NOT account_class:service'
     type: distinct_by
     entity_field: src_ip
     distinct_field: user
