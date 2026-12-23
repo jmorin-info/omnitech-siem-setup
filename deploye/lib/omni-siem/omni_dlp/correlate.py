@@ -38,6 +38,8 @@ MIN_NEW_MEMBERS = 5
 AI_MIN_NEW_MEMBERS = 4
 EVENT_GROUP_MIN_S = 900         # event-mode rules group the records of one person closer than this (or the rule window)
 TARGET_LIST_MAX = 512           # dlp_target_list: recipients of a signal, comma-separated (display only)
+CTX_TARGETS_MAX = 20            # recipients kept per episode in the state (personal data, see _remember_context)
+CTX_HOSTS_MAX = 10
 LEVEL_POINTS = {0: 0, 1: 3, 2: 10, 3: 15}          # sensitive_access: PUBLIC / INTERNE / CONFIDENTIEL / STRICTEMENT_CONFIDENTIEL
 EXPOSURE_POINTS = {0: 0, 1: 4, 2: 8}               # member / organization link / guest, external or anonymous
 EXTERNAL_TARGETS = {"guest", "anyone_link"}
@@ -264,8 +266,8 @@ class Correlator:
         self.periods = periods or Periods(settings.exceptions)
         self.stats = {}
         self.dirty = set()
-        # 23/12/2026: context of the member events of the current pass (event identifier -> share recipient, host). Set by
-        # the engine before evaluate() and never persisted: the state keeps holding no names.
+        # 23/12/2026: context of the member events of the current pass (event identifier -> share recipient, host), set by
+        # the engine before evaluate(); what a rule event needs of it is kept per episode, bounded (_remember_context).
         self.context = {}
 
     # ------------------------------------------------------------------ helpers
@@ -628,34 +630,49 @@ class Correlator:
             item.pop("first", None)
         return out
 
-    def _add_context(self, event, members):
-        """Who received it and from which host, read from the member events of this pass (23/12/2026). The recipients of
-        a share go to `dlp_target_list` (distinct, in order, cut at the field length; 23/12/2026 review: never to
-        `dlp_target_account`, which stays one recipient per raw event because the console aggregates and searches it); the
-        most frequent host of the
-        members goes to `host_name` when the event has none. Members seen in an earlier pass add nothing."""
+    def _remember_context(self, episode, members):
+        """Recipients and hosts of the members of this pass, accumulated over the episode (23/12/2026, review: a version
+        carried only the recipients of its own pass, so version 2 lost those of version 1 and the recipients met during a
+        silent pass appeared nowhere). Kept in the episode of the persistent state, bounded (CTX_TARGETS_MAX recipients,
+        CTX_HOSTS_MAX hosts) and pruned with the episode (EPISODE_TTL_S): personal data, in /var/lib/omni-dlp (mode 0700)."""
         if not self.context:
             return
-        targets, hosts = [], {}
+        ctx = episode.get("ctx")
         for ident in members:
-            ctx = self.context.get(ident)
-            if not ctx:
+            item = self.context.get(ident)
+            if not item or not (item.get("t") or item.get("h")):
                 continue
-            if ctx.get("t") and ctx["t"] not in targets:
-                targets.append(ctx["t"])
-            if ctx.get("h"):
-                hosts[ctx["h"]] = hosts.get(ctx["h"], 0) + 1
-        if targets:
-            text = ""
-            for target in targets:
-                candidate = (text + ", " + target) if text else target
-                if len(candidate) > TARGET_LIST_MAX:
-                    break
-                text = candidate
-            if text:
-                event["dlp_target_list"] = text
-        if hosts and not event.get("host_name"):
-            event["host_name"] = max(sorted(hosts), key=lambda h: hosts[h])[:128]
+            if ctx is None:
+                ctx = episode["ctx"] = {"t": [], "h": {}, "x": 0}
+            target = str(item.get("t") or "")[:256]
+            if target and target not in ctx["t"]:
+                if len(ctx["t"]) < CTX_TARGETS_MAX:
+                    ctx["t"].append(target)
+                else:
+                    ctx["x"] += 1           # recipients beyond the bound are counted, not kept
+            host = str(item.get("h") or "")[:128]
+            if host and (host in ctx["h"] or len(ctx["h"]) < CTX_HOSTS_MAX):
+                ctx["h"][host] = ctx["h"].get(host, 0) + 1
+
+    @staticmethod
+    def _apply_context(event, episode):
+        """The recipients of the whole episode go to `dlp_target_list` (distinct, in order, cut at the field length; never
+        to `dlp_target_account`, one recipient per raw event, which the console aggregates and searches); the most frequent
+        host goes to `host_name` when the event has none."""
+        ctx = episode.get("ctx")
+        if not ctx:
+            return
+        text, kept = "", 0
+        for target in ctx["t"]:
+            candidate = (text + ", " + target) if text else target
+            if len(candidate) > TARGET_LIST_MAX - 16:
+                break
+            text, kept = candidate, kept + 1
+        more = len(ctx["t"]) - kept + ctx.get("x", 0)
+        if text:
+            event["dlp_target_list"] = text + (f" (+{more} more)" if more else "")
+        if ctx["h"] and not event.get("host_name"):
+            event["host_name"] = max(sorted(ctx["h"]), key=lambda h: ctx["h"][h])[:128]
 
     # ------------------------------------------------------------------ scoring and emission
     def score(self, rule_id, spec, finding, attribution):
@@ -769,6 +786,7 @@ class Correlator:
             known = set(episode["mh"])
             new = [h for h in hashes if h not in known]
             changed, fell = self._grew(spec, episode, finding, confidence, severity, len(new))
+            self._remember_context(episode, members)      # also when silent: the next version carries them
             episode["s"], episode["e"] = min(episode["s"], finding["s"]), max(episode["e"], finding["e"])
             if not changed:
                 self.count("lower_kept_silent" if fell else "deduplicated", rule_id)
@@ -790,8 +808,10 @@ class Correlator:
                     self.count("already_published", rule_id)   # e.g. a group re-cut after its first records left the buffer
                     return None
             event_id = uid("rule", cid, version)
-            eps.append({"cid": cid, "s": finding["s"], "e": finding["e"], "id": event_id, "conf": confidence, "sev": severity,
-                        "lvl": finding["lvl"], "v": version, "m": finding["m"], "mh": hashes[-EP_HASH_MAX:], "pn": len(hashes)})
+            episode = {"cid": cid, "s": finding["s"], "e": finding["e"], "id": event_id, "conf": confidence, "sev": severity,
+                       "lvl": finding["lvl"], "v": version, "m": finding["m"], "mh": hashes[-EP_HASH_MAX:], "pn": len(hashes)}
+            eps.append(episode)
+            self._remember_context(episode, members)
         title = ((self.cfg.catalogue.get(rule_id) or {}).get("title") or rule_id).replace("DLP - ", "", 1)
         event = {"event_source": "dlp", "timestamp": iso(finding["e"]), "source": "omni-dlp", "user": entry["u"][:128],
                  "dlp_event_id": event_id, "dlp_rule_id": rule_id,
@@ -825,7 +845,7 @@ class Correlator:
         # 21/12/2026 (console refonte): the rule event names its member events and its window, so the console can show the proof.
         if members:
             event["dlp_member_event_ids"] = ",".join(members[-MEMBER_MAX:])
-            self._add_context(event, members)
+        self._apply_context(event, episode)
         event["dlp_window_start"] = iso(finding["s"])
         if spec["source"] == "file_server" or finding["src"] == "file_server":
             event["dlp_source_type"] = "file_server"

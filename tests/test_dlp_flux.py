@@ -150,12 +150,15 @@ def test_a_late_share_joins_its_group_as_a_new_version():
     assert not rules_of(e.process([], T0 + 5 * 3600), "DLP-017")                           # nothing new: silent
 
 
-def test_recipient_list_is_cut_at_the_field_length_and_the_state_keeps_no_recipient():
+def test_recipient_list_is_cut_at_the_field_length_and_the_state_keeps_a_bounded_list():
     hits = [share_ext("alice", T0 + i, f"s{i}.docx", target=f"partner-number-{i:02d}@other.example") for i in range(40)]
     e = new_engine()
     ev = rules_of(e.process(hits, T0 + 600), "DLP-017")[0]
-    assert len(ev["dlp_target_list"]) <= 512 and ev["dlp_target_list"].endswith(".example")
-    assert "other.example" not in json.dumps(e.state)
+    assert len(ev["dlp_target_list"]) <= 512
+    assert ev["dlp_target_list"].endswith("more)")
+    episodes = [ep for eps in e.state["corr"]["ep"].values() for ep in eps]
+    assert all(len((ep.get("ctx") or {}).get("t", [])) <= 20 for ep in episodes)
+    assert "@other.example" not in json.dumps(e.state["corr"]["buf"])                  # the buffers hold no names
 
 
 # --------------------------------------------------------------------------- DLP-038

@@ -88,3 +88,17 @@ def test_a_slow_leak_gets_a_version_at_each_half_step():
         cor.ingest("alice", "alice", "deterministic", recs)
         out += [x for x in cor.evaluate(T0 + step * 600 + 300) if x["dlp_rule_id"] == "DLP-022"]
     assert [x["dlp_file_count"] for x in out] == [200, 300, 400]
+
+
+# --------------------------------------------------------------------------- recipients accumulated over the episode
+def test_each_version_carries_all_recipients_of_the_episode_and_the_state_keeps_a_bounded_list():
+    e = new_engine()
+    v1 = rules_of(e.process([share_ext("alice", T0, "a.docx", target="a@other.example")], T0 + 60), "DLP-017")
+    v2 = rules_of(e.process([share_ext("alice", T0 + 300, "b.docx", target="b@other.example")], T0 + 360), "DLP-017")
+    assert v1[0]["dlp_target_list"] == "a@other.example"
+    assert v2[0]["dlp_supersedes"] == v1[0]["dlp_event_id"]
+    assert v2[0]["dlp_target_list"] == "a@other.example, b@other.example"
+    for i in range(40):
+        e.process([share_ext("alice", T0 + 400 + i * 10, f"c{i}.docx", target=f"c{i}@other.example")], T0 + 400 + i * 10 + 5)
+    episode = e.correlator.state["ep"]["DLP-017|alice"][0]
+    assert len(episode["ctx"]["t"]) <= 20 and len(episode["ctx"]["h"]) <= 10

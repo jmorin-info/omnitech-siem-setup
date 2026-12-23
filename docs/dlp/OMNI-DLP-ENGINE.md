@@ -40,7 +40,7 @@ flowchart LR
   M365["omni-m365: activity"]:::src --> RD
   RD --> NRM["normalize"]:::proc --> CLS["classify"]:::proc --> IDT["identity"]:::proc --> COR["correlate"]:::proc
   COR --> GEL["GELF HTTP, one connection per message"]:::ingest --> IN["dedicated input<br/>stream OMNI integration - DLP<br/>index set dlp_"]:::store
-  COR -.-> ST[("state: 0700<br/>hashes, no paths")]:::store
+  COR -.-> ST[("state: 0700<br/>hashes, no paths;<br/>recipients per episode, bounded")]:::store
   classDef src     fill:#0A0F1C,stroke:#22D3EE,color:#E5E7EB,stroke-width:1.5px
   classDef ingest  fill:#0A0F1C,stroke:#3B82F6,color:#E5E7EB,stroke-width:1.5px
   classDef proc    fill:#0A0F1C,stroke:#A78BFA,color:#E5E7EB,stroke-width:1.5px
@@ -153,7 +153,7 @@ The engine applies the [confidence model](OMNI-DLP-TECHNICAL-DESIGN.md#confidenc
 
 ## Member events and console views
 
-Rule events also carry, when the member events of the pass name them, the recipients of the shares (`dlp_target_list`: distinct, in order, cut at 512 characters; `dlp_target_account` stays one recipient per raw event, the field the console aggregates and searches) and the most frequent host of the members (`host_name`). This context is read from the events of the current pass only and is never written to the state, which keeps holding no names; a later version of a signal whose members came in an earlier pass carries no context, and the console reads it from the member events.
+Rule events also carry, when the member events of the pass name them, the recipients of the shares (`dlp_target_list`: distinct, in order, cut at 512 characters; `dlp_target_account` stays one recipient per raw event, the field the console aggregates and searches) and the most frequent host of the members (`host_name`). Both are read from the member events of each pass and accumulated over the episode, so every version carries all the recipients met so far, also those of a pass that produced no version. This is the one place where the state holds personal data: at most 20 recipients (the others are counted, shown as "+N more") and 10 host names per episode, in `/var/lib/omni-dlp/state.json` (directory mode 0700, file mode 0600), removed with the episode two days after its last activity. The per-user buffers keep holding no names of files and no paths.
 
 Each correlated event now carries `dlp_member_event_ids` (comma-separated identifiers of the raw events that formed it, at most 200, most recent kept) and `dlp_window_start` (start of the observation window; the event `timestamp` is its end). The per-user buffer stores only the identifier (`ei`) next to the hashed record, so it still holds no names or paths. Events emitted before this change have no member list; the console then reconstructs the members from the identity and the rule window and flags the list as reconstructed.
 
