@@ -1,4 +1,4 @@
-"""OMNI-DLP engine: episodes, grouped signals, recipients in the signal, copy-then-delete and the collection-then-outbound
+"""OMNI-DLP engine: episodes, grouped signals, recipients in the signal and the collection-then-outbound
 sequence (DLP-038). Offline, fictional data only (example domains, documentation addresses).
 """
 from __future__ import annotations
@@ -133,37 +133,32 @@ def test_shares_of_one_person_close_in_time_make_one_signal_with_all_recipients(
         assert len(out) == 1, rule
         assert out[0]["dlp_file_count"] == 8 and "8 shares" in out[0]["message"]
         assert len(out[0]["dlp_member_event_ids"].split(",")) == 8
-        assert out[0]["dlp_target_account"].startswith("p0@other.example, p1@other.example")
+        assert out[0]["dlp_target_list"].startswith("p0@other.example, p1@other.example")
         assert validate_event(out[0], SCHEMA) == []
     apart = [share_ext("alice", T0, "a.docx"), share_ext("alice", T0 + 3 * 3600, "b.docx")]
     assert len(rules_of(new_engine().process(apart, T0 + 4 * 3600), "DLP-017")) == 2      # hours apart: two signals
 
 
-def test_a_late_share_joins_its_group_and_a_doubled_group_is_a_new_version():
+def test_a_late_share_joins_its_group_as_a_new_version():
     e = new_engine()
     first = rules_of(e.process([share_ext("alice", T0, "a.docx")], T0 + 300), "DLP-017")
     assert len(first) == 1 and first[0]["dlp_file_count"] == 1
     late = rules_of(e.process([share_ext("alice", T0 + 60, "b.docx")], T0 + 3 * 3600), "DLP-017")
     assert len(late) == 1 and late[0]["dlp_supersedes"] == first[0]["dlp_event_id"] and late[0]["dlp_file_count"] == 2
     again = rules_of(e.process([share_ext("alice", T0 + 90, "c.docx")], T0 + 4 * 3600), "DLP-017")
-    assert again == []                                         # 3 is not double 2: same signal, no new version
+    assert len(again) == 1 and again[0]["dlp_supersedes"] == late[0]["dlp_event_id"]      # every new share is new information
+    assert not rules_of(e.process([], T0 + 5 * 3600), "DLP-017")                           # nothing new: silent
 
 
-def test_recipient_list_is_cut_at_the_field_length_and_the_state_keeps_no_recipient():
-    hits = [share_ext("alice", T0 + i, f"s{i}.docx", target=f"partner-number-{i:02d}@other.example") for i in range(30)]
+def test_recipient_list_is_cut_at_the_field_length_and_the_state_keeps_a_bounded_list():
+    hits = [share_ext("alice", T0 + i, f"s{i}.docx", target=f"partner-number-{i:02d}@other.example") for i in range(40)]
     e = new_engine()
     ev = rules_of(e.process(hits, T0 + 600), "DLP-017")[0]
-    assert len(ev["dlp_target_account"]) <= 256 and ev["dlp_target_account"].endswith(".example")
-    assert "other.example" not in json.dumps(e.state)
-
-
-# --------------------------------------------------------------------------- DLP-034: copy then delete
-def test_dlp_034_counts_file_server_reads_as_the_copy_stage():
-    reads = [fs("alice", f"s:\\Team\\r{i}.docx", T0 + i * 5) for i in range(50)]
-    deletes = [fs("alice", f"s:\\Team\\r{i}.docx", T0 + 600 + i, flags=("delete",)) for i in range(20)]
-    out = rules_of(new_engine().process(reads + deletes, T0 + 1200), "DLP-034")
-    assert len(out) == 1 and out[0]["dlp_observation"] == "correlated" and out[0]["dlp_source_type"] == "file_server"
-    assert not rules_of(new_engine().process(reads[:49] + deletes, T0 + 1200), "DLP-034")
+    assert len(ev["dlp_target_list"]) <= 512
+    assert ev["dlp_target_list"].endswith("more)")
+    episodes = [ep for eps in e.state["corr"]["ep"].values() for ep in eps]
+    assert all(len((ep.get("ctx") or {}).get("t", [])) <= 20 for ep in episodes)
+    assert "@other.example" not in json.dumps(e.state["corr"]["buf"])                  # the buffers hold no names
 
 
 # --------------------------------------------------------------------------- DLP-038
@@ -179,7 +174,7 @@ def test_dlp_038_mass_download_then_external_share():
     assert len(out) == 1
     ev = out[0]
     assert ev["dlp_observation"] == "probable" and ev["dlp_file_count"] == 60 and ev["dlp_severity"] == "INFO"
-    assert ev["dlp_target_account"] == "partner@other.example"
+    assert ev["dlp_target_list"] == "partner@other.example" and "dlp_target_account" not in ev
     assert "external share" in ev["message"] and "alice" not in ev["message"]
     assert validate_event(ev, SCHEMA) == []
     parts = json.loads(ev["dlp_score_breakdown"])

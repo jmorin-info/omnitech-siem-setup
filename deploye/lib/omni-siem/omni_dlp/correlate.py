@@ -27,11 +27,27 @@ BUFFER_AI_S = 26 * 3600         # AI records are compact aggregates: the 24-hour
 EPISODE_TTL_S = 2 * 86400
 MATERIAL_POINTS = 5
 SEVERITY_RANK = {"INFO": 0, "ELEVE": 1}
-GROWTH_FACTOR = 2               # a count (files, shares) that at least doubles makes a new version of the episode
+# 23/12/2026 (review): growth of an episode. Since its last version, an episode gets a new version when its count grew by
+# half of it or by half of the rule threshold (the smaller), or when enough member events were never published: any for a
+# share (event mode, every recipient or document is new information), MIN_NEW_MEMBERS or half of those published for the
+# file rules, AI_MIN_NEW_MEMBERS or as many as published for the AI rules (15-minute aggregates). Members already published
+# never count again: windows that take turns over the same records stay silent (the 221 re-emissions of 22/12).
+EPISODE_MAX_S = 4 * 3600        # an episode starts at most this (or the rule window, if longer) after its first activity
+EP_HASH_MAX = 400               # hashed identifiers of the published member events kept per episode (no names)
+MIN_NEW_MEMBERS = 5
+AI_MIN_NEW_MEMBERS = 4
 EVENT_GROUP_MIN_S = 900         # event-mode rules group the records of one person closer than this (or the rule window)
+TARGET_LIST_MAX = 512           # dlp_target_list: recipients of a signal, comma-separated (display only)
+CTX_TARGETS_MAX = 20            # recipients kept per episode in the state (personal data, see _remember_context)
+CTX_HOSTS_MAX = 10
 LEVEL_POINTS = {0: 0, 1: 3, 2: 10, 3: 15}          # sensitive_access: PUBLIC / INTERNE / CONFIDENTIEL / STRICTEMENT_CONFIDENTIEL
 EXPOSURE_POINTS = {0: 0, 1: 4, 2: 8}               # member / organization link / guest, external or anonymous
 EXTERNAL_TARGETS = {"guest", "anyone_link"}
+
+
+def member_hash(ident):
+    """Short hash of a member event identifier: what the episode keeps to know which members it already published."""
+    return hashlib.sha1(str(ident).encode("utf-8")).hexdigest()[:10]
 
 
 def fid_of(*parts):
@@ -64,8 +80,9 @@ def _grp_del(r):
 
 
 def _grp_chain_del(r):
-    # 23/12/2026: the first stage is "downloaded or read" (catalogue): file-server reads, the copy half of a move, count too.
-    return 0 if r["k"] in ("dl", "syncdl", "read") else (1 if r["k"] in ("del", "fdel") else None)
+    # 23/12/2026 (review): file-server reads are NOT a copy stage. Without write events a move cannot be told from an
+    # ordinary cleanup (files opened, then deleted in the same folders): the only real signal they gave was such a cleanup.
+    return 0 if r["k"] in ("dl", "syncdl") else (1 if r["k"] in ("del", "fdel") else None)
 
 
 def _grp_share(r):
@@ -249,8 +266,8 @@ class Correlator:
         self.periods = periods or Periods(settings.exceptions)
         self.stats = {}
         self.dirty = set()
-        # 23/12/2026: context of the member events of the current pass (event identifier -> share recipient, host). Set by
-        # the engine before evaluate() and never persisted: the state keeps holding no names.
+        # 23/12/2026: context of the member events of the current pass (event identifier -> share recipient, host), set by
+        # the engine before evaluate(); what a rule event needs of it is kept per episode, bounded (_remember_context).
         self.context = {}
 
     # ------------------------------------------------------------------ helpers
@@ -357,6 +374,9 @@ class Correlator:
                     findings = self._window_findings(rule_id, spec, ukey, recs)
                 if spec["mode"] not in ("event", "novelty"):
                     findings = self._merge_episode_findings(rule_id, spec, entry, findings)
+                if spec["mode"] in ("slide", "chain", "sequence"):
+                    for finding in findings:
+                        self._measure(rule_id, spec, recs, finding)
                 for finding in findings:
                     event = self._to_event(rule_id, spec, ukey, entry, finding)
                     if event:
@@ -401,7 +421,7 @@ class Correlator:
         for r in sorted(recs, key=lambda x: x["t"]):
             if not (spec["select"](r) and r["l"] >= minlevel):
                 continue
-            if cur is None or r["t"] - cur["e"] > horizon:
+            if cur is None or r["t"] - cur["e"] > horizon or r["t"] - cur["s"] > self._episode_s(rule_id):
                 cur = {"s": r["t"], "e": r["t"], "m": 0, "n": 0, "lvl": r["l"], "basis": r.get("b", "default"),
                        "src": r["s"], "expo": 0, "ov": False, "gap": None, "doc": r["d"], "z": None, "thr": 1, "eis": []}
                 out.append(cur)
@@ -419,15 +439,21 @@ class Correlator:
         the window, an outbound transfer by the same person: a share with an external recipient or an anyone link, or at
         least `sent_mib` sent to a personal cloud, file-sharing or unlisted service, or to an AI service whose status is
         personal, unauthorized or unknown. The stages are joined by person and time (probable); the chain is correlated
-        when the shared file is one of the collected files. Only collection records before the outbound one count."""
+        when the shared file is one of the collected files. Only collection records before the outbound one count.
+
+        Linear (23/12/2026, review: rebuilding the collected files for every outbound record took 50 s for 20,000 reads and
+        2,000 shares of one person, beyond the 5-minute cadence). The buffer is in time order: the collected files enter and
+        leave one sliding window (two indices, counters) while the outbound records are walked once; the window is the
+        `size_minutes` before the start of the outbound record. The count and the members of a cluster are measured once."""
         minlevel = self._minlevel(rule_id, spec)
         window = self._window_s(rule_id)
         min_files, min_mib = self._thresholds(rule_id, spec)
-        files = sorted((r for r in recs if r["k"] in COLLECT_KINDS and r["l"] >= minlevel), key=lambda r: r["t"])
+        files = [r for r in recs if r["k"] in COLLECT_KINDS and r["l"] >= minlevel]
         if len({f["f"] for f in files}) < min_files * 0.5:      # not even the tightened threshold can be reached
             return []
-        times = [f["t"] for f in files]
-        out = []
+        counts, levels, latest, sources = {}, [0, 0, 0, 0], {}, {}
+        lo = hi = 0
+        candidates = []
         for o in recs:
             if o["k"] == "grant" and (o["x"] or o["tt"] == "anyone_link"):
                 kind = "share"
@@ -436,33 +462,73 @@ class Correlator:
                 kind = "upload"
             else:
                 continue
+            while hi < len(files) and files[hi]["t"] <= o["t"]:
+                f = files[hi]
+                counts[f["f"]] = counts.get(f["f"], 0) + 1
+                levels[f["l"]] += 1
+                latest[f["l"]] = f
+                sources[f["s"]] = sources.get(f["s"], 0) + 1
+                hi += 1
+            while lo < hi and files[lo]["t"] < o["t"] - window:
+                f = files[lo]
+                if counts[f["f"]] == 1:
+                    del counts[f["f"]]
+                else:
+                    counts[f["f"]] -= 1
+                levels[f["l"]] -= 1
+                sources[f["s"]] -= 1
+                lo += 1
             end = o.get("t2", o["t"])
             factor = 0.5 if self.periods.mode(rule_id, end) == "tighten" else 1.0
-            prior = files[bisect.bisect_left(times, end - window):bisect.bisect_right(times, o["t"])]
-            fids = {f["f"] for f in prior}
-            if not prior or len(fids) < min_files * factor:
+            if lo == hi or len(counts) < min_files * factor:
                 continue
-            top = max(prior, key=lambda f: (f["l"], f["t"]))
-            sources = {}
-            for f in prior:
-                sources[f["s"]] = sources.get(f["s"], 0) + 1
-            cand = {"s": prior[0]["t"], "e": end, "m": len(fids), "n": len(prior) + 1, "lvl": max(f["l"] for f in prior),
-                    "basis": top.get("b", "default"), "src": max(sorted(sources), key=lambda s: sources[s]),
-                    "expo": exposure_rank(o["tt"], o["x"]) if kind == "share" else 0,
-                    "ov": kind == "share" and o["f"] in fids, "gap": max(0.0, o["t"] - prior[-1]["t"]), "doc": o["d"],
-                    "z": None, "thr": min_files,
-                    "eis": list(dict.fromkeys(f.get("ei") for f in prior))[-(MEMBER_MAX - 1):] + [o.get("ei")]}
-            if kind == "upload":
-                weakest = min((entry.get("at") or "unknown", o.get("at") or "unknown"), key=lambda a: ATTRIBUTION_ORDER.get(a, 0))
-                cand.update(vol=o["by"] / (min_mib * MIB), pol=POLICY_POINTS.get(o["st"], 0), ev="n2_transfer", att=weakest,
-                            extra=_extra(o, o["by"], o["n"] + o["q"] + o["ct"]),
-                            msg=f"{len(fids)} files collected, then {o['by'] / MIB:.1f} MiB sent to a "
-                                f"{o['ty'].replace('_', ' ')} service")
+            lvl = max(i for i, c in enumerate(levels) if c > 0)
+            candidates.append({"s": files[lo]["t"], "e": end, "m": len(counts), "lvl": lvl,
+                               "basis": latest[lvl].get("b", "default"),
+                               "src": max(sorted(s for s, c in sources.items() if c > 0), key=lambda s: sources[s]),
+                               "expo": exposure_rank(o["tt"], o["x"]) if kind == "share" else 0,
+                               "ov": kind == "share" and o["f"] in counts, "gap": max(0.0, o["t"] - files[hi - 1]["t"]),
+                               "doc": o["d"], "z": None, "thr": min_files, "kind": kind, "o": o, "outs": [o.get("ei")],
+                               "last": o["t"]})
+        out, cur = [], None
+        for cand in candidates:
+            if cur is not None and cand["e"] - cur["e"] <= window:
+                peak = cand if cand["m"] > cur["m"] else cur
+                cur = dict(peak, s=min(cur["s"], cand["s"]), e=max(cur["e"], cand["e"]), lvl=max(cur["lvl"], cand["lvl"]),
+                           expo=max(cur["expo"], cand["expo"]), ov=cur["ov"] or cand["ov"], gap=cur["gap"], doc=cur["doc"],
+                           outs=(cur["outs"] + cand["outs"])[-50:], last=max(cur["last"], cand["last"]))
+                out[-1] = cur
             else:
-                cand["msg"] = f"{len(fids)} files collected, then an external share"
-            out.append(cand)
-        out.sort(key=lambda c: c["e"])
-        return self._clusters(out, window)
+                cur = cand
+                out.append(cur)
+        if not out:
+            return []
+        times = [f["t"] for f in files]
+        for cluster in out:
+            a, b = bisect.bisect_left(times, cluster["s"]), bisect.bisect_right(times, cluster["last"])
+            cluster["m"] = len({f["f"] for f in files[a:b]})      # every file collected over the cluster, once
+            cluster["n"] = (b - a) + len(cluster["outs"])
+            eis, seen = [], set()
+            for f in reversed(files[a:b]):                          # most recent members first, bounded
+                ident = f.get("ei")
+                if ident and ident not in seen:
+                    seen.add(ident)
+                    eis.append(ident)
+                    if len(eis) >= MEMBER_MAX - len(cluster["outs"]):
+                        break
+            cluster["eis"] = eis[::-1] + cluster["outs"]
+            o = cluster.pop("o")
+            if cluster.pop("kind") == "upload":
+                weakest = min((entry.get("at") or "unknown", o.get("at") or "unknown"), key=lambda x: ATTRIBUTION_ORDER.get(x, 0))
+                cluster.update(vol=o["by"] / (min_mib * MIB), pol=POLICY_POINTS.get(o["st"], 0), ev="n2_transfer", att=weakest,
+                               extra=_extra(o, o["by"], o["n"] + o["q"] + o["ct"]),
+                               msg=f"{cluster['m']} files collected, then {o['by'] / MIB:.1f} MiB sent to a "
+                                   f"{o['ty'].replace('_', ' ')} service")
+            else:
+                cluster["msg"] = f"{cluster['m']} files collected, then an external share"
+            cluster.pop("outs")
+            cluster.pop("last")
+        return out
 
     def _thresholds(self, rule_id, spec):
         values = []
@@ -528,6 +594,42 @@ class Correlator:
             cluster["eis"] = [r.get("ei") for r in recs if cluster["s"] <= r["t"] <= cluster["e"] and spec["group"](r) is not None]
         return clusters
 
+    def _measure(self, rule_id, spec, recs, finding):
+        """23/12/2026 (review): the count of a window or chain finding is the whole of its extent, not the peak of one
+        window: two folded clusters of 60 files are 120 files, and a file met twice counts once for a distinct metric.
+        A chain counts its second stage (the deletions of DLP-034); DLP-035 the larger of its two operations."""
+        minlevel = self._minlevel(rule_id, spec)
+        if spec["mode"] == "sequence":          # DLP-038: the files collected over the whole (folded) extent
+            m = len({r["f"] for r in recs if finding["s"] <= r["t"] <= finding["e"] and r["k"] in COLLECT_KINDS
+                     and r["l"] >= minlevel})
+            if m > finding["m"]:
+                finding["m"] = m
+                finding["msg"] = f"{m} files collected" + finding.get("msg", "").split(" files collected", 1)[-1]
+            return
+        stages = ([], [])
+        for r in recs:
+            if r["t"] < finding["s"]:
+                continue
+            if r["t"] > finding["e"]:
+                break
+            g = spec["group"](r)
+            if g is not None and r["l"] >= minlevel:
+                stages[g].append(r)
+        if spec["mode"] == "chain":
+            m = len({r["f"] for r in stages[1]})
+        elif rule_id == "DLP-035":
+            m = max(len(stages[0]), len(stages[1]))
+        elif spec["metric"] == "distinct":
+            m = len({r["f"] for r in stages[0]})
+        else:
+            m = len(stages[0])
+        finding["m"] = max(m, finding["m"])
+
+    def _episode_s(self, rule_id):
+        """Longest span of an episode: EPISODE_MAX_S, or the rule window when it is longer (a daily rule such as DLP-028
+        keeps one episode per day; cut at 4 hours, it was re-emitted as 4 new signals a day in the replay of 23/12/2026)."""
+        return max(EPISODE_MAX_S, self._window_s(rule_id))
+
     def _merge_episode_findings(self, rule_id, spec, entry, findings):
         """One finding per episode (23/12/2026). Two clusters of one rule and one person that are less than a window apart
         fall into the same episode of `_to_event`. Evaluated separately, they took turns as the "new version" of that
@@ -538,7 +640,7 @@ class Correlator:
         pad = self._window_s(rule_id)
         out = []
         for finding in sorted(findings, key=lambda f: (f["s"], f["e"])):
-            if out and finding["s"] - pad <= out[-1]["e"]:
+            if out and finding["s"] - pad <= out[-1]["e"] and finding["s"] - out[-1]["s"] < self._episode_s(rule_id):
                 out[-1] = self._fold(rule_id, spec, entry, out[-1], finding)
             else:
                 out.append(finding)
@@ -586,32 +688,49 @@ class Correlator:
             item.pop("first", None)
         return out
 
-    def _add_context(self, event, members):
-        """Who received it and from which host, read from the member events of this pass (23/12/2026). The recipients of
-        a share go to `dlp_target_account` (distinct, in order, cut at the field length); the most frequent host of the
-        members goes to `host_name` when the event has none. Members seen in an earlier pass add nothing."""
+    def _remember_context(self, episode, members):
+        """Recipients and hosts of the members of this pass, accumulated over the episode (23/12/2026, review: a version
+        carried only the recipients of its own pass, so version 2 lost those of version 1 and the recipients met during a
+        silent pass appeared nowhere). Kept in the episode of the persistent state, bounded (CTX_TARGETS_MAX recipients,
+        CTX_HOSTS_MAX hosts) and pruned with the episode (EPISODE_TTL_S): personal data, in /var/lib/omni-dlp (mode 0700)."""
         if not self.context:
             return
-        targets, hosts = [], {}
+        ctx = episode.get("ctx")
         for ident in members:
-            ctx = self.context.get(ident)
-            if not ctx:
+            item = self.context.get(ident)
+            if not item or not (item.get("t") or item.get("h")):
                 continue
-            if ctx.get("t") and ctx["t"] not in targets:
-                targets.append(ctx["t"])
-            if ctx.get("h"):
-                hosts[ctx["h"]] = hosts.get(ctx["h"], 0) + 1
-        if targets:
-            text = ""
-            for target in targets:
-                candidate = (text + ", " + target) if text else target
-                if len(candidate) > 256:
-                    break
-                text = candidate
-            if text:
-                event["dlp_target_account"] = text
-        if hosts and not event.get("host_name"):
-            event["host_name"] = max(sorted(hosts), key=lambda h: hosts[h])[:128]
+            if ctx is None:
+                ctx = episode["ctx"] = {"t": [], "h": {}, "x": 0}
+            target = str(item.get("t") or "")[:256]
+            if target and target not in ctx["t"]:
+                if len(ctx["t"]) < CTX_TARGETS_MAX:
+                    ctx["t"].append(target)
+                else:
+                    ctx["x"] += 1           # recipients beyond the bound are counted, not kept
+            host = str(item.get("h") or "")[:128]
+            if host and (host in ctx["h"] or len(ctx["h"]) < CTX_HOSTS_MAX):
+                ctx["h"][host] = ctx["h"].get(host, 0) + 1
+
+    @staticmethod
+    def _apply_context(event, episode):
+        """The recipients of the whole episode go to `dlp_target_list` (distinct, in order, cut at the field length; never
+        to `dlp_target_account`, one recipient per raw event, which the console aggregates and searches); the most frequent
+        host goes to `host_name` when the event has none."""
+        ctx = episode.get("ctx")
+        if not ctx:
+            return
+        text, kept = "", 0
+        for target in ctx["t"]:
+            candidate = (text + ", " + target) if text else target
+            if len(candidate) > TARGET_LIST_MAX - 16:
+                break
+            text, kept = candidate, kept + 1
+        more = len(ctx["t"]) - kept + ctx.get("x", 0)
+        if text:
+            event["dlp_target_list"] = text + (f" (+{more} more)" if more else "")
+        if ctx["h"] and not event.get("host_name"):
+            event["host_name"] = max(sorted(ctx["h"]), key=lambda h: ctx["h"][h])[:128]
 
     # ------------------------------------------------------------------ scoring and emission
     def score(self, rule_id, spec, finding, attribution):
@@ -667,6 +786,29 @@ class Correlator:
         raw = sum(parts.values())
         return clamp(raw, 0, ceiling), parts, ceiling, evidence, observation
 
+    def _grew(self, spec, episode, finding, confidence, severity, new_members):
+        """(changed, fell) of a finding against its episode (23/12/2026, review). Changed: the assessment rises (confidence
+        by MATERIAL_POINTS, severity, level), or the episode grew (see EPISODE_MAX_S above). A fall stays silent."""
+        rises = (confidence - episode["conf"] >= MATERIAL_POINTS
+                 or SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(episode["sev"], 0)
+                 or finding["lvl"] > episode["lvl"])
+        published = episode.get("pn") or 0
+        if spec["mode"] == "event":
+            need = 1
+        elif spec["mode"] == "ai":
+            # an informational AI signal (confidence 0 before and now) gets no version for its growth alone: its members
+            # are 15-minute aggregates, so their number is the duration of an ordinary use (replay of 23/12/2026: 239 of
+            # the 258 growth versions of DLP-003 were at confidence 0)
+            need = max(AI_MIN_NEW_MEMBERS, published) if (confidence or episode["conf"]) else float("inf")
+        else:
+            need = max(MIN_NEW_MEMBERS, -(-published // 2))
+        last = episode.get("m") or 0
+        step = max(1.0, min(-(-last // 2), (finding.get("thr") or 1) / 2))
+        counted = spec["mode"] not in ("ai", "event", "novelty") and last > 0 and finding["m"] - last >= step
+        fell = (episode["conf"] - confidence >= MATERIAL_POINTS or finding["lvl"] < episode["lvl"]
+                or SEVERITY_RANK.get(severity, 0) < SEVERITY_RANK.get(episode["sev"], 0))
+        return bool(rises or new_members >= need or counted), fell
+
     def _to_event(self, rule_id, spec, ukey, entry, finding):
         mode = self.periods.mode(rule_id, finding["e"])
         if mode == "suppress":
@@ -678,47 +820,59 @@ class Correlator:
         severity_cap = self.cfg.severity_max(rule_id)
         severity = "ELEVE" if (confidence >= 65 and finding["lvl"] >= 2 and severity_cap == "ELEVE") else "INFO"
         window = self._window_s(rule_id)
+        members = list(dict.fromkeys(x for x in (finding.get("eis") or []) if x))
+        hashes = [member_hash(x) for x in members]
         if spec["mode"] == "novelty":
             cid = uid("chain", rule_id, ukey, finding["doc"])
             pad = 0
         else:
-            # 23/12/2026: event-mode findings are groups of records (see _event_findings): their episode is found by
-            # overlap, like a window finding, so a record that arrives late joins the signal of its group.
+            # 23/12/2026: an event-mode finding is a group of records (see _event_findings): it overlaps its episode, a late
+            # record being inside its group. Window findings join an episode less than a window away. An episode spans at
+            # most EPISODE_MAX_S: a finding that starts later opens a new one (review: a share every 14 minutes never closed).
             cid = None
-            pad = self._group_s(rule_id) if spec["mode"] == "event" else window
+            pad = 0 if spec["mode"] == "event" else window
         eps = self.state["ep"].setdefault(f"{rule_id}|{ukey}", [])
         episode = None
         if cid:
             episode = next((e for e in eps if e["cid"] == cid), None)
         else:
-            episode = next((e for e in eps if finding["s"] - pad <= e["e"] and finding["e"] + pad >= e["s"]), None)
+            episode = next((e for e in eps if finding["s"] - pad <= e["e"] and finding["e"] + pad >= e["s"]
+                            and finding["s"] < e["s"] + self._episode_s(rule_id)), None)
             cid = episode["cid"] if episode else uid("chain", rule_id, ukey, round(finding["s"]))
         version = 1
         supersedes = None
         if episode:
-            # 23/12/2026: a new version only when the assessment rises (confidence by 5 points or more, severity, level).
-            # A fall is counted and kept silent: it came from records leaving the buffer or from a neighbouring window,
-            # and re-emitting it made the episode alternate between two versions at every pass.
-            # A count that at least doubles (files, shares) is also material, except for the AI rules whose count is bytes.
-            grew = spec["mode"] != "ai" and episode.get("m") and finding["m"] >= GROWTH_FACTOR * episode["m"]
-            changed = (confidence - episode["conf"] >= MATERIAL_POINTS
-                       or SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(episode["sev"], 0)
-                       or finding["lvl"] > episode["lvl"] or bool(grew))
-            fell = (episode["conf"] - confidence >= MATERIAL_POINTS or finding["lvl"] < episode["lvl"]
-                    or SEVERITY_RANK.get(severity, 0) < SEVERITY_RANK.get(episode["sev"], 0))
+            if "mh" not in episode:     # written by an earlier engine: what it covers counts as published, no re-emission
+                episode["mh"], episode["pn"] = hashes[-EP_HASH_MAX:], len(hashes)
+            known = set(episode["mh"])
+            new = [h for h in hashes if h not in known]
+            changed, fell = self._grew(spec, episode, finding, confidence, severity, len(new))
+            self._remember_context(episode, members)      # also when silent: the next version carries them
             episode["s"], episode["e"] = min(episode["s"], finding["s"]), max(episode["e"], finding["e"])
             if not changed:
                 self.count("lower_kept_silent" if fell else "deduplicated", rule_id)
                 return None
             version = episode["v"] + 1
             supersedes = episode["id"]
-        event_id = uid("rule", cid, version)
-        record = {"cid": cid, "s": finding["s"], "e": finding["e"], "id": event_id, "conf": confidence, "sev": severity,
-                  "lvl": finding["lvl"], "v": version, "m": finding["m"]}
-        if episode:
-            episode.update(record)
+            event_id = uid("rule", cid, version)
+            # the episode keeps its highest assessment, so a fall followed by a rise back is no new version
+            episode.update(id=event_id, v=version, conf=max(episode["conf"], confidence), lvl=max(episode["lvl"], finding["lvl"]),
+                           sev=severity if SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(episode["sev"], 0) else episode["sev"],
+                           m=max(episode.get("m") or 0, finding["m"]), mh=(episode["mh"] + new)[-EP_HASH_MAX:],
+                           pn=episode["pn"] + len(new))
         else:
-            eps.append(record)
+            if hashes and eps:
+                published = set()
+                for other in eps:
+                    published.update(other.get("mh") or ())
+                if all(h in published for h in hashes):
+                    self.count("already_published", rule_id)   # e.g. a group re-cut after its first records left the buffer
+                    return None
+            event_id = uid("rule", cid, version)
+            episode = {"cid": cid, "s": finding["s"], "e": finding["e"], "id": event_id, "conf": confidence, "sev": severity,
+                       "lvl": finding["lvl"], "v": version, "m": finding["m"], "mh": hashes[-EP_HASH_MAX:], "pn": len(hashes)}
+            eps.append(episode)
+            self._remember_context(episode, members)
         title = ((self.cfg.catalogue.get(rule_id) or {}).get("title") or rule_id).replace("DLP - ", "", 1)
         event = {"event_source": "dlp", "timestamp": iso(finding["e"]), "source": "omni-dlp", "user": entry["u"][:128],
                  "dlp_event_id": event_id, "dlp_rule_id": rule_id,
@@ -750,13 +904,9 @@ class Correlator:
         if supersedes:
             event["dlp_supersedes"] = supersedes
         # 21/12/2026 (console refonte): the rule event names its member events and its window, so the console can show the proof.
-        members = []
-        for ident in finding.get("eis") or []:
-            if ident and ident not in members:
-                members.append(ident)
         if members:
             event["dlp_member_event_ids"] = ",".join(members[-MEMBER_MAX:])
-            self._add_context(event, members)
+        self._apply_context(event, episode)
         event["dlp_window_start"] = iso(finding["s"])
         if spec["source"] == "file_server" or finding["src"] == "file_server":
             event["dlp_source_type"] = "file_server"

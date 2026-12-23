@@ -56,6 +56,7 @@
     "dlp_action": { "const": "observed_only", "description": "The only value that exists. No action is defined anywhere in the platform." },
 
     "dlp_target_account": { "type": "string", "maxLength": 256, "description": "Recipient of a share or beneficiary of a right (account, address or group name as recorded by the source). Personal data: access is audited." },
+    "dlp_target_list": { "type": "string", "maxLength": 512, "description": "Rule events only: the distinct recipients of the member shares, comma-separated, for display. Never aggregated or searched: the raw events keep one recipient each in dlp_target_account. Personal data: access is audited." },
     "dlp_target_type": { "enum": ["member", "guest", "group", "anyone_link", "org_link"], "description": "Nature of the recipient or of the link." },
     "dlp_share_id": { "type": "string", "maxLength": 128, "description": "Identifier of the share, invitation or link as recorded by the source (never the secret part of a link)." },
     "dlp_operation": { "type": "string", "maxLength": 128, "description": "Operation name recorded by the source, for example a recycle-bin stage or a link creation." },
