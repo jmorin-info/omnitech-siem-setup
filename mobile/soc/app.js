@@ -1056,7 +1056,7 @@ function buildGraphView(view){
     elements:[...(view.nodes||[]).map(n=>({data:{...n,color:n.type==="technique"?(TACCOL[n.tactic]||"#a78bfa"):"#22d3ee"}})),...(view.edges||[]).map(e=>{const tn=(view.nodes||[]).find(n=>n.id===e.target);return {data:{...e,color:(tn&&TACCOL[tn.tactic])||"#2b3a55"}};})],
     style:[
       {selector:'node[type="entity"]',style:{'background-color':'#22d3ee','label':'data(label)','color':'#cde8f2','font-size':11,'font-weight':'bold','width':'mapData(weight,0,4000,26,52)','height':'mapData(weight,0,4000,26,52)','text-valign':'bottom','text-margin-y':3,'border-width':2,'border-color':'#0e7490','text-background-color':'#0a1424','text-background-opacity':.75,'text-background-padding':2,'text-background-shape':'roundrectangle'}},
-      {selector:'node[type="technique"]',style:{'background-color':'data(color)','shape':'round-diamond','label':'data(label)','color':'#cdd6e6','font-size':9,'width':24,'height':24,'text-valign':'bottom','text-margin-y':2}},
+      {selector:'node[type="technique"]',style:{'background-color':'data(color)','shape':'round-diamond','label':'data(label)','color':(window.socUi&&!window.socUi.classic()&&document.documentElement.getAttribute('data-theme')==='light')?'#334155':'#cdd6e6','font-size':9,'width':24,'height':24,'text-valign':'bottom','text-margin-y':2}},
       {selector:'edge',style:{'width':'mapData(weight,0,3000,1.2,7)','line-color':'data(color)','target-arrow-shape':'triangle','target-arrow-color':'data(color)','arrow-scale':.8,'curve-style':'bezier','opacity':.55}},
       {selector:'node:selected',style:{'border-width':3,'border-color':'#fff'}},
       {selector:'.gdim',style:{'opacity':.12}},

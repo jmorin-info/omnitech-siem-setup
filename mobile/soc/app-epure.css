@@ -457,3 +457,15 @@ html:not([data-ui="classic"]) .ui-drawer .ui-kv + .ui-timeline{ margin-top: var(
 .acct-act__text small { color: var(--text-3); font-size: var(--fs-xs); }
 .ep-tabs[hidden], .ep-head[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .acct, .ui-scrim, .adm-modal { animation: none !important; } }
+/* 23/12/2026 : dossier d'entité : l'en-tête qui reste en haut est opaque (le contenu passait dessous), les cinq pastilles de l'investigation tiennent dans le tiroir ;
+   page Interactions : de l'air avant « Historique » */
+html:not([data-ui="classic"]) #emc .cs-ehead{ background: var(--card); }
+html:not([data-ui="classic"]) #emc .invk{ grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
+html:not([data-ui="classic"]) #emc .ik{ min-width: 0; overflow-wrap: anywhere; }
+html:not([data-ui="classic"]) #p-interactions .ix-list + .ix-h{ margin-top: var(--sp-6, 28px); }
+/* 23/12/2026 (thème clair) : la période active de la carte (3 h, 12 h...) restait blanche sur blanc */
+html[data-theme=light]:not([data-ui="classic"]) .globe-period button[aria-pressed=true]{ background: var(--accent-solid) !important; color: var(--on-accent) !important; border-color: var(--accent-solid) !important; }
+/* 23/12/2026 : Détections à 390 px : le titre prend la rangée à côté de la gravité (deux lignes au plus), score et source passent dessous */
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) #detFeed .inc .ttl{ flex: 1 1 calc(100% - 70px); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+}

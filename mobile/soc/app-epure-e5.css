@@ -238,3 +238,9 @@ html:not([data-ui="classic"]) #kpiRoot .kpi-card .ui-card__title { min-height: 2
   html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary .kpi-more__tag { order: 3; flex: 1 0 100%; }
   html:not([data-ui="classic"]) #kpiRoot .kpi-more > summary::after { order: 2; }
 }
+/* 23/12/2026 : liste des blocages : la description s'arrête par une ellipse (elle était coupée net) ; chemins d'attaque : filtres de cible et carte sans cadre */
+html:not([data-ui="classic"]) #p-soar #sactive > .inc .meta { display: block; min-width: 0; }
+html:not([data-ui="classic"]) .twbar .stb { border: 0; background: var(--fill-1); color: var(--text-2); }
+html:not([data-ui="classic"]) .twbar .stb.on { background: var(--accent-soft) !important; color: var(--accent); }
+html:not([data-ui="classic"]) .twcy { border: 0; border-radius: 0; background: transparent; }
+html:not([data-ui="classic"]) .twcols { padding-left: 0; padding-right: 0; }
