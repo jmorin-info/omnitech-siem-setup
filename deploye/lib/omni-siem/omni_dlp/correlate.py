@@ -64,8 +64,9 @@ def _grp_del(r):
 
 
 def _grp_chain_del(r):
-    # 23/12/2026: the first stage is "downloaded or read" (catalogue): file-server reads, the copy half of a move, count too.
-    return 0 if r["k"] in ("dl", "syncdl", "read") else (1 if r["k"] in ("del", "fdel") else None)
+    # 23/12/2026 (review): file-server reads are NOT a copy stage. Without write events a move cannot be told from an
+    # ordinary cleanup (files opened, then deleted in the same folders): the only real signal they gave was such a cleanup.
+    return 0 if r["k"] in ("dl", "syncdl") else (1 if r["k"] in ("del", "fdel") else None)
 
 
 def _grp_share(r):

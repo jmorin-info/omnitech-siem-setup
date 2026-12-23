@@ -1,4 +1,4 @@
-"""OMNI-DLP engine: episodes, grouped signals, recipients in the signal, copy-then-delete and the collection-then-outbound
+"""OMNI-DLP engine: episodes, grouped signals, recipients in the signal and the collection-then-outbound
 sequence (DLP-038). Offline, fictional data only (example domains, documentation addresses).
 """
 from __future__ import annotations
@@ -155,15 +155,6 @@ def test_recipient_list_is_cut_at_the_field_length_and_the_state_keeps_no_recipi
     ev = rules_of(e.process(hits, T0 + 600), "DLP-017")[0]
     assert len(ev["dlp_target_account"]) <= 256 and ev["dlp_target_account"].endswith(".example")
     assert "other.example" not in json.dumps(e.state)
-
-
-# --------------------------------------------------------------------------- DLP-034: copy then delete
-def test_dlp_034_counts_file_server_reads_as_the_copy_stage():
-    reads = [fs("alice", f"s:\\Team\\r{i}.docx", T0 + i * 5) for i in range(50)]
-    deletes = [fs("alice", f"s:\\Team\\r{i}.docx", T0 + 600 + i, flags=("delete",)) for i in range(20)]
-    out = rules_of(new_engine().process(reads + deletes, T0 + 1200), "DLP-034")
-    assert len(out) == 1 and out[0]["dlp_observation"] == "correlated" and out[0]["dlp_source_type"] == "file_server"
-    assert not rules_of(new_engine().process(reads[:49] + deletes, T0 + 1200), "DLP-034")
 
 
 # --------------------------------------------------------------------------- DLP-038

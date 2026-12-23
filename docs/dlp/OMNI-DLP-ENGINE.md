@@ -67,7 +67,7 @@ Only the rules the two available sources can compute. All start in burn-in.
 | DLP-017 | Share with an external recipient or an anonymous link; the shares of one person less than 15 minutes apart make one signal | n3 / observed |
 | DLP-022 | **Partial**: the download or synchronization stage only (200 files in 360 minutes). The destination and volume stages are not V1 sources, so the chain is a hypothesis and a missing-source penalty applies | n1 / hypothesis |
 | DLP-033 | Files deleted in 15 minutes (100), counted once per file across recycle-bin stages, server and platform | n3 / observed |
-| DLP-034 | At least 50 files downloaded, synchronized or read on a file server (the copy half of a move), then at least 20 deleted within 240 minutes; `correlated` when a file appears in both stages, `probable` otherwise | n3 / probable or correlated |
+| DLP-034 | At least 50 files downloaded or synchronized, then at least 20 deleted within 240 minutes; `correlated` when a file appears in both stages, `probable` otherwise. File-server reads do not count: without write events a move cannot be told from a cleanup | n3 / probable or correlated |
 | DLP-035 | Sharing operations (30) or inheritance breaks (20) in 60 minutes | n3 / observed |
 | DLP-036 | Access granted to a guest or an anyone link, grouped like DLP-017 | n3 / observed |
 | DLP-038 | At least 50 distinct files downloaded, synchronized or read, then within 240 minutes a share with an external recipient or an anyone link, or at least 5 MiB sent to a personal cloud, file-sharing or unlisted service (or to an AI service whose status is personal, unauthorized or unknown). `correlated` when the shared file is one of the collected files | n3 / probable or correlated; n2 for an upload |
