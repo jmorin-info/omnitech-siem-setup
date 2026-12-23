@@ -243,3 +243,17 @@ def test_maj_backup_estimate_factor_can_come_from_the_site_file(tmp_path):
 def test_maj_small_mongodb_is_still_governed_by_the_floor(tmp_path):
     result, _ = run_maj(tmp_path, "--simuler", extra_env={"STUB_DU_MO": "678", "OMS_MAJ_SAUV_MIN_MO": "999999999"}, stubs={"du": DU_STUB})
     assert "< 999999999 Mo necessaires" in (tmp_path / "journal.log").read_text()
+
+
+@needs_tools
+def test_maj_second_launch_does_not_truncate_the_report_of_the_running_one(tmp_path):
+    import fcntl
+    report = tmp_path / "etat" / "rapport-en-cours.txt"
+    report.parent.mkdir()
+    report.write_text("2026-01-01 04:30:00 === running update ===\n")
+    with open(tmp_path / "lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the weekly run holds the lock
+        result, calls = run_maj(tmp_path, "--simuler")
+    assert result.returncode == 0 and "deja en cours" in result.stdout
+    assert calls == []
+    assert report.read_text() == "2026-01-01 04:30:00 === running update ===\n"

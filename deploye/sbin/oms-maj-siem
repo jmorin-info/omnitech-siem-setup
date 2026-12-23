@@ -196,8 +196,9 @@ a_la_sortie(){ # piege EXIT : re-gel des paquets, puis relance des services arre
   log "RESULTAT : A VERIFIER (mise a jour interrompue${ko:+, relance en echec :$ko})"
   envoyer_mail "Mise a jour hebdomadaire A VERIFIER"
 }
-: > "$RAPPORT"
+# Le verrou d'abord : un second lancement (meme --simuler) ne doit pas vider le rapport de l'execution en cours.
 exec 9>"${OMS_MAJ_LOCK:-/run/oms-maj-siem.lock}"; flock -n 9 || { echo "deja en cours"; exit 0; }
+: > "$RAPPORT"
 
 # ---------------- mode apres redemarrage ----------------
 if [ "$MODE" = "--apres-boot" ]; then
