@@ -8,7 +8,7 @@
  * - Mise à jour : la nouvelle version attend ; la page propose « Recharger » (message skip-waiting).
  */
 "use strict";
-const VERSION = "soc-v31-2026122311";
+const VERSION = "soc-v32-2026122315";
 const SHELL_CACHE = "soc-shell-" + VERSION;
 const DATA_CACHE = "soc-data-v1";
 // Bibliothèques et textures lourdes (~3 Mo) : cache propre, PAS purgé quand VERSION change.
