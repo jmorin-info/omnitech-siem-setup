@@ -112,3 +112,22 @@ def test_palette_detection_search_waits_for_a_typing_pause():
     result = execute(script)
     assert result["shown"][-1] == "base:demo", "the palette itself is still drawn at every key"
     assert result["before"] == 0 and result["calls"] == ["demo"] and result["delays"] == [250]
+
+
+@needs_node
+@pytest.mark.parametrize("status,body,toasts,reloads,lists", [
+    (200, {"ok": True, "watched": True, "count": 1}, ["ok:watch_added"], 0, 1),
+    (200, {"ok": True, "watched": False, "count": 0}, ["ok:watch_removed"], 0, 1),
+    (403, {"error": "forbidden"}, ["err"], 0, 0),
+    (500, {}, ["err"], 0, 0),
+    (200, {"error": "unavailable"}, ["err"], 0, 0),
+    (401, {"error": "auth"}, [], 1, 0),
+])
+def test_watchlist_change_is_announced_only_when_the_server_did_it(status, body, toasts, reloads, lists):
+    toggle = piece(read("app.js"), "function toggleWatch(", "\nfunction rkChip(")
+    script = ('let ENT_CUR={full:"demo"},LANG="fr",toasts=[],reloads=0,lists=0;const API="/m/api",location={reload(){reloads++;}};\n'
+              'function $(){return null;} function t(k){return k;} function toast(m,k){toasts.push(k+":"+m);} function toastErr(){toasts.push("err");} function loadWatchlist(){lists++;}\n'
+              'const answer=' + json.dumps({"status": status, "body": body}) + ';\n'
+              'function fetch(){return Promise.resolve({status:answer.status,ok:answer.status<300,json(){return Promise.resolve(answer.body);}});}\n' + toggle
+              + '\ntoggleWatch();setTimeout(()=>console.log(JSON.stringify({toasts,reloads,lists})),20);')
+    assert execute(script) == {"toasts": toasts, "reloads": reloads, "lists": lists}

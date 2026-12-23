@@ -537,10 +537,13 @@ function loadWatchlist(){var w=$("#entWatch");if(!w)return;
   }).catch(()=>{});}
 function openWatch(i){var e=WATCHL[i];if(e)openEntity(e.entity,((e.entity||"")+"").split("\\").pop());}
 function toggleWatch(){var who=(ENT_CUR&&(ENT_CUR.full||ENT_CUR.label));if(!who)return;
-  fetch(API+"/watch",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({entity:who,action:"toggle"})}).then(r=>r.json()).then(r=>{
+  fetch(API+"/watch",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({entity:who,action:"toggle"})}).then(r=>{if(r.status===401)throw"auth";if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}).then(r=>{
+    if(!r||typeof r.watched!=="boolean")throw new Error("unexpected answer");   // 23/12/2026 : un refus ou une erreur n'est plus annoncé comme « Retirée de la surveillance »
+
     var b=$("#watchBtn");if(b){b.className="watchbtn"+(r.watched?" on":"");var sp=b.querySelector("span");if(sp)sp.textContent=r.watched?t("watch_on"):t("watch_off");}
     toast(r.watched?t("watch_added"):t("watch_removed"),"ok");loadWatchlist();
-  }).catch(()=>{});}
+  }).catch(e=>{if(e==="auth"){location.reload();return;}
+    toastErr(LANG==="en"?"The watchlist was not changed. Try again.":"La liste de surveillance n'a pas été modifiée. Réessayez.");});}
 function rkChip(r){if(!r||r.score==null)return '';var c=r.score>=80?"rk-c":r.score>=60?"rk-h":r.score>=35?"rk-m":"rk-l";
   return '<span class="rkchip '+c+'" title="'+t("risk_"+(r.label||"minimal"))+' — '+t("risk_fused")+'">'+r.score+'</span>';}
 function entRow(e,k,i){return '<div class="entrow" data-onclick="openEntB(\''+k+'\','+i+')">'+rkChip(e.risk)+'<span class="entk">'+(k==='m'?ic("cpu"):'👤')+'</span><span class="entn mono">'+esc(e.entity)+(e.watched?' <span class="weye" title="'+t("watch_on")+'">👁</span>':'')+'</span>'+(entWhy(e)?'<span class="entwhy">'+esc(entWhy(e))+'</span>':'')+'<span class="entn2 mono">'+((e.n||0).toLocaleString('fr'))+(epureOn()?' '+socT("dét.","det."):'')+'</span></div>';}
