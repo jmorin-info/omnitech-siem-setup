@@ -147,7 +147,7 @@ def test_absent_index_gives_a_human_empty_state_not_an_error(dlp):
             code, body, _ = call(dlp, base, "/m/api/dlp/" + path)
             assert code == 200 and body["state"] == "absent" and "pas encore activée" in body["message"], path
         code, body, _ = call(dlp, base, "/m/api/dlp/status")
-        assert code == 200 and body["state"] == "absent" and body["rules_total"] == 37 and body["rules_active"] == 0
+        assert code == 200 and body["state"] == "absent" and body["rules_total"] == 38 and body["rules_active"] == 0
         assert {s["status"] for s in body["sources"]} == {"not_ready"}
         code, body, _ = call(dlp, base, "/m/api/dlp/investigate?kind=account", headers=consult())
         assert code == 200 and body["state"] == "absent"
@@ -199,7 +199,7 @@ def test_status_lists_sources_files_and_rules_without_collection(dlp):
         _, body, _ = call(dlp, base, "/m/api/dlp/status")
     states = {s["type"]: s["status"] for s in body["sources"]}
     assert states["endpoint"] == "preparing" and states["nextcloud"] == "not_ready"
-    assert body["rules_in_burn_in"] == 37 and body["feeds"]["sysmon"] >= 0
+    assert body["rules_in_burn_in"] == 38 and body["feeds"]["sysmon"] >= 0
     assert [f for f in body["site_files"] if f["name"] == "dlp.json"][0]["present"] is True
 # ---------------------------------------------------------------------------------------------- nominative view
 def test_investigation_requires_a_reason_a_subject_and_an_analyst_role(dlp):
@@ -367,9 +367,9 @@ def test_status_and_settings_report_the_same_effective_rule_states(dlp):
         _, status, _ = call(dlp, base, "/m/api/dlp/status")
         _, admin, _ = call(dlp, base, "/m/api/dlp/admin")
     states = [r["state"] for r in admin["rules"]]
-    assert (status["rules_in_burn_in"], status["rules_active"], status["rules_disabled"]) == (35, 1, 1)
-    assert (states.count("burn_in"), states.count("active"), states.count("disabled")) == (35, 1, 1)
-    assert status["rules_total"] == len(states) == 37
+    assert (status["rules_in_burn_in"], status["rules_active"], status["rules_disabled"]) == (36, 1, 1)
+    assert (states.count("burn_in"), states.count("active"), states.count("disabled")) == (36, 1, 1)
+    assert status["rules_total"] == len(states) == 38
 def test_enumerations_of_the_page_match_the_event_contract(dlp):
     schema = json.loads((ROOT / "docs" / "dlp" / "schema" / "event.schema.json").read_text(encoding="utf-8"))["properties"]
     assert set(dlp.DLP_SOURCE_TYPES) == set(schema["dlp_source_type"]["enum"]) and len(dlp.DLP_SOURCE_TYPES) == len(set(dlp.DLP_SOURCE_TYPES))
@@ -404,7 +404,7 @@ def test_admin_view_reads_site_files_and_flags_problems(dlp):
     (dlp.site / "destinations.json").write_text(json.dumps({"services": [{"id": "svc-a", "type": "ai", "status": "unknown"}, {"id": "svc-b", "type": "ai", "status": "authorized"}]}), encoding="utf-8")
     with serve(dlp.H) as base:
         code, body, _ = call(dlp, base, "/m/api/dlp/admin")
-    assert code == 200 and len(body["rules"]) == 37 and {r["state"] for r in body["rules"]} == {"burn_in"}
+    assert code == 200 and len(body["rules"]) == 38 and {r["state"] for r in body["rules"]} == {"burn_in"}
     codes = {c["code"] for c in body["checks"]}
     assert {"site_file_invalid", "exception_expired"} <= codes
     assert body["destinations"]["unknown"] == [{"id": "svc-a", "type": "ai"}] and "scope" not in json.dumps(body["exceptions"])
@@ -632,6 +632,6 @@ def test_overview_counters_are_separate_objects_and_the_priority_is_counted(dlp)
 def test_rule_book_explains_every_rule_without_a_name(dlp):
     with serve(dlp.H) as base:
         code, body, _ = call(dlp, base, "/m/api/dlp/rules")
-    assert code == 200 and len(body["rules"]) == 37
+    assert code == 200 and len(body["rules"]) == 38
     rule = [r for r in body["rules"] if r["id"] == "DLP-013"][0]
     assert rule["window_minutes"] == 10 and rule["description"] and rule["thresholds"][0]["unit"] == "files" and rule["state"] == "burn_in"

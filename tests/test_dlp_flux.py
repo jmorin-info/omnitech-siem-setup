@@ -1,5 +1,5 @@
-"""OMNI-DLP engine: episodes, grouped signals, recipients in the signal, copy-then-delete.
-Offline, fictional data only (example domains, documentation addresses).
+"""OMNI-DLP engine: episodes, grouped signals, recipients in the signal, copy-then-delete and the collection-then-outbound
+sequence (DLP-038). Offline, fictional data only (example domains, documentation addresses).
 """
 from __future__ import annotations
 
@@ -164,3 +164,74 @@ def test_dlp_034_counts_file_server_reads_as_the_copy_stage():
     out = rules_of(new_engine().process(reads + deletes, T0 + 1200), "DLP-034")
     assert len(out) == 1 and out[0]["dlp_observation"] == "correlated" and out[0]["dlp_source_type"] == "file_server"
     assert not rules_of(new_engine().process(reads[:49] + deletes, T0 + 1200), "DLP-034")
+
+
+# --------------------------------------------------------------------------- DLP-038
+def test_dlp_038_is_evaluated_in_burn_in_and_listed_by_the_catalogue():
+    by_id = {r["id"]: r for r in CATALOGUE["rules"]}
+    assert "DLP-038" in EVALUATED and by_id["DLP-038"]["default_state"] == "burn_in"
+    assert {t["name"] for t in by_id["DLP-038"]["thresholds"]} >= set(EVALUATED["DLP-038"]["thr"])
+
+
+def test_dlp_038_mass_download_then_external_share():
+    dls = [m365("alice", "FileDownloaded", "download", T0 + i * 10, f"d{i}.docx") for i in range(60)]
+    out = rules_of(new_engine().process(dls + [share_ext("alice", T0 + 1800, "other.docx")], T0 + 2400), "DLP-038")
+    assert len(out) == 1
+    ev = out[0]
+    assert ev["dlp_observation"] == "probable" and ev["dlp_file_count"] == 60 and ev["dlp_severity"] == "INFO"
+    assert ev["dlp_target_account"] == "partner@other.example"
+    assert "external share" in ev["message"] and "alice" not in ev["message"]
+    assert validate_event(ev, SCHEMA) == []
+    parts = json.loads(ev["dlp_score_breakdown"])
+    assert parts["target_exposure"] == 8 and parts["bulk_transfer"] == 8 and "proximity" in parts
+    # the shared file is one of the collected files: correlated
+    same = rules_of(new_engine().process(dls + [share_ext("alice", T0 + 1800, "d3.docx")], T0 + 2400), "DLP-038")
+    assert same[0]["dlp_observation"] == "correlated"
+
+
+def test_dlp_038_needs_the_order_the_volume_and_an_external_target():
+    dls = [m365("alice", "FileDownloaded", "download", T0 + 3600 + i * 10, f"d{i}.docx") for i in range(60)]
+    before = [share_ext("alice", T0, "x.docx")]                                   # share before the collection
+    assert not rules_of(new_engine().process(before + dls, T0 + 7200), "DLP-038")
+    few = [m365("alice", "FileDownloaded", "download", T0 + i * 10, f"d{i}.docx") for i in range(49)]
+    assert not rules_of(new_engine().process(few + [share_ext("alice", T0 + 1800, "o.docx")], T0 + 2400), "DLP-038")
+    internal = m365("alice", "SharingInvitationCreated", "share", T0 + 4800, "o.docx", m365_target_name="bob@corp.example",
+                    m365_target_type="Member", m365_target_external=0)
+    assert not rules_of(new_engine().process(dls + [internal], T0 + 7200), "DLP-038")
+    late = [share_ext("alice", T0 + 3600 + 600 + 5 * 3600, "o.docx")]           # more than the window after
+    assert not rules_of(new_engine().process(dls + late, T0 + 12 * 3600), "DLP-038")
+
+
+def test_dlp_038_upload_to_a_personal_cloud_after_collection_but_not_to_a_conditional_ai():
+    cor = Correlator(settings(), None, {})
+    files = [{"t": T0 + i * 10, "k": "dl", "f": f"f{i}", "l": 1, "b": "default", "s": "onedrive", "sh": "", "x": 0, "tt": "",
+              "lk": 0, "d": f"r{i}", "ex": [], "sv": 0, "ei": _uid(i)} for i in range(60)]
+    cor.ingest("alice", "alice", "deterministic", files)
+    cor.ingest("alice", "alice", None, [ai_rec(T0 + 1200, T0 + 1500, 40 * MIB, ty="personal_cloud", st="personal",
+                                               svc="cloud-x", ei=_uid(999))])
+    out = [e for e in cor.evaluate(T0 + 1600) if e["dlp_rule_id"] == "DLP-038"]
+    assert len(out) == 1
+    ev = out[0]
+    assert ev["dlp_service_id"] == "cloud-x" and ev["dlp_bytes_transferred"] == 40 * MIB
+    assert ev["dlp_evidence_level"] == "n2_transfer" and ev["dlp_confidence"] <= 65
+    assert "personal cloud service" in ev["message"] and ev["dlp_member_event_ids"].endswith(_uid(999))
+    assert validate_event(ev, SCHEMA) == []
+    cor2 = Correlator(settings(), None, {})
+    cor2.ingest("alice", "alice", "deterministic", files)
+    cor2.ingest("alice", "alice", None, [ai_rec(T0 + 1200, T0 + 1500, 40 * MIB, ty="ai", st="conditional")])
+    assert not [e for e in cor2.evaluate(T0 + 1600) if e["dlp_rule_id"] == "DLP-038"]
+    small = Correlator(settings(), None, {})
+    small.ingest("alice", "alice", "deterministic", files)
+    small.ingest("alice", "alice", None, [ai_rec(T0 + 1200, T0 + 1500, 4 * MIB, ty="personal_cloud", st="personal")])
+    assert not [e for e in small.evaluate(T0 + 1600) if e["dlp_rule_id"] == "DLP-038"]      # below sent_mib
+
+
+def test_dlp_038_honours_an_exception_and_a_disabled_state():
+    dls = [m365("svc-sync", "FileDownloaded", "download", T0 + i * 10, f"d{i}.docx") for i in range(60)]
+    hits = dls + [share_ext("svc-sync", T0 + 1800, "o.docx")]
+    exc = {"exceptions": [{"id": "x", "rules": ["DLP-038"], "kind": "user", "value": "svc-sync", "reason": "sync job",
+                           "owner": "it", "expires": "2999-01-01"}]}
+    e = eng.Engine(Settings(CATALOGUE, {}, CLASSIFICATION, exc, {}), SCHEMA)
+    assert not rules_of(e.process(hits, T0 + 2400), "DLP-038")
+    off = new_engine(site={"rules": {"DLP-038": {"state": "disabled"}}})
+    assert not rules_of(off.process(hits, T0 + 2400), "DLP-038")

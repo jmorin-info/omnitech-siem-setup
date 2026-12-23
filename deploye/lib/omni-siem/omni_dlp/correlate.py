@@ -11,13 +11,15 @@ SharePoint/OneDrive activity. See EVALUATED and NOT_EVALUATED.
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import hashlib
 import json
 from collections import deque
 
 from .common import (EVIDENCE_CEILING, LEVEL_RANK, LEVELS, OBSERVATION_CEILING, day_of, iso, uid)
-from .correlate_ai import AI_EVALUATED, CHAIN_LOG_TTL_S, CHAIN_RULES, ai_findings
+from .correlate_ai import (AI_EVALUATED, ATTRIBUTION_ORDER, CHAIN_LOG_TTL_S, CHAIN_RULES, MIB, POLICY_POINTS, UNLISTED,
+                           _extra, ai_findings)
 
 BUFFER_S = 13 * 3600            # longest window (360 min) + late arrival (360 min) + margin
 MEMBER_MAX = 200                # a rule event lists at most this many member events (the most recent ones)
@@ -114,7 +116,16 @@ EVALUATED = {
     "DLP-036": dict(mode="event", select=_guest_grant, minlevel="min_classification", evidence="n3_file_associated",
                     observation="observed", source="sharepoint", signal="share_granted",
                     comps=("sensitive", "exposure"), unit="shares", note="Access granted to a guest or an anyone link"),
+    # 23/12/2026: sequence rule, collection then outbound transfer by the same person (see _sequence_findings).
+    "DLP-038": dict(mode="sequence", thr=["min_files_collected", "sent_mib"], minlevel="min_classification",
+                    evidence="n3_file_associated", observation="probable", source="sharepoint", signal="chain_order",
+                    comps=("sensitive", "bulk", "proximity", "exposure", "volume", "policy"), unit="files",
+                    note="Mass collection of files, then an outbound transfer"),
 }
+COLLECT_KINDS = ("read", "dl", "syncdl")
+# Destination types whose upload closes a DLP-038 sequence; an AI service does only with one of OUTBOUND_AI_STATUSES.
+OUTBOUND_TYPES = ("personal_cloud", "file_sharing", UNLISTED)
+OUTBOUND_AI_STATUSES = ("personal", "unauthorized", "unknown")
 
 # The AI, personal-cloud, file-sharing and unlisted-service rules come from correlate_ai (network and endpoint DNS sources).
 EVALUATED.update(AI_EVALUATED)
@@ -340,6 +351,8 @@ class Correlator:
                     findings = [self._novelty_finding(rule_id, spec, n) for n in entry.get("nov", [])]
                 elif spec["mode"] == "event":
                     findings = self._event_findings(rule_id, spec, ukey, recs)
+                elif spec["mode"] == "sequence":
+                    findings = self._sequence_findings(rule_id, spec, entry, recs)
                 else:
                     findings = self._window_findings(rule_id, spec, ukey, recs)
                 if spec["mode"] not in ("event", "novelty"):
@@ -400,6 +413,56 @@ class Correlator:
             cur["expo"] = max(cur["expo"], exposure_rank(r["tt"], r["x"]))
             cur["eis"].append(r.get("ei"))
         return out
+
+    def _sequence_findings(self, rule_id, spec, entry, recs):
+        """DLP-038 (23/12/2026): at least `min_files_collected` distinct files downloaded, synchronized or read, then, within
+        the window, an outbound transfer by the same person: a share with an external recipient or an anyone link, or at
+        least `sent_mib` sent to a personal cloud, file-sharing or unlisted service, or to an AI service whose status is
+        personal, unauthorized or unknown. The stages are joined by person and time (probable); the chain is correlated
+        when the shared file is one of the collected files. Only collection records before the outbound one count."""
+        minlevel = self._minlevel(rule_id, spec)
+        window = self._window_s(rule_id)
+        min_files, min_mib = self._thresholds(rule_id, spec)
+        files = sorted((r for r in recs if r["k"] in COLLECT_KINDS and r["l"] >= minlevel), key=lambda r: r["t"])
+        if len({f["f"] for f in files}) < min_files * 0.5:      # not even the tightened threshold can be reached
+            return []
+        times = [f["t"] for f in files]
+        out = []
+        for o in recs:
+            if o["k"] == "grant" and (o["x"] or o["tt"] == "anyone_link"):
+                kind = "share"
+            elif o["k"] == "ai" and o["by"] >= min_mib * MIB and (
+                    o["ty"] in OUTBOUND_TYPES or (o["ty"] == "ai" and o["st"] in OUTBOUND_AI_STATUSES)):
+                kind = "upload"
+            else:
+                continue
+            end = o.get("t2", o["t"])
+            factor = 0.5 if self.periods.mode(rule_id, end) == "tighten" else 1.0
+            prior = files[bisect.bisect_left(times, end - window):bisect.bisect_right(times, o["t"])]
+            fids = {f["f"] for f in prior}
+            if not prior or len(fids) < min_files * factor:
+                continue
+            top = max(prior, key=lambda f: (f["l"], f["t"]))
+            sources = {}
+            for f in prior:
+                sources[f["s"]] = sources.get(f["s"], 0) + 1
+            cand = {"s": prior[0]["t"], "e": end, "m": len(fids), "n": len(prior) + 1, "lvl": max(f["l"] for f in prior),
+                    "basis": top.get("b", "default"), "src": max(sorted(sources), key=lambda s: sources[s]),
+                    "expo": exposure_rank(o["tt"], o["x"]) if kind == "share" else 0,
+                    "ov": kind == "share" and o["f"] in fids, "gap": max(0.0, o["t"] - prior[-1]["t"]), "doc": o["d"],
+                    "z": None, "thr": min_files,
+                    "eis": list(dict.fromkeys(f.get("ei") for f in prior))[-(MEMBER_MAX - 1):] + [o.get("ei")]}
+            if kind == "upload":
+                weakest = min((entry.get("at") or "unknown", o.get("at") or "unknown"), key=lambda a: ATTRIBUTION_ORDER.get(a, 0))
+                cand.update(vol=o["by"] / (min_mib * MIB), pol=POLICY_POINTS.get(o["st"], 0), ev="n2_transfer", att=weakest,
+                            extra=_extra(o, o["by"], o["n"] + o["q"] + o["ct"]),
+                            msg=f"{len(fids)} files collected, then {o['by'] / MIB:.1f} MiB sent to a "
+                                f"{o['ty'].replace('_', ' ')} service")
+            else:
+                cand["msg"] = f"{len(fids)} files collected, then an external share"
+            out.append(cand)
+        out.sort(key=lambda c: c["e"])
+        return self._clusters(out, window)
 
     def _thresholds(self, rule_id, spec):
         values = []
@@ -595,7 +658,7 @@ class Correlator:
         if "missing_source" in comps or finding.get("silent"):
             parts["source_silent"] = -10
         observation = finding.get("obs") or spec["observation"]
-        if rule_id == "DLP-034" and finding.get("ov"):
+        if rule_id in ("DLP-034", "DLP-038") and finding.get("ov"):
             observation = "correlated"
         if attribution != "deterministic" and observation in ("observed", "correlated", "probable"):
             observation = "hypothesis"      # design: ambiguous attribution is a hypothesis, never raised above INFO
@@ -667,6 +730,9 @@ class Correlator:
                  "dlp_action": "observed_only", "dlp_file_count": int(finding["m"]),
                  "dlp_score_breakdown": json.dumps(parts, sort_keys=True, separators=(",", ":")),
                  "message": f"{title}: {int(finding['m'])} {spec['unit']} (version {version})"[:512]}
+        if spec["mode"] == "sequence":
+            event.update(finding.get("extra") or {})
+            event["message"] = f"{title}: {finding.get('msg') or spec['note']} (version {version})"[:512]
         if spec["mode"] == "ai":
             # AI rules count bytes, sessions or queries, not files: the destination describes the finding instead.
             event.pop("dlp_file_count")

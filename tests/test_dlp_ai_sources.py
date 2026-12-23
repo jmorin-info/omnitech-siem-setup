@@ -659,7 +659,7 @@ def test_simulation_reads_the_new_sources_only_when_enabled_and_prints_counts_on
 
 def test_coverage_names_every_rule_evaluated_or_the_reason_it_is_not():
     listed = [r for rules in NOT_EVALUATED.values() for r in rules]
-    assert sorted(listed + sorted(EVALUATED)) == [f"DLP-{n:03d}" for n in range(1, 38)]
+    assert sorted(listed + sorted(EVALUATED)) == [f"DLP-{n:03d}" for n in range(1, 39)]
     for rule in ("DLP-003", "DLP-005", "DLP-009", "DLP-012", "DLP-023", "DLP-024", "DLP-025", "DLP-027", "DLP-028", "DLP-029",
                  "DLP-030", "DLP-032"):
         assert rule in EVALUATED and EVALUATED[rule]["mode"] == "ai"

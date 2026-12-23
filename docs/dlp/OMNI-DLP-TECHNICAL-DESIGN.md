@@ -425,7 +425,7 @@ The size match is a strong hint but still a coincidence of time and size, so the
 
 ## Rule catalogue
 
-The catalogue is a versioned data file, [rules-catalogue.json](rules-catalogue.json), validated by [rules-catalogue.schema.json](schema/rules-catalogue.schema.json). The catalogue holds 37 rules: DLP-001 to DLP-032 as specified, and DLP-033 to DLP-037 for deletion, sharing and rights. Each rule declares: id, title and category; required sources and signals; window; thresholds with cautious defaults and an optional adaptive threshold; allowed exception kinds; the highest evidence level and observation class; severity (INFO or ELEVE); MITRE ATT&CK techniques; availability. All rules start in burn-in ([glossary](../glossary.md#burn-in)). Titles start with `DLP - ` and name no vendor; the three AI catalogue slots (DLP-023 to DLP-025) take a provider identifier from the destination catalogue.
+The catalogue is a versioned data file, [rules-catalogue.json](rules-catalogue.json), validated by [rules-catalogue.schema.json](schema/rules-catalogue.schema.json). The catalogue holds 38 rules: DLP-001 to DLP-032 as specified, DLP-033 to DLP-037 for deletion, sharing and rights, and DLP-038 for the collection-then-outbound sequence. Each rule declares: id, title and category; required sources and signals; window; thresholds with cautious defaults and an optional adaptive threshold; allowed exception kinds; the highest evidence level and observation class; severity (INFO or ELEVE); MITRE ATT&CK techniques; availability. All rules start in burn-in ([glossary](../glossary.md#burn-in)). Titles start with `DLP - ` and name no vendor; the three AI catalogue slots (DLP-023 to DLP-025) take a provider identifier from the destination catalogue.
 
 Availability values: `now` (data is already collected), `after-collection-change` (a logging, audit or collector change is needed first), `needs-extension` (reliable only with the optional browser extension), `not-feasible-v1`. No rule is `not-feasible-v1`: what V1 cannot do, content observation, is expressed through the evidence ceilings.
 
@@ -468,6 +468,7 @@ Availability values: `now` (data is already collected), `after-collection-change
 | DLP-035 | Mass sharing or broken permission inheritance | permission_change | after-collection-change | n3_file_associated | observed | ELEVE |
 | DLP-036 | Access granted to a guest or external account | share | after-collection-change | n3_file_associated | observed | ELEVE |
 | DLP-037 | Membership change of a group that grants access to classified shares | permission_change | now | n3_file_associated | observed | ELEVE |
+| DLP-038 | Mass collection followed by an outbound transfer | share | now | n3_file_associated | correlated | ELEVE |
 
 ## Passive guarantee
 
@@ -533,7 +534,7 @@ ISO/IEC 27001:2022 Annex A control 8.12 (Data leakage prevention) expects measur
 | Classify the information to protect (A.5.12, A.5.13) | Rule-based classification with owner and justification per rule. |
 | Identify the channels data can leave by | Destination catalogue: removable media, personal cloud, file sharing, webmail, AI services, external sharing links. |
 | Monitor the channels (A.8.16) and keep logs (A.8.15) | Sources and normalized events; isolated index with retention. |
-| Detect, report and handle anomalies | Rules DLP-001 to DLP-037, evidence-aware scoring, console views, internal digest. |
+| Detect, report and handle anomalies | Rules DLP-001 to DLP-038, evidence-aware scoring, console views, internal digest. |
 | Protect the privacy of people monitored (A.5.34) | Privacy principles, closed schema, audited access, retention, impact assessment before activation. |
 | **Prevent** disclosure | **Not covered.** V1 is a detective control by design. The statement of applicability should record 8.12 as partially implemented: detective measures in place, preventive measures (blocking, content inspection) out of scope. |
 

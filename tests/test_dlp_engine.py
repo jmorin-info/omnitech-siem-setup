@@ -510,10 +510,10 @@ def test_late_state_holds_hashes_and_no_file_path():
 
 def test_evaluated_and_not_evaluated_cover_the_catalogue_exactly_once():
     listed = [r for rules in NOT_EVALUATED.values() for r in rules]
-    assert sorted(listed + sorted(EVALUATED)) == [f"DLP-{n:03d}" for n in range(1, 38)]
+    assert sorted(listed + sorted(EVALUATED)) == [f"DLP-{n:03d}" for n in range(1, 39)]
     assert sorted(EVALUATED) == ["DLP-003", "DLP-005", "DLP-007", "DLP-009", "DLP-012", "DLP-013", "DLP-014", "DLP-015",
                                  "DLP-016", "DLP-017", "DLP-022", "DLP-023", "DLP-024", "DLP-025", "DLP-027", "DLP-028",
-                                 "DLP-029", "DLP-030", "DLP-032", "DLP-033", "DLP-034", "DLP-035", "DLP-036"]
+                                 "DLP-029", "DLP-030", "DLP-032", "DLP-033", "DLP-034", "DLP-035", "DLP-036", "DLP-038"]
     for rule_id in EVALUATED:
         for name in ("thr",):
             for threshold in EVALUATED[rule_id].get("thr", []):
