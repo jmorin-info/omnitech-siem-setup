@@ -53,7 +53,9 @@ window.socTodoKey=function(ev,k){if(ev&&(ev.key==="Enter"||ev.key===" ")){ev.pre
 document.addEventListener("soc:ui",function(){try{if($("#todo")&&$("#todo").firstChild)window.loadTodo();}catch(e){}});
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
   const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
-  Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),j("/health").catch(()=>null),cg]).then(([o,s,h,c])=>{
+  /* 23/12/2026 : la lecture /health que l'actualisation vient de faire est réutilisée (une lecture par cycle au lieu de deux). */
+  const hs=window.SOC_HEALTH,hp=hs&&hs.d&&Date.now()-hs.at<10000?Promise.resolve(hs.d):j("/health").catch(()=>null);
+  Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),hp,cg]).then(([o,s,h,c])=>{
   const L=[];const gs=((c&&c.groups)||[]).filter(g=>g.open);
   /* 22/12/2026 (console épurée, lot E2) : singulier / pluriel corrects, ancienneté du plus vieux élément (épuré seulement), chaque ligne ouvre la page déjà filtrée */
   const EP=!(window.socUi&&window.socUi.classic&&window.socUi.classic());

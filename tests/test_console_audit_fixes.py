@@ -159,3 +159,15 @@ def test_handler_arguments_use_the_handler_escaping():
         text = path.read_text(encoding="utf-8")
         bad += [path.name + ": " + m.group(0) for m in re.finditer(r"[(,]\s*(?:\\''\s*\+\s*|'\$\{)esc\(", text)]
     assert bad == []
+
+
+@needs_node
+@pytest.mark.parametrize("age_ms,expected", [(0, ["/siem-ops", "/soar"]), (60000, ["/health", "/siem-ops", "/soar"]), (None, ["/health", "/siem-ops", "/soar"])])
+def test_to_handle_list_reuses_the_health_read_of_the_refresh(age_ms, expected):
+    todo = piece(read("app-soar.js"), "window.loadTodo=function(){", "window.socTheme=function")
+    held = "undefined" if age_ms is None else "{d:{dark_hosts:[]},at:Date.now()-%d}" % age_ms
+    script = ('var LANG="fr";const window={SOC_CG:{groups:[]},SOC_HEALTH:' + held + '};let calls=[];\n'
+              'function j(p){calls.push(p);return Promise.resolve({});} function $(){return null;} function sevClass(){return "low";}\n' + todo
+              + '\nwindow.loadTodo();setTimeout(()=>console.log(JSON.stringify({calls:calls.sort()})),10);')
+    assert execute(script)["calls"] == expected
+    assert "window.SOC_HEALTH={d:h,at:Date.now()}" in piece(read("app.js"), "async function loadAll(", "\nlet TOPE=")

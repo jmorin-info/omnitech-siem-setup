@@ -471,7 +471,7 @@ async function loadAll(opts){
       // 21/12/2026 : indicateurs en objets distincts (/overview-stats) ; courbe, tactiques et top suivent la portée choisie
       ["/overview-stats",k=>renderKpis(k),"#kpis"],["/timeseries?scope="+sc,inScope(ts=>renderTs(ts))],["/by-tactic?scope="+sc,inScope(tac=>renderTac(tac))],
       ["/top-detections?scope="+sc,inScope(det=>renderDet(det))],["/top-sources",src=>renderSrc(src)],["/case-groups",inc=>renderCases(inc)],
-      ["/attack-matrix",mtx=>renderMatrix(mtx.matrix)],["/health",h=>renderHealth(h),"health"],["/risk",r=>renderRisk(r),"risk"]];
+      ["/attack-matrix",mtx=>renderMatrix(mtx.matrix)],["/health",h=>{window.SOC_HEALTH={d:h,at:Date.now()};renderHealth(h);},"health"],["/risk",r=>renderRisk(r),"risk"]];
     const out=await Promise.all(parts.map(([u,show])=>j(u).then(d=>{show(d);return {ok:true,d:d};}).catch(e=>({ok:false,e:e}))));
     if(out.some(x=>x.e==="auth"))throw"auth";
     loadDetections();
