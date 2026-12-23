@@ -4,6 +4,7 @@ from __future__ import annotations
 import errno
 import importlib.util
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -128,3 +129,72 @@ def test_site_owned_targets_are_real_manifest_entries():
     entries, errors = parse_manifest((ROOT / "manifeste-deploye.txt").read_text(encoding="utf-8"))
     assert not errors
     assert set(SITE_OWNED) <= {target for target, _ in entries}
+
+
+REPO_ZONES = ("limit_req_zone $binary_remote_addr zone=omni_auth:10m rate=30r/m;\n"
+              "limit_req_zone $binary_remote_addr zone=omni_api:10m  rate=5r/s;\n")
+
+
+def test_plan_names_the_nginx_zone_a_kept_site_file_does_not_declare(source, tmp_path):
+    root = tmp_path / "root"
+    write(source / "deploye/nginx/omni-ratelimit.conf", REPO_ZONES)
+    site = ("# site values\nlimit_req_zone $binary_remote_addr zone=omni_api:10m rate=20r/s;\n"
+            "#limit_req_zone $binary_remote_addr zone=omni_auth:10m rate=30r/m;\n")
+    kept = write(root / "etc/nginx/conf.d/omni-ratelimit.conf", site)
+    deployer = Deployer(source, home=source, root=root, runner=Runner())
+    plan = deployer.plan(["nginx"])
+    missing = [w for w in plan["warnings"] if "ne déclare pas" in w]
+    assert len(missing) == 1, plan["warnings"]
+    assert "/etc/nginx/conf.d/omni-ratelimit.conf" in missing[0] and "« omni_auth »" in missing[0]
+    assert "limit_req_zone $binary_remote_addr zone=omni_auth:10m rate=30r/m;" in missing[0], "the line to add by hand"
+    assert "omni_api" not in missing[0], "a zone the site declares with another rate is not reported"
+    deployer.apply(["nginx"])
+    assert kept.read_text() == site, "never overwritten, even when incomplete"
+
+
+def test_plan_is_silent_when_the_kept_site_file_declares_every_zone(source, tmp_path):
+    root = tmp_path / "root"
+    write(source / "deploye/nginx/omni-ratelimit.conf", REPO_ZONES)
+    write(root / "etc/nginx/conf.d/omni-ratelimit.conf",
+          "limit_req_zone $binary_remote_addr zone=omni_api:20m rate=20r/s;\n"
+          "limit_req_zone $binary_remote_addr zone=omni_auth:20m rate=60r/m;\nlimit_req_zone $server_name zone=site_extra:1m rate=1r/s;\n")
+    plan = Deployer(source, home=source, root=root, runner=Runner()).plan(["nginx"])
+    assert not [w for w in plan["warnings"] if "ne déclare pas" in w]
+
+
+def test_every_nginx_zone_used_by_the_repository_is_declared_by_its_rate_limit_file():
+    """The plan compares a kept site file with the zones the repository file declares: that only protects a
+    site if nothing in the repository uses a zone declared nowhere."""
+    declared = set(engine.NGINX_ZONE.findall((ROOT / "deploye/nginx/omni-ratelimit.conf").read_text(encoding="utf-8")))
+    assert {"omni_api", "omni_auth"} <= declared
+    files = [*ROOT.glob("*.sh"), *(p for d in ("tools", "deploye") for p in (ROOT / d).rglob("*") if p.is_file())]
+    used = {}
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for zone in re.findall(r"limit_req\s+zone=([A-Za-z0-9_]+)", text):
+            used.setdefault(zone, path.relative_to(ROOT).as_posix())
+    assert used, "the search still finds the known users"
+    assert not {zone: where for zone, where in used.items() if zone not in declared}
+
+
+def test_snapshot_settings_file_has_no_key_without_a_default_in_the_robot():
+    """/etc/oms-snap-siem.conf is kept as the site wrote it: a key added to the repository file must have a
+    default in the robot, otherwise an older site file would leave it unset."""
+    robot = (ROOT / "deploye/sbin/oms-snap-siem").read_text(encoding="utf-8")
+    before_conf = robot.split('. "$CONF"', 1)
+    assert len(before_conf) == 2, "the robot still sources its settings file"
+    defaults = set(re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=", before_conf[0]))
+    keys = set(re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=", (ROOT / "deploye/etc/oms-snap-siem.conf").read_text(encoding="utf-8")))
+    assert keys and keys <= defaults, sorted(keys - defaults)
+
+
+def test_status_and_coherence_tools_know_the_same_site_owned_files():
+    from omni_update import status
+    spec = importlib.util.spec_from_file_location("omni_coherence_check_site", ROOT / "tools/omni-coherence-check.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["omni_coherence_check_site"] = module
+    spec.loader.exec_module(module)
+    assert tuple(status.SITE_OWNED) == tuple(SITE_OWNED) == tuple(module.FICHIERS_DE_SITE)

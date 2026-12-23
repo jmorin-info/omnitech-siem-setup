@@ -63,6 +63,26 @@ NOTES = {
 # Fichiers réglés par chaque site : posés s'ils sont absents (valeurs par défaut du dépôt), jamais remplacés
 # ensuite. Un écart avec le dépôt est signalé dans le plan et se traite à la main.
 SITE_OWNED = ("/etc/oms-snap-siem.conf", "/etc/nginx/conf.d/omni-ratelimit.conf")
+# Ce que le dépôt attend d'un fichier de site conservé. Zones nginx : toute zone citée par un bloc du dépôt
+# (limit_req zone=...) est déclarée dans deploye/nginx/omni-ratelimit.conf (tests/test_deploy_safety.py le
+# vérifie) ; une zone que le fichier du site ne déclare pas ferait échouer « nginx -t » au premier bloc qui
+# l'emploie. Le plan la nomme, avec la ligne à ajouter à la main. /etc/oms-snap-siem.conf n'a rien de tel :
+# chaque clé a une valeur par défaut dans le robot (même test).
+RATELIMIT_CONF = "/etc/nginx/conf.d/omni-ratelimit.conf"
+NGINX_ZONE = re.compile(r"(?m)^[ \t]*limit_req_zone\s[^;#\n]*\bzone=([A-Za-z0-9_]+):")
+
+
+def site_missing(target, site_data, repo_data):
+    """Lines of the repository file that declare something a kept site file does not: [(name, line)]."""
+    if target != RATELIMIT_CONF:
+        return []
+    have = set(NGINX_ZONE.findall(site_data.decode("utf-8", "replace")))
+    missing = []
+    for line in repo_data.decode("utf-8", "replace").splitlines():
+        found = NGINX_ZONE.match(line)
+        if found and found.group(1) not in have:
+            missing.append((found.group(1), " ".join(line.split())))
+    return missing
 TRANSACTION_RE = re.compile(r"[a-f0-9]{32}")
 SETTLE_SECONDS = 5
 SECRET_ENV = re.compile(rb"(?im)^\s*Environment=.*(pass|secret|token|key)")
@@ -277,7 +297,8 @@ class Deployer:
                 return {**item, "state": "droits" if current_mode != item["mode"] else "identique"}
             if target in SITE_OWNED:
                 return {**item, "state": "site", "sha_before": before, "mode_before": current_mode,
-                        "reason": "fichier de site différent du dépôt : conservé"}
+                        "reason": "fichier de site différent du dépôt : conservé",
+                        "missing": site_missing(target, physical.read_bytes(), data)}
             item.update(state="remplacer", sha_before=before, mode_before=current_mode)
         else:
             item.update(state="creer", sha_before=None)
@@ -418,6 +439,11 @@ class Deployer:
         if site_kept:
             warnings.append("fichier(s) de site différent(s) du dépôt, conservé(s) (comparer et reporter à la main) : "
                             + ", ".join(site_kept))
+        for item in files:
+            for name, line in item.get("missing") or []:
+                warnings.append(f"{item['target']} (fichier de site conservé) ne déclare pas la zone nginx « {name} » "
+                                "citée par des blocs du dépôt : « nginx -t » échouera au premier bloc qui l'emploie. "
+                                "Ajouter à la main : " + line)
         legacy = [item["target"] for item in files if item.get("note")]
         if legacy:
             warnings.append(f"{len(legacy)} fichier(s) identique(s) à la production référencent encore {LEGACY_HOME} "

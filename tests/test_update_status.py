@@ -314,3 +314,17 @@ def test_stale_threat_intel_feed_is_flagged():
     assert stale["status"] == "attention" and "figé" in stale["detail"]
     fake.put("/etc/graylog/lookup/ti-c2-ip.csv", "ip,malware\n", mtime=NOW - 3600)
     assert status.threat_intel_feeds(fake)[0]["status"] == "attention"
+
+
+def test_content_layer_does_not_count_a_tuned_site_file_as_drift(tmp_path):
+    fake = FakeSystem()
+    source = tmp_path
+    fake.put(source / "manifeste-deploye.txt",
+             "/etc/oms-snap-siem.conf\tdeploye/etc/oms-snap-siem.conf\n/usr/local/sbin/a\tdeploye/sbin/a\n")
+    fake.put("/etc/oms-snap-siem.conf", b"GARDER=5\n")
+    fake.put(source / "deploye/etc/oms-snap-siem.conf", b"GARDER=3\n")
+    fake.put("/usr/local/sbin/a", b"same")
+    fake.put(source / "deploye/sbin/a", b"same")
+    manifest = {i["name"]: i for i in status.collect_content(fake, source)["items"]}["code déployé (manifeste)"]
+    assert manifest["status"] == "ok" and manifest["different"] == [] and manifest["site"] == ["/etc/oms-snap-siem.conf"]
+    assert "1 fichier(s) de site conservé(s)" in manifest["detail"]

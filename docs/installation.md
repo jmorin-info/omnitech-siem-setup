@@ -605,7 +605,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `39-collect-health.sh` | Collection coverage and silent hosts | extension | yes |
 | `40-purge-logs.sh` | Purges log index content, keeps configuration | **destructive** | no; manual only, after a backup, needs `CONFIRM=OUI` |
 | `40-ueba-ndr.sh` | [UEBA](glossary.md#ueba) and [NDR](glossary.md#ndr) robots | extension | yes |
-| `41-retention-iso.sh` | Noise reduction pipeline; its retention part is superseded by 83 and only applied with `RETENTION_ISO_FORCE=1` | extension | yes |
+| `41-retention-iso.sh` | Noise reduction pipeline; its retention part is superseded by 83 and only applied with `RETENTION_ISO_FORCE=1`; writes the retention policy read from Graylog to `/var/lib/omni-siem/retention-policy.md` | extension | yes |
 | `42-carte-cyber.sh` | Live flow map served under `/kit/` | extension | yes |
 | `43-ndr-dns.sh` | DNS tunnel and [exfiltration](glossary.md#exfiltration) detection | extension | yes |
 | `45-monthly-report.sh` | Monthly executive report | extension | not declared |
