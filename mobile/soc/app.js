@@ -1079,8 +1079,8 @@ function openEntity(full,label,size,kind){
     const loaded=(d.events||[]).length;
     const more=d.has_more?`<button class="entMore" data-onclick="entMore()">${t("load_more")} (${loaded} / ${(d.total||0).toLocaleString("fr")})</button>`:(loaded>20?`<div class="muted" style="text-align:center;margin-top:8px;font-size:11px">${loaded} ${t("events_shown")}</div>`:'');
     $("#emc").innerHTML=`<div class="grip"></div>
-      <div class="ehd"><div class="entsum"><span class="entsum__k">${LANG==="en"?"Identity":"Identité"}</span> <b class="entsum__id">${esc(full||label||"")}</b> <span class="muted">· <b style="color:var(--cy)">${(d.total||0).toLocaleString("fr")}</b> ${t("ent_detn")}</span></div><button class="watchbtn${d.watched?' on':''}" id="watchBtn" data-onclick="toggleWatch()" title="${t("watch_hint")}">👁 <span>${d.watched?t("watch_on"):t("watch_off")}</span></button></div>
-      ${(d.linked&&d.linked.length>1)?`<div class="idu"><span class="idulb">${ic("network")} ${t("id_unified").replace("{n}",d.linked.length)}</span> ${d.linked.slice(0,5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}${d.linked.length>5?`<details class="idumore"><summary>${LANG==="en"?"+ "+(d.linked.length-5)+" more accounts":"+ "+(d.linked.length-5)+" autres comptes"}</summary>${d.linked.slice(5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}</details>`:""}</div>`:''}
+      <div class="ehd"><div class="entsum"><span class="entsum__k">${LANG==="en"?"Identity":"Identité"}</span> <b class="entsum__id">${esc(full||label||"")}</b> <span class="muted">${epureOn()?"":"· "}<b style="color:var(--cy)">${(d.total||0).toLocaleString("fr")}</b> ${t("ent_detn")}</span></div><button class="watchbtn${d.watched?' on':''}" id="watchBtn" data-onclick="toggleWatch()" title="${t("watch_hint")}">👁 <span>${d.watched?t("watch_on"):t("watch_off")}</span></button></div>
+      ${(d.linked&&d.linked.length>1)?`<div class="idu"><span class="idulb">${ic("network")} ${t("id_unified").replace("{n}",d.linked.length).replace(epureOn()?/\s*:\s*$/:/$^/,"")}</span> ${d.linked.slice(0,5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}${d.linked.length>5?`<details class="idumore"><summary>${LANG==="en"?"+ "+(d.linked.length-5)+" more accounts":"+ "+(d.linked.length-5)+" autres comptes"}</summary>${d.linked.slice(5).map(a=>`<span class="idchip">${esc(a)}</span>`).join("")}</details>`:""}</div>`:''}
       ${entScoreBanner(d)}
       <div id="expWrap"></div>
       <div id="emsEntWrap"></div>
@@ -1100,7 +1100,7 @@ function entRetry(){if(ENT_CUR)openEntity(ENT_CUR.full,ENT_CUR.label,ENT_SIZE,EN
 function loadEntityNetwork(u){const w=$("#netEntWrap");if(!w)return;w.innerHTML="";
   j("/entity-network?u="+encodeURIComponent(u)).then(d=>{if(!d||!d.found)return;const EN=LANG==="en";
     const hasSec=(d.tags||[]).length>0;const col=hasSec?"var(--sev-high)":"var(--sev-medium)";
-    let h='<div class="blk" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
+    let h='<div class="blk entcard" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
       +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("network")+' '+(EN?"Network / infra activity":"Activité réseau / infra")
       +'<span class="muted" style="margin-left:auto;font-size:11px">'+(d.total||0)+' '+(EN?"events / 14d":"events / 14j")+'</span></div>'
       +'<div style="font-size:13px;margin-top:6px">';
@@ -1114,7 +1114,7 @@ function loadEntityNetwork(u){const w=$("#netEntWrap");if(!w)return;w.innerHTML=
 function loadEntityEms(u){const w=$("#emsEntWrap");if(!w)return;w.innerHTML="";
   j("/entity-ems?u="+encodeURIComponent(u)).then(d=>{if(!d||!d.found)return;const EN=LANG==="en";
     const crit=(d.malware||d.av_off);const col=crit?"var(--sev-critical)":(d.vuln?"var(--sev-high)":"var(--sev-medium)");
-    let h='<div class="blk" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
+    let h='<div class="blk entcard" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
       +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("cpu")+' '+(EN?"Endpoint state (FortiClient EMS)":"État endpoint (FortiClient EMS)")
       +'<span class="muted" style="margin-left:auto;font-size:11px">'+(d.total||0)+' '+(EN?"events / 30d":"events / 30j")+'</span></div>'
       +'<div style="font-size:13px;margin-top:6px">';
@@ -1131,7 +1131,7 @@ function loadExposure(u){const w=$("#expWrap");if(!w)return;w.innerHTML="";
   j("/entity-exposure?u="+encodeURIComponent(u)).then(d=>{if(!d||!d.found){return;}
     const EN=LANG==="en";const jr=d.jewels_reached||[];
     const crit=jr.length>0;const col=crit?"var(--sev-critical)":(d.is_chokepoint?"var(--sev-high)":"var(--sev-medium)");
-    let h='<div class="blk" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
+    let h='<div class="blk entcard" style="border:1px solid color-mix(in srgb,'+col+' 27%,transparent);border-radius:10px;padding:10px 12px;background:color-mix(in srgb,'+col+' 5%,transparent)">'
       +'<div class="lbl" style="display:flex;align-items:center;gap:8px">'+ic("target")+' '+(EN?"Attack-path exposure":"Exposition (chemins d'attaque)")
       +'<button class="stb" style="margin-left:auto" data-onclick="simResponse(\''+_jsq(d.entity)+'\')">'+(EN?"Simulate response":"Simuler la réponse")+'</button></div>'
       +'<div style="font-size:13px;margin-top:6px">';
@@ -1162,9 +1162,9 @@ function renderInvestigation(d){const w=$("#invWrap");if(!w||!d)return;
       <div class="ik"><div class="ikv mono">${cs.length}</div><div class="iks">${t("k_countries")}</div></div>
       <div class="ik"><div class="ikv mono">${(a.ips||[]).length}</div><div class="iks">${t("k_ips")}</div></div></div>`;
     h+=`<div class="lbl2">${t("inv_authmap")}</div>`+
-      cs.slice(0,10).map(c=>`<div class="georow"><span class="gflag">${flagOf(c.k)}</span><span class="gcc">${esc(c.k)}</span>
+      (scOn()?'<div class="invgeo" id="invGeo"></div>':cs.slice(0,10).map(c=>`<div class="georow"><span class="gflag">${flagOf(c.k)}</span><span class="gcc">${esc(c.k)}</span>
         <div class="gbar"><div style="width:${Math.max(4,Math.round(c.n/cmax*100))}%"></div></div>
-        <span class="gn mono">${(c.n||0).toLocaleString("fr")}</span></div>`).join("");
+        <span class="gn mono">${(c.n||0).toLocaleString("fr")}</span></div>`).join(""));
     h+=`<div class="lbl2">${t("inv_timeline")}</div><div class="invtl"><canvas id="invTl"></canvas></div>`;
     h+=`<div class="lbl2">${t("inv_ips")} <span class="muted" style="font-weight:400">${t("inv_ips_hint")}</span></div>`+
       (a.ips||[]).map(i=>`<div class="iprow"><span class="gflag">${flagOf(i.cc)}</span>
@@ -1190,6 +1190,7 @@ function renderInvestigation(d){const w=$("#invWrap");if(!w||!d)return;
   if(src.length){h+=`<div class="lbl2">${t("inv_presence")} (${d.days} ${daySuffix})</div><div>`+
     src.map(s=>`<span class="pchip">${esc(s.k)} · ${(s.n||0).toLocaleString("fr")}</span>`).join(" ")+`</div>`;}
   w.innerHTML=`<div class="blk inv"><div class="lbl">${ic("globe")} ${t("inv_title")}</div>${h||'<div class="muted">'+t("inv_none")+'</div>'}</div>`;
+  const geo=$("#invGeo");if(geo&&window.socChart&&window.socChart.bars)window.socChart.bars(geo,{aria:t("inv_authmap"),items:((a.countries||[]).slice(0,10)).map(c=>({label:(flagOf(c.k)+" "+c.k).trim(),v:c.n}))});
   if(a.total&&(a.timeline||[]).length){const tl=a.timeline;
     invTlChart("invTl",tl);}
   if(wn.total&&(wn.timeline||[]).length){const tl=wn.timeline;
@@ -1396,7 +1397,7 @@ function entScoreBanner(d){
     var bar=function(v,lab){v=v||0;var bc=v>=70?"var(--sev-critical)":v>=45?"var(--sev-high)":"var(--sev-medium)";
       return '<div class="rbk"><span class="rbl">'+lab+'</span><span class="rbt"><span class="rbf" style="width:'+Math.max(3,Math.min(100,v))+'%;background:'+bc+'"></span></span><span class="rbv mono">'+v+'</span></div>';};
     out+='<div class="riskbanner '+rc+'"><div class="rg"><div class="rgs mono">'+r.score+'</div>'+
-      '<div class="rgmeta"><div class="rgl">'+t("risk_"+(r.label||"minimal"))+'</div><div class="rgsub">'+t("risk_fused")+'</div></div></div>'+
+      '<div class="rgmeta"'+(entWhy(d)?' title="'+esc(t("risk_fused"))+'"':'')+'><div class="rgl">'+t("risk_"+(r.label||"minimal"))+'</div><div class="rgsub">'+t("risk_fused")+'</div>'+(entWhy(d)?'<div class="rgwhy"><span class="rgwhy__k">'+(LANG==="en"?"Main reason":"Raison principale")+'</span> '+esc(entWhy(d))+'</div>':'')+'</div></div>'+
       '<div class="rcomp">'+bar(c.ml,t("esc_ml"))+bar(c.ueba,t("esc_ueba"))+bar(c.detection,t("risk_det"))+
       (r.corroboration>=2?'<div class="rcorr">'+ic("network")+' '+t("risk_corrob")+'</div>':'')+'</div></div>';
   }

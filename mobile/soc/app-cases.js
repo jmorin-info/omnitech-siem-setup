@@ -708,14 +708,18 @@ if (typeof _openEntity === "function") {
 }
 /* Dossier d'entité : l'application écrit tout son contenu dans #emc ; on y pose, à chaque réécriture, l'en-tête commun
    (Retour, Copier le lien, Graylog, Fermer) et la liste des incidents liés. */
+var ENT_GL = "";   // 23/12/2026 : lien Graylog du dossier ouvert, posé dans la rangée d'actions en affichage épuré
+function epureUi() { try { return !(window.socUi && window.socUi.classic && window.socUi.classic()); } catch (e) { return true; } }
 function entHead(top) {
   var prev = STACK.length > 1 ? STACK[STACK.length - 2] : null, pg = prev && prev.t === "case" ? byKey(prev.key) : null;
   var w = pg ? winOfGroup(pg) : null, names = [top.full, top.label].filter(function (v, i, a) { return v && a.indexOf(v) === i; });
   var q = names.map(function (v) { return qEnt(v); }).join(" OR ");
+  var glA = '<a class="ui-btn ui-btn--sm" href="' + esc(glFor(q, w)) + '" target="_blank" rel="noopener" title="' + esc(T("Graylog, fenêtre : ", "Graylog, window: ") + winLabel(w)) + '">Graylog ↗</a>';
+  ENT_GL = glA.replace("ui-btn ui-btn--sm", "ui-btn");
   var el = document.createElement("div"); el.className = "ui-drawer__head cs-ehead";
   el.innerHTML = (prev ? '<button type="button" class="ui-btn ui-btn--sm" data-cs-act="back" aria-label="' + esc(T("Retour à ", "Back to ") + (pg ? titleOf(pg) : String(prev.label || prev.full || ""))) + '">' + esc(T("← Retour", "← Back")) + '</button>' : "") +
     '<div class="cs-head__main"><div class="cs-lbl">' + esc(T("Dossier 360° · entité", "360° dossier · entity")) + '</div><h2 class="ui-drawer__title">' + esc(top.label || top.full || "") + '</h2></div>' +
-    '<div class="cs-head__btns"><a class="ui-btn ui-btn--sm" href="' + esc(glFor(q, w)) + '" target="_blank" rel="noopener" title="' + esc(T("Graylog, fenêtre : ", "Graylog, window: ") + winLabel(w)) + '">Graylog ↗</a>' +
+    '<div class="cs-head__btns">' + (epureUi() ? "" : glA) +
     '<button type="button" class="ui-btn ui-btn--sm" data-cs-act="copy-ent">' + esc(T("Copier le lien", "Copy link")) + '</button>' +
     '<button type="button" class="ui-btn ui-btn--sm" data-cs-act="close" aria-label="' + esc(T("Fermer le détail (Échap)", "Close the detail (Esc)")) + '">' + esc(T("Fermer", "Close")) + '</button></div>';
   return el;
@@ -729,9 +733,19 @@ function chromeEnt() {
     var list = GROUPS.filter(function (g) { return (g.entities || []).some(function (e) { var a = String(e).toLowerCase(); return a === String(top.full || "").toLowerCase() || a === String(top.label || "").toLowerCase() || a.split("\\").pop() === String(top.label || "").toLowerCase(); }); })
       .sort(function (a, b) { return ((b.open ? 1 : 0) - (a.open ? 1 : 0)) || (rank(sev(b)) - rank(sev(a))); }).slice(0, 8);
     var box = document.createElement("div"); box.className = "cs-linked blk";
-    var rb = canRespond() ? '<div class="ui-btn-row">' + respondBtn("respond-ent") + '</div>' : "";
+    var epure = epureUi(), rb = canRespond() && !epure ? '<div class="ui-btn-row">' + respondBtn("respond-ent") + '</div>' : "";
     box.innerHTML = '<div class="lbl">' + esc(T("Incidents liés à cette entité", "Incidents tied to this entity")) + '</div>' + (list.length ? '<div class="cs-rels">' + list.map(function (x) { return groupBtn(x, [top.full, top.label]); }).join("") + '</div>' : '<div class="ui-muted">' + esc(T("Aucun incident corrélé sur la période.", "No correlated incident over the period.")) + '</div>') + rb;
-    ehd.parentNode.insertBefore(box, ehd.nextSibling);
+    var anchor = ehd;
+    if (epure) {
+      // affichage épuré : identité, score, puis UNE rangée d'actions (Surveiller, Proposer une réponse, Graylog), puis les incidents liés
+      ["idu", "riskbanner", "escRow"].forEach(function (c) { var n = emc.querySelector("." + c); if (n) anchor = n; });
+      var acts = document.createElement("div"); acts.className = "ent-acts";
+      var wb = emc.querySelector("#watchBtn"); if (wb) acts.appendChild(wb);
+      var tmp = document.createElement("div"); tmp.innerHTML = respondBtn("respond-ent") + ENT_GL;
+      while (tmp.firstChild) acts.appendChild(tmp.firstChild);
+      anchor.parentNode.insertBefore(acts, anchor.nextSibling); anchor = acts;
+    }
+    anchor.parentNode.insertBefore(box, anchor.nextSibling);
   }
 }
 (function () { var emc = emcEl(); if (!emc) return;
