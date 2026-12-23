@@ -99,7 +99,7 @@ def test_login_distinguishes_lockout_and_disables_the_button():
 
 def test_entity_dossier_ignores_stale_responses():
     js = read("app.js")
-    assert "const tok=++ENT_TOK" in js and js.count("if(tok!==ENT_TOK)return;") == 2
+    assert "const tok=++ENT_TOK" in js and js.count("if(tok!==ENT_TOK)return;") == 3  # dossier, sign-in panel error, investigation error
 
 
 def test_background_timers_skip_hidden_tabs():

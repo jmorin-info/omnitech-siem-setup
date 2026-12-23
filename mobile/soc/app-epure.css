@@ -480,6 +480,13 @@ html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts :is(.ui-b
 }
 html:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts :is(.ui-btn, .watchbtn):hover{ background: var(--fill-2); }
 html[data-theme]:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts .watchbtn.on{ background: var(--accent-soft); color: var(--accent); }
+/* 23/12/2026 : sur un téléphone les trois actions ne tiennent pas sur une rangée et « Graylog » passait seul à la ligne ;
+   deux colonnes égales (Surveiller, Graylog), « Proposer une réponse » sur toute la largeur en dessous. */
+@media (max-width: 480px){
+  html:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts{ display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: dense; }
+  html:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts > [data-cs-act="respond-ent"]{ grid-column: 1 / -1; }
+  html:not([data-ui="classic"]) #emc:not(.cs-case) .ent-acts > :is(.ui-btn, .watchbtn){ justify-content: center; text-align: center; }
+}
 /* sections : séparées par l'espace, un titre discret en phrase */
 html:not([data-ui="classic"]) #emc:not(.cs-case) .blk{ margin-top: var(--sp-6); }
 html:not([data-ui="classic"]) #emc:not(.cs-case) :is(.blk > .lbl, .lbl2, .cs-linked > .lbl){
