@@ -209,3 +209,22 @@ def test_pipeline_list_read_is_tried_again(graylog):
     result, state = graylog({"pipelines": [pipeline(PIPE_OLD)], "fail_times": {"GET pipeline": 1}}, "ensure_pipeline", "P", PIPE_NEW)
     assert "rc=0" in result.stdout and "id=p1" in result.stdout, result.stdout + result.stderr
     assert len(gets(state)) == 2 and state["pipelines"][0]["source"] == PIPE_NEW
+
+
+def test_refused_rule_creation_is_reported_as_a_failure(graylog):
+    result, state = graylog({"fail": {"POST rule": 400}}, "ensure_rule", "demo", NEW)
+    assert "rc=1" in result.stdout, result.stdout + result.stderr
+    assert "regle 'demo' REFUSEE" in result.stdout and "[+]" not in result.stdout
+    assert state["rules"] == [] and "writes" not in state
+
+
+def test_strict_installer_stops_on_a_refused_rule_creation_and_says_which_rule(graylog):
+    result, _ = graylog({"fail": {"POST rule": 400}}, "ensure_rule", "demo", NEW, strict=True)
+    assert result.returncode != 0 and "after" not in result.stdout
+    assert "regle 'demo' REFUSEE" in result.stdout, "the stop names the refused rule"
+
+
+def test_refused_pipeline_creation_is_reported_and_returns_no_id(graylog):
+    result, state = graylog({"fail": {"POST pipeline": 400}}, "ensure_pipeline", "P", PIPE_NEW)
+    assert "rc=1" in result.stdout and "id=\n" in result.stdout, result.stdout + result.stderr
+    assert "pipeline 'P' REFUSE" in result.stderr and state["pipelines"] == []

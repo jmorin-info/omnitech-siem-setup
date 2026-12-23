@@ -122,7 +122,7 @@ _list_down_hint="Relancer le script une fois Graylog disponible : ce qui est dej
 # ensure_rule <titre>  (source DSL sur stdin) : cree ou MET A JOUR si different.
 # Code 1, sans rien ecrire, si la liste des regles n'a pas pu etre lue malgre les nouvelles tentatives de
 # api_get_list (une lecture en echec ne vaut pas « regle absente ») ; code 1 si l'API refuse la mise a jour
-# (l'ancienne source reste en service).
+# (l'ancienne source reste en service) ou la creation (regle absente, rien n'est cree).
 ensure_rule() {
   local TITLE="$1" SRC; SRC="$(cat)"
   local LIST CUR ID CURSRC BODY
@@ -132,9 +132,13 @@ ensure_rule() {
   fi
   CUR="$(jq -r --arg t "${TITLE}" '[.[] | select(.title==$t)][0] // empty | @base64' <<<"${LIST}")"
   if [[ -z "${CUR}" ]]; then
-    ID="$(jq -n --arg t "${TITLE}" --arg s "${SRC}" '{title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}' \
-          | api_post "/system/pipelines/rule" | jqr '.id')"
-    [[ -n "${ID}" && "${ID}" != "null" ]] && ok "regle '${TITLE}'" || warn "regle '${TITLE}' REFUSEE"
+    # Le test porte sur l'affectation elle-meme : sous « set -e », une creation refusee arretait le script ici,
+    # avant le message, sans dire quelle regle.
+    if ! ID="$(jq -n --arg t "${TITLE}" --arg s "${SRC}" '{title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}' \
+          | api_post "/system/pipelines/rule" | jqr '.id')" || [[ -z "${ID}" || "${ID}" == "null" ]]; then
+      warn "regle '${TITLE}' REFUSEE (creation refusee par l'API, regle absente)"; return 1
+    fi
+    ok "regle '${TITLE}'"
   else
     ID="$(echo "${CUR}" | base64 -d | jq -r '.id')"
     CURSRC="$(echo "${CUR}" | base64 -d | jq -r '.source')"
