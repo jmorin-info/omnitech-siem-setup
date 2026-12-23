@@ -359,6 +359,9 @@ class Correlator:
                     findings = self._window_findings(rule_id, spec, ukey, recs)
                 if spec["mode"] not in ("event", "novelty"):
                     findings = self._merge_episode_findings(rule_id, spec, entry, findings)
+                if spec["mode"] in ("slide", "chain"):
+                    for finding in findings:
+                        self._measure(rule_id, spec, recs, finding)
                 for finding in findings:
                     event = self._to_event(rule_id, spec, ukey, entry, finding)
                     if event:
@@ -529,6 +532,30 @@ class Correlator:
             # member events: the compact records of the group inside the cluster (identifiers only)
             cluster["eis"] = [r.get("ei") for r in recs if cluster["s"] <= r["t"] <= cluster["e"] and spec["group"](r) is not None]
         return clusters
+
+    def _measure(self, rule_id, spec, recs, finding):
+        """23/12/2026 (review): the count of a window or chain finding is the whole of its extent, not the peak of one
+        window: two folded clusters of 60 files are 120 files, and a file met twice counts once for a distinct metric.
+        A chain counts its second stage (the deletions of DLP-034); DLP-035 the larger of its two operations."""
+        minlevel = self._minlevel(rule_id, spec)
+        stages = ([], [])
+        for r in recs:
+            if r["t"] < finding["s"]:
+                continue
+            if r["t"] > finding["e"]:
+                break
+            g = spec["group"](r)
+            if g is not None and r["l"] >= minlevel:
+                stages[g].append(r)
+        if spec["mode"] == "chain":
+            m = len({r["f"] for r in stages[1]})
+        elif rule_id == "DLP-035":
+            m = max(len(stages[0]), len(stages[1]))
+        elif spec["metric"] == "distinct":
+            m = len({r["f"] for r in stages[0]})
+        else:
+            m = len(stages[0])
+        finding["m"] = max(m, finding["m"])
 
     def _merge_episode_findings(self, rule_id, spec, entry, findings):
         """One finding per episode (23/12/2026). Two clusters of one rule and one person that are less than a window apart

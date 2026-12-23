@@ -36,3 +36,14 @@ def test_signal_lists_recipients_in_its_own_field_and_raw_events_keep_one_recipi
     assert validate_event(sig, SCHEMA) == []
     raw = [e for e in events if not e.get("dlp_rule_id")]
     assert sorted(e["dlp_target_account"] for e in raw) == [f"p{i}@other.example" for i in range(3)]
+
+
+# --------------------------------------------------------------------------- merged volume
+def test_merged_volume_is_the_union_of_the_members_not_the_largest_part():
+    first = [fs("alice", f"s:\\Finance\\a{i}.xlsx", T0 + i, flags=("delete",)) for i in range(120)]
+    second = [fs("alice", f"s:\\Finance\\b{i}.xlsx", T0 + 1000 + i, flags=("delete",)) for i in range(120)]
+    out = rules_of(new_engine().process(first + second, T0 + 1500), "DLP-033")
+    assert len(out) == 1 and out[0]["dlp_file_count"] == 240
+    again = [fs("alice", f"s:\\Finance\\a{i}.xlsx", T0 + 1200 + i, flags=("delete",)) for i in range(20)]
+    out = rules_of(new_engine().process(first + second + again, T0 + 1500), "DLP-033")
+    assert out[0]["dlp_file_count"] == 240                    # the same files again are not counted twice
