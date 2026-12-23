@@ -95,14 +95,40 @@ get_stream_id() {
 }
 
 # ------------------------------------------------------------------- pipelines
+# api_get_list <chemin> : liste JSON (tableau) sur stdout. Une lecture en echec (Graylog qui redemarre, 503) est
+# retentee : OMNI_API_LIST_TRIES tentatives au total (5 par defaut), espacees de OMNI_API_LIST_WAIT secondes
+# multipliees par le rang de la tentative (5 par defaut, soit 5, 10, 15 puis 20 s). Code 1 et rien sur stdout si
+# toutes echouent. Apres un echec complet, l'appelant pose OMNI_API_LIST_DOWN=1 : les lectures suivantes du meme
+# shell ne font plus qu'une tentative (un Graylog arrete ne coute pas 50 s par regle a un installateur sans -e).
+OMNI_API_LIST_DOWN=0
+api_get_list() {
+  local path="$1" tries="${OMNI_API_LIST_TRIES:-5}" wait="${OMNI_API_LIST_WAIT:-5}" n=1 out
+  [[ "${tries}" =~ ^[1-9][0-9]?$ ]] || tries=5
+  [[ "${wait}" =~ ^[0-9]{1,3}$ ]] || wait=5
+  if (( OMNI_API_LIST_DOWN )); then tries=1; fi
+  while :; do
+    if out="$(api_get "${path}")" && jq -e 'type == "array"' <<<"${out}" >/dev/null 2>&1; then
+      printf '%s\n' "${out}"; return 0
+    fi
+    if (( n >= tries )); then break; fi
+    warn "lecture de ${path} en echec (tentative ${n}/${tries}), nouvel essai dans $(( wait * n )) s" >&2
+    sleep "$(( wait * n ))"; n=$(( n + 1 ))
+  done
+  return 1
+}
+# Message commun d'abandon : dit quoi faire, et que relancer ne casse rien.
+_list_down_hint="Relancer le script une fois Graylog disponible : ce qui est deja a jour est laisse tel quel, un second passage converge."
+
 # ensure_rule <titre>  (source DSL sur stdin) : cree ou MET A JOUR si different.
-# Code 1, sans rien ecrire, si la liste des regles n'a pas pu etre lue (une lecture en echec ne vaut pas
-# « regle absente ») ; code 1 si l'API refuse la mise a jour (l'ancienne source reste en service).
+# Code 1, sans rien ecrire, si la liste des regles n'a pas pu etre lue malgre les nouvelles tentatives de
+# api_get_list (une lecture en echec ne vaut pas « regle absente ») ; code 1 si l'API refuse la mise a jour
+# (l'ancienne source reste en service).
 ensure_rule() {
   local TITLE="$1" SRC; SRC="$(cat)"
   local LIST CUR ID CURSRC BODY
-  if ! LIST="$(api_get "/system/pipelines/rule")" || ! jq -e 'type == "array"' <<<"${LIST}" >/dev/null 2>&1; then
-    warn "regle '${TITLE}' : liste des regles illisible, rien n'est ecrit"; return 1
+  if ! LIST="$(api_get_list "/system/pipelines/rule")"; then
+    OMNI_API_LIST_DOWN=1
+    warn "regle '${TITLE}' : liste des regles illisible, rien n'est ecrit pour cette regle. ${_list_down_hint}"; return 1
   fi
   CUR="$(jq -r --arg t "${TITLE}" '[.[] | select(.title==$t)][0] // empty | @base64' <<<"${LIST}")"
   if [[ -z "${CUR}" ]]; then
@@ -132,8 +158,8 @@ ensure_rule() {
 ensure_pipeline() {
   local TITLE="$1" SRC; SRC="$(cat)"
   local LIST CUR ID CURSRC BODY
-  if ! LIST="$(api_get "/system/pipelines/pipeline")" || ! jq -e 'type == "array"' <<<"${LIST}" >/dev/null 2>&1; then
-    warn "pipeline '${TITLE}' : liste des pipelines illisible, rien n'est ecrit" >&2; return 1
+  if ! LIST="$(api_get_list "/system/pipelines/pipeline")"; then
+    warn "pipeline '${TITLE}' : liste des pipelines illisible, rien n'est ecrit pour ce pipeline. ${_list_down_hint}" >&2; return 1
   fi
   CUR="$(jq -r --arg t "${TITLE}" '[.[] | select(.title==$t)][0] // empty | @base64' <<<"${LIST}")"
   if [[ -z "${CUR}" ]]; then
