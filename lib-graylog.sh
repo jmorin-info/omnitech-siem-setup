@@ -95,11 +95,16 @@ get_stream_id() {
 }
 
 # ------------------------------------------------------------------- pipelines
-# ensure_rule <titre>  (source DSL sur stdin) : cree ou MET A JOUR si different
+# ensure_rule <titre>  (source DSL sur stdin) : cree ou MET A JOUR si different.
+# Code 1, sans rien ecrire, si la liste des regles n'a pas pu etre lue (une lecture en echec ne vaut pas
+# « regle absente ») ; code 1 si l'API refuse la mise a jour (l'ancienne source reste en service).
 ensure_rule() {
   local TITLE="$1" SRC; SRC="$(cat)"
-  local CUR ID CURSRC
-  CUR="$(api_get "/system/pipelines/rule" | jq -r --arg t "${TITLE}" '[.[] | select(.title==$t)][0] // empty | @base64')"
+  local LIST CUR ID CURSRC BODY
+  if ! LIST="$(api_get "/system/pipelines/rule")" || ! jq -e 'type == "array"' <<<"${LIST}" >/dev/null 2>&1; then
+    warn "regle '${TITLE}' : liste des regles illisible, rien n'est ecrit"; return 1
+  fi
+  CUR="$(jq -r --arg t "${TITLE}" '[.[] | select(.title==$t)][0] // empty | @base64' <<<"${LIST}")"
   if [[ -z "${CUR}" ]]; then
     ID="$(jq -n --arg t "${TITLE}" --arg s "${SRC}" '{title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}' \
           | api_post "/system/pipelines/rule" | jqr '.id')"
@@ -108,21 +113,29 @@ ensure_rule() {
     ID="$(echo "${CUR}" | base64 -d | jq -r '.id')"
     CURSRC="$(echo "${CUR}" | base64 -d | jq -r '.source')"
     if [[ "${CURSRC}" != "${SRC}" ]]; then
-      jq -n --arg t "${TITLE}" --arg s "${SRC}" --arg i "${ID}" \
-        '{id:$i, title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}' \
-        | api_put "/system/pipelines/rule/${ID}" >/dev/null
-      ok "regle '${TITLE}' mise a jour"
+      BODY="$(jq -n --arg t "${TITLE}" --arg s "${SRC}" --arg i "${ID}" \
+        '{id:$i, title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}')"
+      if api_put "/system/pipelines/rule/${ID}" <<<"${BODY}" >/dev/null; then
+        ok "regle '${TITLE}' mise a jour"
+      else
+        warn "regle '${TITLE}' : mise a jour REFUSEE (ancienne source conservee)"; return 1
+      fi
     else
       skip "regle '${TITLE}' inchangee"
     fi
   fi
 }
 
-# ensure_pipeline <titre> (source DSL sur stdin) : cree ou met a jour -> echo id
+# ensure_pipeline <titre> (source DSL sur stdin) : cree ou met a jour -> echo id.
+# Code 1, sans rien ecrire ni afficher d'id, si la liste des pipelines n'a pas pu etre lue ; code 1 (id du
+# pipeline en place affiche) si l'API refuse la mise a jour : l'ancienne source reste en service.
 ensure_pipeline() {
   local TITLE="$1" SRC; SRC="$(cat)"
-  local CUR ID CURSRC
-  CUR="$(api_get "/system/pipelines/pipeline" | jq -r --arg t "${TITLE}" '[.[] | select(.title==$t)][0] // empty | @base64')"
+  local LIST CUR ID CURSRC BODY
+  if ! LIST="$(api_get "/system/pipelines/pipeline")" || ! jq -e 'type == "array"' <<<"${LIST}" >/dev/null 2>&1; then
+    warn "pipeline '${TITLE}' : liste des pipelines illisible, rien n'est ecrit" >&2; return 1
+  fi
+  CUR="$(jq -r --arg t "${TITLE}" '[.[] | select(.title==$t)][0] // empty | @base64' <<<"${LIST}")"
   if [[ -z "${CUR}" ]]; then
     ID="$(jq -n --arg t "${TITLE}" --arg s "${SRC}" '{title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}' \
           | api_post "/system/pipelines/pipeline" | jqr '.id')"
@@ -131,10 +144,14 @@ ensure_pipeline() {
     ID="$(echo "${CUR}" | base64 -d | jq -r '.id')"
     CURSRC="$(echo "${CUR}" | base64 -d | jq -r '.source')"
     if [[ "${CURSRC}" != "${SRC}" ]]; then
-      jq -n --arg t "${TITLE}" --arg s "${SRC}" --arg i "${ID}" \
-        '{id:$i, title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}' \
-        | api_put "/system/pipelines/pipeline/${ID}" >/dev/null
-      ok "pipeline '${TITLE}' mis a jour" >&2
+      BODY="$(jq -n --arg t "${TITLE}" --arg s "${SRC}" --arg i "${ID}" \
+        '{id:$i, title:$t, description:"provisionne par 12-graylog-pipelines.sh", source:$s}')"
+      if api_put "/system/pipelines/pipeline/${ID}" <<<"${BODY}" >/dev/null; then
+        ok "pipeline '${TITLE}' mis a jour" >&2
+      else
+        warn "pipeline '${TITLE}' : mise a jour REFUSEE (ancienne source conservee)" >&2
+        echo "${ID}"; return 1
+      fi
     else
       skip "pipeline '${TITLE}' inchange" >&2
     fi
