@@ -216,7 +216,7 @@ function renderEms(d){const w=$("#emsWrap");if(!w)return;d=d||{};const EN=LANG==
   // événements récents
   const ev=d.events||[];
   H+='<div class="card"><h3>'+(EN?"Recent events":"Événements récents")+'</h3><div class="feed">'+ev.map(e=>'<div class="frow" style="border-left:3px solid '+(e.tag?sc(e.sev):"var(--border)")+';padding-left:8px">'
-    +'<div style="display:flex;align-items:center;gap:8px"><span class="ts" style="color:var(--dim);font-size:11px">'+(e.ts?socTime(e.ts):'')+'</span>'+(e.tag?'<span class="chip">'+nice(e.tag)+'</span>':'<span class="muted" style="font-size:11px">'+esc(e.subtype||'')+'</span>')+(e.host?' <b style="font-size:12px">'+esc(e.host)+'</b>':'')+(e.threat?' <span style="color:var(--sev-critical);font-size:12px">'+esc(e.threat)+'</span>':'')+'</div>'
+    +'<div style="display:flex;align-items:center;gap:8px"><span class="ts" style="color:var(--dim);font-size:11px">'+(e.ts?esc(socTime(e.ts)):'')+'</span>'+(e.tag?'<span class="chip">'+nice(e.tag)+'</span>':'<span class="muted" style="font-size:11px">'+esc(e.subtype||'')+'</span>')+(e.host?' <b style="font-size:12px">'+esc(e.host)+'</b>':'')+(e.threat?' <span style="color:var(--sev-critical);font-size:12px">'+esc(e.threat)+'</span>':'')+'</div>'
     +'<div class="muted" style="font-size:12px;margin-top:2px">'+esc((e.msg||'').slice(0,140))+'</div></div>').join('')+'</div></div>';
   w.innerHTML=H;}
 function renderNetwork(d){const w=$("#netWrap");if(!w)return;d=d||{};const EN=LANG==="en";
@@ -251,7 +251,7 @@ function renderNetwork(d){const w=$("#netWrap");if(!w)return;d=d||{};const EN=LA
   const ev=A.events||[];
   if(ev.length){
     H+='<div class="card"><h3>'+(EN?"Aruba — recent activity":"Aruba — activité récente")+'</h3><div class="feed">'+ev.map(e=>'<div class="frow" style="border-left:3px solid '+(e.tag?"var(--sev-high)":"var(--border)")+';padding-left:8px">'
-      +'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="ts" style="color:var(--dim);font-size:11px">'+(e.ts?socTime(e.ts):'')+'</span>'
+      +'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="ts" style="color:var(--dim);font-size:11px">'+(e.ts?esc(socTime(e.ts)):'')+'</span>'
       +(e.tag?'<span class="chip">'+nice(e.tag)+'</span>':(e.sub?'<span class="muted" style="font-size:11px">'+esc(e.sub)+'</span>':''))
       +(e.sw?' <b style="font-size:12px">'+esc(e.sw)+'</b>':'')
       +(e.client?' <span style="color:var(--accent);font-size:12px">← '+esc(e.client)+'</span>':'')
@@ -387,7 +387,7 @@ function globeRail(d,EN){const T=d.totals||{};
   if($("#globeKpis"))$("#globeKpis").innerHTML=K(T.menace,(EN?"threats · ":"menaces · ")+hours+" h",(T.menace?'red':'cy'))+K(T.flux,(EN?"flows · ":"flux · ")+hours+" h",'cy');
   const top=d.top_countries||[],mx=top.length?top[0].n:1;
   if($("#globeTop"))$("#globeTop").innerHTML=top.map(c=>{const on=GLOBE_CC===c.cc;
-    return '<div data-onclick="globeFocusCC(\''+esc(c.cc)+'\')" title="Focus" style="display:flex;align-items:center;gap:8px;margin:5px 0;cursor:pointer;padding:2px 5px;border-radius:6px;'+(on?'background:rgba(229,72,77,.12)':'')+'">'
+    return '<div data-onclick="globeFocusCC(\''+_jsq(c.cc)+'\')" title="Focus" style="display:flex;align-items:center;gap:8px;margin:5px 0;cursor:pointer;padding:2px 5px;border-radius:6px;'+(on?'background:rgba(229,72,77,.12)':'')+'">'
     +'<span class="gflag" style="width:20px">'+_ccflag(c.cc)+'</span><span style="width:26px" class="mono">'+esc(c.cc)+'</span>'
     +'<span style="flex:1;height:7px;border-radius:4px;background:linear-gradient(90deg,#e5484d,#7a1f27);width:'+Math.max(6,Math.round(100*c.n/mx))+'%;opacity:'+(on?1:.82)+'"></span>'
     +'<span class="mono" style="color:var(--cy);min-width:54px;text-align:right">'+c.n.toLocaleString("fr")+'</span></div>';}).join('')||'<div class="muted">—</div>';
@@ -1985,7 +1985,7 @@ function renderLeaks(d){d=d||{};
 function heat(n){return n===0?"h0":n<10?"h1":n<100?"h2":n<1000?"h3":"h4";}
 function renderMatrix(m){m=m||[];$("#atkMatrix").innerHTML=m.map(col=>`<div class="mcol">
   <div class="mhead">${esc(col.tactic)}<span>${col.techniques.length} tech.</span></div>
-  ${col.techniques.map(t=>`<div class="mcell ${heat(t.count)}" style="cursor:pointer" data-onclick="openTech('${esc(t.id)}')" title="${esc(t.id)} — ${esc(t.name)} (${t.count} ${LANG==="en"?(t.count===1?"detection":"detections")+" · 7d":(t.count>1?"détections":"détection")+" · 7 j"}${t.last?(LANG==="en"?" · last: ":" · dernière : ")+t.last.slice(0,16).replace("T"," ")+" UTC":""}) · ${LANG==="en"?"click for the detections":"cliquer pour les détections"}">
+  ${col.techniques.map(t=>`<div class="mcell ${heat(t.count)}" style="cursor:pointer" data-onclick="openTech('${_jsq(t.id)}')" title="${esc(t.id)} — ${esc(t.name)} (${t.count} ${LANG==="en"?(t.count===1?"detection":"detections")+" · 7d":(t.count>1?"détections":"détection")+" · 7 j"}${t.last?(LANG==="en"?" · last: ":" · dernière : ")+t.last.slice(0,16).replace("T"," ")+" UTC":""}) · ${LANG==="en"?"click for the detections":"cliquer pour les détections"}">
     <b>${esc(t.id)}</b><em>${esc(t.name)}</em>${t.count?`<i>${t.count.toLocaleString("fr")}</i>`:""}</div>`).join("")}
   </div>`).join("");}
 function sevClass(s){s=(s||"").toLowerCase();return s.includes("crit")?"critical":s.includes("high")||s.includes("elev")?"high":s.includes("med")||s.includes("moy")?"medium":"low";}

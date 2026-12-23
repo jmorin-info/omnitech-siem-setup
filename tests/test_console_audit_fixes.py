@@ -131,3 +131,31 @@ def test_watchlist_change_is_announced_only_when_the_server_did_it(status, body,
               'function fetch(){return Promise.resolve({status:answer.status,ok:answer.status<300,json(){return Promise.resolve(answer.body);}});}\n' + toggle
               + '\ntoggleWatch();setTimeout(()=>console.log(JSON.stringify({toasts,reloads,lists})),20);')
     assert execute(script) == {"toasts": toasts, "reloads": reloads, "lists": lists}
+
+
+@needs_node
+@pytest.mark.parametrize("renderer,end,data", [
+    ("function renderEms(", "\nfunction renderNetwork(", {"total": 1, "events": [{"ts": "<img src=x>", "msg": "m", "host": "h"}]}),
+    ("function renderNetwork(", "\nfunction copyTxt(", {"aruba": {"total": 1, "events": [{"ts": "<img src=x>", "sw": "s", "msg": "m"}]}}),
+])
+def test_an_event_time_that_is_not_a_date_is_shown_as_text(renderer, end, data):
+    source = read("app.js")
+    script = ('const LANG="fr",box={innerHTML:""};function $(){return box;}\n' + piece(source, "const esc=", "\nwindow.socTimeText=") + "\n"
+              + piece(source, "function _jsq(", "\n") + "\n" + piece(source, renderer, end)
+              + "\n" + renderer[len("function "):] + json.dumps(data) + ');console.log(JSON.stringify({html:box.innerHTML}));')
+    html = execute(script)["html"]
+    assert "&lt;img src=x&gt;" in html and "<img" not in html
+
+
+@needs_node
+def test_handler_arguments_use_the_handler_escaping():
+    source = read("app.js")
+    script = piece(source, "function _jsq(", "\n") + '\nconsole.log(JSON.stringify({v:_jsq("a\'b\\\\c<d>\\"")}));'
+    assert execute(script)["v"] == "a\\'b\\\\c&lt;d&gt;&quot;"
+    # esc() turns a quote into an entity that the HTML parser turns back into a quote: inside the quoted argument of a
+    # data-on* handler it ends the argument. Only _jsq() (backslash before quote and backslash) is valid there.
+    bad = []
+    for path in sorted(SOC.glob("app*.js")):
+        text = path.read_text(encoding="utf-8")
+        bad += [path.name + ": " + m.group(0) for m in re.finditer(r"[(,]\s*(?:\\''\s*\+\s*|'\$\{)esc\(", text)]
+    assert bad == []
