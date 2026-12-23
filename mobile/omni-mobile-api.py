@@ -150,7 +150,13 @@ def os_search(index: str, body: dict) -> dict:
     # Graylog's default index set instead of an omni-* source-specific index.
     if index == "omni-*":
         index = LOG_INDICES
-    req = urllib.request.Request(f"{OS_URL}/{index}/_search",
+    # 23/12/2026 : le marqueur "_request_cache" (jamais envoyé à OpenSearch) demande le cache de requêtes des
+    # shards ; il ne sert que si les bornes de date sont arrondies (now-7d/h), sinon la clé change à chaque appel.
+    cache = ""
+    if "_request_cache" in body:
+        body = {k: v for k, v in body.items() if k != "_request_cache"}
+        cache = "?request_cache=true"
+    req = urllib.request.Request(f"{OS_URL}/{index}/_search{cache}",
                                  data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
@@ -504,14 +510,19 @@ def _graylog_input_states():
 def get_inputs_collect():
     """Toutes les données reçues, par entrée Graylog : volume, dernier message, émetteurs, champs.
     Couvre aussi les messages non normalisés (sans event_source) et les entrées arrêtées."""
-    res = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-7d"}}},
+    # 23/12/2026 : fenêtre de 7 jours arrondie à l'heure + cache de requêtes (les shards des jours révolus sont
+    # servis du cache, seuls les index actifs sont recalculés) ; le comptage des 24 h, qui ne peut pas être
+    # arrondi sans fausser le chiffre, passe dans une requête à part qui ne lit que les deux derniers jours.
+    res = os_search("omni-*", {"size": 0, "_request_cache": True, "query": {"range": {"timestamp": {"gte": "now-7d/h"}}},
         "aggs": {"inp": {"terms": {"field": "gl2_source_input", "size": 40},
                          "aggs": {"last": {"max": {"field": "timestamp"}},
-                                  "d1": {"filter": {"range": {"timestamp": {"gte": "now-24h"}}}},
                                   "src": {"terms": {"field": "source", "size": 5}},
                                   "es": {"terms": {"field": "event_source", "size": 4}},
                                   "raw": {"filter": {"bool": {"must_not": [{"exists": {"field": "event_source"}}]}}},
                                   "doc": {"top_hits": {"size": 1, "sort": [{"timestamp": {"order": "desc"}}]}}}}}})
+    res24 = os_search("omni-*", {"size": 0, "query": {"range": {"timestamp": {"gte": "now-24h"}}},
+        "aggs": {"inp": {"terms": {"field": "gl2_source_input", "size": 40}}}})
+    n24 = {b.get("key"): b.get("doc_count", 0) for b in res24.get("aggregations", {}).get("inp", {}).get("buckets", [])}
     labels = (site_profile()["profile"] or {}).get("inputs", {})
     states = _graylog_input_states()
     hidden = {"message", "full_message", "timestamp", "streams", "source"}
@@ -524,7 +535,7 @@ def get_inputs_collect():
                     # running / stopped (arrêtée volontairement : pas une panne de collecte) / deleted / "" (inconnu)
                     "state": st.get("state", "deleted" if states else ""),
                     "n_7d": b["doc_count"],
-                    "n_24h": (b.get("d1") or {}).get("doc_count", 0),
+                    "n_24h": n24.get(b["key"], 0),
                     "last": (b.get("last") or {}).get("value_as_string"),
                     "unnormalized_7d": (b.get("raw") or {}).get("doc_count", 0),
                     "sources": [{"k": _rd(x["key"]), "n": x["doc_count"]} for x in b.get("src", {}).get("buckets", [])],
@@ -6369,6 +6380,7 @@ class H(BaseHTTPRequestHandler):
         return body if isinstance(body, dict) else {}
 
     def do_GET(self):
+        _LAST_ACTIVITY["t"] = time.monotonic()
         try:
             return self._get()
         except SearchBackendError as exc:
@@ -6894,6 +6906,7 @@ class H(BaseHTTPRequestHandler):
             pass
     def do_POST(self):
         """Toute exception inattendue devient une réponse JSON (plus de connexion coupée sans réponse)."""
+        _LAST_ACTIVITY["t"] = time.monotonic()
         try:
             return self._post()
         except _BodyRefused as ex:
@@ -7247,6 +7260,14 @@ try:
     get_report = cached(300)(get_report)
 except NameError:
     pass
+# 23/12/2026 : le fil de préchauffage recalculait toutes les 4 minutes, jour et nuit, les pages les plus lourdes
+# (déploiement ~17 s, rapport ~6 s, état SIEM ~10 s : près de 600 recherches lourdes par jour, la première source
+# de charge d'OpenSearch relevée). Il s'arrête quand plus personne n'a ouvert la console depuis MOBILE_WARM_IDLE_S
+# secondes (défaut 2 h ; 0 = comportement d'avant, toujours préchauffer) ; la première visite suivante calcule à froid.
+WARM_IDLE_S = int(CONF.get("MOBILE_WARM_IDLE_S", "7200") or 0)
+_LAST_ACTIVITY = {"t": time.monotonic()}
+def _warm_due(now=None):
+    return WARM_IDLE_S <= 0 or ((now if now is not None else time.monotonic()) - _LAST_ACTIVITY["t"]) <= WARM_IDLE_S
 def _soc_warm():
     import time as _t
     _t.sleep(20)
@@ -7256,11 +7277,12 @@ def _soc_warm():
         except Exception:
             pass
     while True:
-        for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
-            try:
-                globals()[fn]()
-            except Exception:
-                pass
+        if _warm_due():
+            for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
+                try:
+                    globals()[fn]()
+                except Exception:
+                    pass
         _t.sleep(240)
 if __name__ == "__main__":
     threading.Thread(target=_soc_warm, daemon=True).start()
