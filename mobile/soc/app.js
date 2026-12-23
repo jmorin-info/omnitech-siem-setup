@@ -51,6 +51,7 @@ function socLsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
 let LANG=socLsGet("soc_lang")||"fr";
 const I18N={
  fr:{
+  al_graph:"Graphe des relations entre entités et techniques ATT&CK",al_globe:"Carte mondiale des flux d'attaque",globe_day:"☀ Jour",globe_night:"☾ Nuit",t_helpclose:"Fermer (Échap)",al_helpclose:"Fermer l'aide",help_dens:"Densité :",
   soar_t1:"IP bloquées au pare-feu",soar_g1:"liste lue par les FortiGate toutes les 2 min · levée automatique à 24 h",soar_t2:"Demandes depuis la console",soar_g2:"journalisées · traitées en moins d'une minute",soar_t3:"Dernières décisions du SOAR",soar_g3:"blocages, déblocages, exclusions",ops_t1:"Versions du socle",ops_g1:"mises à jour automatiques le dimanche 04:30 · séries épinglées",h_inp:"Collecte par entrée",h_inp_g:"toutes les données reçues · volume · dernier message · champs",adm_only:"Espace réservé aux administrateurs SOC.",nav_kpi:"Indicateurs",nav_modules:"Environnement",nav_soar:"SOAR — blocages",nav_ops:"Exploitation SIEM",cad_pause:"⏸ En pause",nav_overview:"Vue d'ensemble",nav_incidents:"Incidents",nav_detections:"Détections",nav_attack:"ATT&CK",nav_graph:"Graphe ATT&CK",nav_twin:"Chemins d'attaque",twin_loading:"Chargement des chemins d'attaque…",nav_ems:"Endpoint (EMS)",ems_loading:"Chargement de la télémétrie endpoint…",nav_network:"Réseau & Infra",net_loading:"Chargement de l'activité réseau & infra…",nav_deploy:"Déploiement",dep_loading:"Chargement du centre de déploiement…",nav_globe:"Carte mondiale",globe_threat:"menace",globe_traffic:"trafic",globe_topc:"Top pays · menace",globe_period:"Période d’analyse",globe_live:"Flux en direct",nav_leaks:"Fuites & Dark Web",nav_health:"Santé & Collecte",nav_report:"Rapport",nav_playbooks:"Playbooks",pb_title:"Playbooks de réponse",pb_sub:"guide d'action par détection, regroupé par tactique ATT&CK",pb_search:"Rechercher une détection, technique, mot-clé…",pb_none:"Aucune détection ne correspond.",nav_entities:"Entités",ent_pgt:"Recherche d'entités",ent_pgs:"comptes & machines — dossier 360° unifié",ent_ph:"Compte AD, e-mail, ou nom de machine…",ent_topu:"Comptes les plus actifs",ent_topm:"Machines les plus actives",ent_res:"Résultats",ent_nores:"Aucune entité trouvée.",tl_title:"Chronologie unifiée",tl_sub:"— détections + échecs d'authentification, par date",tl_ok:"réussi",tl_fail:"échoué",maint_title:"Maintenance requise",watch_on:"Surveillée",watch_off:"Surveiller",watch_hint:"Ajouter/retirer de la liste de surveillance",watch_added:"Ajoutée à la surveillance",watch_removed:"Retirée de la surveillance",watch_section:"Sous surveillance",
   cluster_ok:"Console connectée",dens_comfort:"Confort",dens_compact:"Compact",
   al_search:"Recherche et navigation (Ctrl ou Cmd + K)",al_refresh:"Rafraîchir les données",al_density:"Basculer la densité d'affichage",t_fresh:"Fraîcheur des données",t_cad:"Cadence du rafraîchissement automatique",al_cad:"Cadence de rafraîchissement",t_app:"Application, notifications et réglages",al_app:"Application, notifications et réglages",al_menuclose:"Fermer le menu",al_incq:"Filtrer les incidents",al_incsort:"Trier les incidents",al_bulk:"Actions groupées",al_cts:"Courbe des détections sur 24 heures",ml_none:"Aucune activité",ml_low:"Faible",ml_mid:"Modérée",ml_high:"Forte",ml_note:"— cellule = technique couverte · couleur = volume d'événements (7 j)",al_help:"Ouvrir l'aide et les raccourcis clavier",al_logout:"Se déconnecter",al_lang:"Changer la langue (FR/EN)",
@@ -72,6 +73,7 @@ const I18N={
   case_status:"Statut du cas mis à jour.",case_disp:"Disposition enregistrée — le modèle de réduction des faux positifs s'ajustera.",case_assign:"Cas assigné.",case_note:"Note d'investigation ajoutée.",case_def:"Cas mis à jour.",opt_alltac:"Toutes tactiques",opt_allsrc:"Toutes sources",g_minvol:"Volume min.",g_leg_e:"Entité (utilisateur)",g_leg_t:"Technique ATT&CK",g_leg_w:"— épaisseur = volume"
  },
  en:{
+  al_graph:"Graph of the relations between entities and ATT&CK techniques",al_globe:"World map of attack flows",globe_day:"☀ Day",globe_night:"☾ Night",t_helpclose:"Close (Esc)",al_helpclose:"Close the help",help_dens:"Density:",
   soar_t1:"IPs blocked at the firewall",soar_g1:"list read by the firewalls every 2 min · automatic release after 24 h",soar_t2:"Requests from the console",soar_g2:"logged · processed in under a minute",soar_t3:"Latest SOAR decisions",soar_g3:"blocks, unblocks, exclusions",ops_t1:"Platform versions",ops_g1:"automatic updates on Sunday 04:30 · pinned series",h_inp:"Collection per input",h_inp_g:"all data received · volume · last message · fields",adm_only:"Reserved for SOC administrators.",nav_kpi:"Indicators",nav_modules:"Environment",nav_soar:"SOAR — blocks",nav_ops:"SIEM operations",cad_pause:"⏸ Paused",nav_overview:"Overview",nav_incidents:"Incidents",nav_detections:"Detections",nav_attack:"ATT&CK",nav_graph:"ATT&CK graph",nav_twin:"Attack paths",twin_loading:"Loading attack paths…",nav_ems:"Endpoint (EMS)",ems_loading:"Loading endpoint telemetry…",nav_network:"Network & Infra",net_loading:"Loading network & infra activity…",nav_deploy:"Deployment",dep_loading:"Loading the deployment center…",nav_globe:"World map",globe_threat:"threat",globe_traffic:"traffic",globe_topc:"Top countries · threats",globe_period:"Analysis period",globe_live:"Live flows",nav_leaks:"Leaks & Dark Web",nav_health:"Health & Collection",nav_report:"Report",nav_playbooks:"Playbooks",pb_title:"Response playbooks",pb_sub:"action guide per detection, grouped by ATT&CK tactic",pb_search:"Search a detection, technique, keyword…",pb_none:"No matching detection.",nav_entities:"Entities",ent_pgt:"Entity search",ent_pgs:"accounts & machines — unified 360° dossier",ent_ph:"AD account, email, or machine name…",ent_topu:"Most active accounts",ent_topm:"Most active machines",ent_res:"Results",ent_nores:"No entity found.",tl_title:"Unified timeline",tl_sub:"— detections + auth failures, by date",tl_ok:"success",tl_fail:"failed",maint_title:"Maintenance required",watch_on:"Watched",watch_off:"Watch",watch_hint:"Add/remove from watchlist",watch_added:"Added to watchlist",watch_removed:"Removed from watchlist",watch_section:"Watchlist",
   cluster_ok:"Console connected",dens_comfort:"Comfort",dens_compact:"Compact",
   al_search:"Search and navigation (Ctrl or Cmd + K)",al_refresh:"Refresh data",al_density:"Toggle display density",t_fresh:"Data freshness",t_cad:"Automatic refresh rate",al_cad:"Refresh rate",t_app:"App, notifications and settings",al_app:"App, notifications and settings",al_menuclose:"Close the menu",al_incq:"Filter incidents",al_incsort:"Sort incidents",al_bulk:"Bulk actions",al_cts:"Detections curve over 24 hours",ml_none:"No activity",ml_low:"Low",ml_mid:"Moderate",ml_high:"High",ml_note:"— cell = covered technique · colour = event volume (7d)",al_help:"Open help and keyboard shortcuts",al_logout:"Sign out",al_lang:"Change language (FR/EN)",
@@ -372,7 +374,7 @@ document.addEventListener("visibilitychange",globeRun);
 let GLOBE_DAY=false;
 function globeToggleDay(){if(!GLOBE)return;GLOBE_DAY=!GLOBE_DAY;
   GLOBE.globeImageUrl(GLOBE_DAY?'/soc/earth-blue-marble.jpg':'/soc/earth-night.jpg');
-  const b=document.getElementById('globeDayBtn');if(b)b.textContent=GLOBE_DAY?'☾ Nuit':'☀ Jour';}
+  const b=document.getElementById('globeDayBtn');if(b){const k=GLOBE_DAY?"globe_night":"globe_day";b.setAttribute("data-i18n",k);b.textContent=t(k);}}
 function globeMenace(){GLOBE_MEN=!GLOBE_MEN;const b=document.getElementById('globeMenBtn');if(b)b.classList.toggle('on',GLOBE_MEN);globeApply();}
 function globeReset(){GLOBE_CC="";globeApply();if(GLOBE&&GLOBE._oms)GLOBE.pointOfView({lat:GLOBE._oms.lat,lng:GLOBE._oms.lng,altitude:2.4},900);if(_GD)globeRail(_GD,LANG==="en");}
 function globeHover(a,EN){const h=$("#globeHover");if(!h)return;if(!a){h.style.display="none";return;}
@@ -490,7 +492,7 @@ async function loadAll(opts){
     j("/attack-graph").then(a=>renderSentinelPosture(a)).catch(()=>{});
     // /graph et /report : charges a l'ouverture de leur onglet (cf. routeur #nav) -
     // evite de relancer le graphe lourd + la matrice 300-termes toutes les 60 s.
-  }catch(e){if(e==="auth"||!(e&&e.message&&e.message.indexOf("SIEM partial refresh")===0))renderUnavailable();if(e==="auth"){toastWarn("Session expirée — reconnexion à la console SOC…",{title:"Session",sticky:true});setTimeout(()=>location.reload(),1200);}else{toastNet();}}
+  }catch(e){if(e==="auth"||!(e&&e.message&&e.message.indexOf("SIEM partial refresh")===0))renderUnavailable();if(e==="auth"){toastWarn(LANG==="en"?"Session expired — signing in to the SOC console again…":"Session expirée — reconnexion à la console SOC…",{title:"Session",sticky:true});setTimeout(()=>location.reload(),1200);}else{toastNet();}}
   finally{
     RELOADING=false;QUIET_RELOAD=false;setSpin(false);document.body.classList.remove("firstload");
     document.body.classList.toggle("data-stale",!completed||!!cachedAt);
@@ -1293,10 +1295,10 @@ document.addEventListener("keydown",e=>{
 function layoutGraph(){if(cy){cy.resize();cy.layout(GCFG).run();cy.fit(undefined,30);}}
 // === Feedback non bloquant — toasts (verre + accent) =======================
 var TOAST_META={
-  ok:  {ic:"✓", ac:"grn", title:"Succès"},
-  info:{ic:"◈", ac:"cy",  title:"Information"},
-  warn:{ic:"▲", ac:"amb", title:"Attention"},
-  err: {ic:"✕", ac:"red", title:"Erreur"}
+  ok:  {ic:"✓", ac:"grn", title:"Succès", en:"Success"},
+  info:{ic:"◈", ac:"cy",  title:"Information", en:"Information"},
+  warn:{ic:"▲", ac:"amb", title:"Attention", en:"Warning"},
+  err: {ic:"✕", ac:"red", title:"Erreur", en:"Error"}
 };
 function toastHost(){
   var h=document.getElementById("toasts");
@@ -1318,9 +1320,9 @@ function toast(msg,type,opts){
   var el=document.createElement("div");
   el.className="toast t-"+m.ac;if(type==="err")el.setAttribute("role","alert");
   el.innerHTML='<div class="ti">'+m.ic+'</div>'
-    +'<div class="tb"><div class="tt">'+esc(opts.title||m.title)+'</div>'
+    +'<div class="tb"><div class="tt">'+esc(opts.title||(LANG==="en"?m.en:m.title))+'</div>'
     +'<div class="tm">'+esc(msg||"")+'</div></div>'
-    +'<button class="tx" aria-label="Fermer">×</button>'
+    +'<button class="tx" aria-label="'+(LANG==="en"?"Close":"Fermer")+'">×</button>'
     +(ttl?'<div class="tp"><i style="animation-duration:'+ttl+'ms"></i></div>':'');
   el.querySelector(".tx").onclick=function(){toastClose(el);};
   host.appendChild(el);

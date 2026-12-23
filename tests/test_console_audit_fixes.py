@@ -171,3 +171,30 @@ def test_to_handle_list_reuses_the_health_read_of_the_refresh(age_ms, expected):
               + '\nwindow.loadTodo();setTimeout(()=>console.log(JSON.stringify({calls:calls.sort()})),10);')
     assert execute(script)["calls"] == expected
     assert "window.SOC_HEALTH={d:h,at:Date.now()}" in piece(read("app.js"), "async function loadAll(", "\nlet TOPE=")
+
+
+def i18n_keys():
+    table = piece(read("app.js"), "const I18N={", "\nfunction t(k)")
+    french, english = table.split("\n en:{", 1)
+    names = lambda block: set(re.findall(r'(?:^|[\s,{])([A-Za-z_]\w*):"', block))
+    return names(french), names(english)
+
+
+def test_every_label_key_of_the_page_exists_in_french_and_english():
+    french, english = i18n_keys()
+    used = set(re.findall(r'data-i18n(?:-ph|-al|-t)?="(\w+)"', read("index.html")))
+    # a module may add its own labels to the table: such a key must then be defined twice (French, English) in the scripts
+    scripts = "".join(p.read_text(encoding="utf-8") for p in sorted(SOC.glob("app*.js")))
+    missing = sorted(k for k in used if not (k in french and k in english) and len(re.findall(r"\b" + k + r'\s*[:=]\s*"', scripts)) < 2)
+    assert missing == []
+    assert {"al_graph", "al_globe", "globe_day", "globe_night", "t_helpclose", "al_helpclose", "help_dens"} <= french & english
+
+
+def test_static_french_labels_found_in_english_mode_are_translated():
+    index, app = read("index.html"), read("app.js")
+    assert 'data-i18n-al="al_graph"' in index and 'data-i18n-al="al_globe"' in index and 'data-i18n="globe_day"' in index
+    assert 'data-i18n-t="t_helpclose"' in index and 'data-i18n="help_dens"' in index
+    assert "'☾ Nuit'" not in app and 'aria-label="Fermer">×' not in app
+    meta = piece(app, "var TOAST_META={", "};")
+    assert meta.count("title:") == 4 and meta.count("en:") == 4
+    assert 'toastWarn("Session expirée — reconnexion à la console SOC' not in app

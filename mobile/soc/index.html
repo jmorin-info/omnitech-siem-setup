@@ -193,7 +193,7 @@
           <datalist id="gEntList"></datalist>
           <button class="stb" data-onclick="gClear()" data-i18n="btn_reset">Réinitialiser</button>
         </div>
-        <div id="cy" role="img" aria-label="Graphe des relations entre entités et techniques ATT&amp;CK"></div>
+        <div id="cy" role="img" aria-label="Graphe des relations entre entités et techniques ATT&amp;CK" data-i18n-al="al_graph"></div>
         <div class="leg"><span class="d e"></span> <span data-i18n="g_leg_e">Entité (utilisateur)</span> &nbsp; <span class="d t"></span> <span data-i18n="g_leg_t">Technique ATT&amp;CK</span> &nbsp; <span class="muted" data-i18n="g_leg_w">— épaisseur = volume</span></div></div>
     </section>
     <section class="page" id="p-twin">
@@ -222,7 +222,7 @@
       </div>
       <div class="globe-wrap">
         <div class="globe-stage">
-          <div id="globeCanvas" role="img" aria-label="Carte mondiale des flux d'attaque"></div>
+          <div id="globeCanvas" role="img" aria-label="Carte mondiale des flux d'attaque" data-i18n-al="al_globe"></div>
           <div class="globe-legend">
             <span><i style="background:#e5484d"></i> <span data-i18n="globe_threat">menace</span></span>
             <span><i style="background:#4cc2cf"></i> <span data-i18n="globe_traffic">trafic</span></span>
@@ -231,7 +231,7 @@
           <div id="globeHover" class="globe-hover"></div>
           <div class="globe-ctrl">
             <button id="globeMenBtn" class="gctrl-btn" data-onclick="globeMenace()" title="Menaces seules">⚠ Menaces</button>
-            <button id="globeDayBtn" class="gctrl-btn" data-onclick="globeToggleDay()">☀ Jour</button>
+            <button id="globeDayBtn" class="gctrl-btn" data-onclick="globeToggleDay()" data-i18n="globe_day">☀ Jour</button>
             <button class="gctrl-btn" data-onclick="globeReset()" title="Recentrer / tout afficher">⌖</button>
           </div>
         </div>
@@ -319,10 +319,10 @@
     <div class="helpbox" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
       <div class="helphd">
         <div><h2 id="helpTitle" data-i18n="help_title">Aide &amp; raccourcis</h2><div class="muted" style="font-size:12px" data-i18n="help_sub">Console SOC — OMNITECH SECURITY</div></div>
-        <button class="iconbtn helpClose" data-onclick="closeHelp()" title="Fermer (Échap)" aria-label="Fermer l'aide">✕</button>
+        <button class="iconbtn helpClose" data-onclick="closeHelp()" title="Fermer (Échap)" aria-label="Fermer l'aide" data-i18n-t="t_helpclose" data-i18n-al="al_helpclose">✕</button>
       </div>
       <div id="helpBody" class="helpbody"></div>
-      <div class="helpft"><span>Densité : <b id="helpDensState">confortable</b></span><span class="mono" id="helpBuild">v1</span></div>
+      <div class="helpft"><span><span data-i18n="help_dens">Densité :</span> <b id="helpDensState">confortable</b></span><span class="mono" id="helpBuild">v1</span></div>
     </div>
   </div>
 </div>
