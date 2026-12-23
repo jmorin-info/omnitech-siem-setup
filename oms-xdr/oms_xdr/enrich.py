@@ -50,8 +50,11 @@ def enrich(incident: Any, cfg: dict) -> str:
         "stream": False,
         "system": _SYSTEM,
         "prompt": "Incident :\n" + json.dumps(prompt, ensure_ascii=False, indent=2),
-        "options": {"temperature": 0.2},
+        "options": {"temperature": 0.2, "num_predict": int(oc.get("num_predict", 300))},
+        "keep_alive": str(oc.get("keep_alive", "10m")),
     }
+    if "think" in oc:
+        body["think"] = bool(oc["think"])
     try:
         # connexion courte (5s) pour ne pas bloquer le démon si Ollama est injoignable ;
         # lecture longue (génération du modèle)

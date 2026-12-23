@@ -55,11 +55,14 @@ netscan:
   baseline_file: "/var/lib/oms-xdr/netscan_baseline.json"
 
 ollama:
-  enabled: true                 # narration analyste FR (LLM local sur la VM SIEM)
-  url: "http://127.0.0.1:11434" # Ollama local CPU-only — bind 127.0.0.1, pas d'exposition réseau
-  model: "qwen2.5:3b"           # 3B : bon FR, ~2 Go, ~10-15 tok/s sur 8 vCPU (chargé à la demande)
-                                # Alternative qualité+ : "mistral:7b" (plus lent ~5 tok/s, ~5 Go)
-  timeout: 120
+  enabled: true                 # analyst narration (local model on the SIEM host)
+  url: "http://127.0.0.1:11434" # local, CPU only, bound to 127.0.0.1
+  model: "qwen3:8b"             # about 6.5 GB of memory, 3 tokens/s on 4 cores, 30 s per incident
+                                # previous: "qwen2.5:3b" (faster, weaker); set timeout back to 120 with it
+  think: false                  # reasoning mode off: with it on, every answer exceeds the timeout
+  keep_alive: "2m"              # unloads soon after a run: the host memory is shared with the search engine
+  num_predict: 300              # upper bound on the answer length
+  timeout: 180
 
 teams:
   enabled: false                # webhook Power Automate (notification incident)
