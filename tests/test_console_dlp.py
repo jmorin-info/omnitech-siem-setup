@@ -638,3 +638,8 @@ def test_rule_book_explains_every_rule_without_a_name(dlp):
 def test_signal_recipient_list_is_returned_by_the_dlp_views(dlp):
     # 23/12/2026 (review): rule events carry their recipients in dlp_target_list, never in dlp_target_account (aggregated)
     assert "dlp_target_list" in dlp.DLP_FIELDS and "dlp_target_account" in dlp.DLP_FIELDS
+def test_ai_view_counts_dlp_038_among_the_chain_rules(dlp):
+    dlp.get_dlp_ai(30)
+    body = next(b for _i, b in dlp.fake.calls if "svc" in (b.get("aggs") or {}))
+    chain = body["aggs"]["chain"]["filter"]["terms"]["dlp_rule_id"]
+    assert "DLP-038" in chain and "DLP-034" not in chain       # DLP-034 is a deletion chain: never in the AI view's scope

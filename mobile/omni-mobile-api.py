@@ -5945,7 +5945,9 @@ def get_dlp_ai(days=30):
     ai = {"bool": {"should": [{"terms": {"dlp_category": ["ai_usage", "ai_transfer"]}}, {"term": {"dlp_destination_type": "ai"}}],
                    "minimum_should_match": 1}}
     q = _dlp_query(days, [ai])
-    chain_ids = ["DLP-009", "DLP-023", "DLP-024", "DLP-025", "DLP-029", "DLP-030", "DLP-031"]
+    # 23/12/2026 (revue) : DLP-038 (collecte puis sortie) est une chaîne quand la sortie est un service d'IA ; DLP-034 (suppression)
+    # n'entre jamais dans le périmètre de cette vue (catégories IA), l'ajouter ne changerait rien.
+    chain_ids = ["DLP-009", "DLP-023", "DLP-024", "DLP-025", "DLP-029", "DLP-030", "DLP-031", "DLP-038"]
     res = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True, "query": q, "aggs": {
         "svc": {"terms": {"field": "dlp_service_id", "size": 30}, "aggs": {
             "accounts": {"filter": {"bool": {"must_not": [_dlp_unattributed_clause()]}}, "aggs": {"n": {"cardinality": {"field": "dlp_identity_key"}}}},
