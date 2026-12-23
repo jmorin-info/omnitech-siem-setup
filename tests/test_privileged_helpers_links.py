@@ -92,7 +92,23 @@ def test_actions_requester_name_cannot_carry_a_second_line(tmp_path):
     assert call["argv"][:2] == [PUBLIC_IP, "--exclure"]
     for value in call["argv"] + [call["sudo_user"]]:
         assert "\n" not in value and "\r" not in value and "#" not in value
-    assert call["sudo_user"] == "soc:x0.0.0.0/0".replace("/", "")       # reduced to safe characters
+    assert call["sudo_user"] == "soc:x 0.0.0.0/0"                       # one printable line, comment sign removed
+
+
+def test_actions_keeps_accented_and_non_latin_requester_names(tmp_path):
+    script, base, record = _actions(tmp_path)
+    names = ["Hélène.Lefèvre", "Ωμέγα", "名前"]
+    for i, name in enumerate(names):
+        (base / "pending" / f"req{i}.json").write_text(json.dumps({"ip": PUBLIC_IP, "user": name}), encoding="utf-8")
+    assert _run(script).returncode == 0
+    calls = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    assert [c["sudo_user"] for c in calls] == ["soc:" + n for n in names]         # audit trail keeps the real name
+    for i, name in enumerate(names):
+        done = json.loads((base / "done" / f"req{i}.json").read_text(encoding="utf-8"))
+        assert done["status"] == "faite"
+    (base / "pending" / "req9.json").write_text(json.dumps({"ip": PUBLIC_IP, "user": "\n\t\x00#"}), encoding="utf-8")
+    assert _run(script).returncode == 0
+    assert json.loads((base / "done" / "req9.json").read_text(encoding="utf-8"))["resultat"] == "utilisateur absent"
 
 
 def test_actions_refuses_a_linked_directory_and_a_linked_request(tmp_path):

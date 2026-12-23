@@ -155,15 +155,19 @@ def test_unknown_severity_does_not_stop_the_cycle(tmp_path, caplog):
 
     class Corr:
         def evaluate(self):
-            return [incident("CR_TYPO", "hihg"), incident("CR_OK", "high")]
+            return [incident("CR_TYPO", "hihg"), incident("CR_OK", "high"), incident("CR_CASE", " High ")]
 
     cfg = {"engine": {"state_dir": str(tmp_path), "dedup_minutes": 60, "min_severity_notify": "medium"},
            "ollama": {"enabled": False}}
     gelf = Gelf()
     with caplog.at_level(logging.ERROR, logger="oms-xdr.engine"):
-        assert engine.run_cycle(cfg, gelf, Corr(), Responder()) == 1
-    assert [p["_rule_id"] for p in gelf.sent] == ["CR_OK"]
+        assert engine.run_cycle(cfg, gelf, Corr(), Responder()) == 2
+    incidents = [p for p in gelf.sent if p.get("_oms_event") != "xdr_health"]
+    assert [(p["_rule_id"], p["_severity"]) for p in incidents] == [("CR_OK", "high"), ("CR_CASE", "high")]
     assert any("CR_TYPO" in r.getMessage() for r in caplog.records)
+    health = [p for p in gelf.sent if p.get("_oms_event") == "xdr_health"]       # visible in the SIEM, once
+    assert len(health) == 1 and health[0]["_signals_failed"] == "rule:CR_TYPO"
+    assert health[0]["_event_source"] == "xdr_health" and health[0]["_signals_failed_count"] == 1
     assert "CR_OK:host-a" in json.loads((tmp_path / "incident_state.json").read_text(encoding="utf-8"))
 
 

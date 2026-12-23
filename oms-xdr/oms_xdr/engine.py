@@ -133,7 +133,9 @@ def run_cycle(cfg: dict, gl: GraylogClient, corr: Correlator, resp: Responder) -
 
     incidents = corr.evaluate()
     processed = 0
+    bad_severity: list[str] = []
     for inc in incidents:
+        inc.severity = str(inc.severity or "").strip().lower()     # "High" in rules.yaml is "high"
         # Deduplication + seuil de notification EN PREMIER (F.5).
         # Ces deux tests etaient evalues APRES enrich() et resp.execute() : un incident
         # deja notifie, ou sous le seuil, payait quand meme la narration LLM (Ollama
@@ -149,8 +151,11 @@ def run_cycle(cfg: dict, gl: GraylogClient, corr: Correlator, resp: Responder) -
             continue
         if inc.severity not in _SEV_ORDER:
             # A typo in rules.yaml used to raise KeyError here and stop the whole cycle,
-            # every cycle: the other incidents are still processed, this one is reported.
+            # every cycle: the other incidents are still processed, and the rule that can
+            # no longer fire is reported in the log and by one xdr_health event below.
             log.error("Incident %s : sévérité inconnue « %s » dans la règle — ignoré.", key, inc.severity)
+            if inc.rule_id not in bad_severity:
+                bad_severity.append(inc.rule_id)
             continue
         if _SEV_ORDER[inc.severity] < min_sev:
             continue
@@ -179,6 +184,23 @@ def run_cycle(cfg: dict, gl: GraylogClient, corr: Correlator, resp: Responder) -
         processed += 1
         log.warning("INCIDENT [%s] %s | entités=%s | actions=%s",
                     inc.severity.upper(), inc.title, inc.entities, action_log)
+
+    if bad_severity and gl is not None:
+        failed = ["rule:" + r for r in bad_severity]
+        try:
+            gl.send_gelf({
+                "host": "oms-xdr",
+                "short_message": f"[XDR] {len(failed)} règle(s) de corrélation sans sévérité valide",
+                "full_message": ("Règles ignorées (sévérité inconnue dans rules.yaml) : " + ", ".join(bad_severity)
+                                 + ". Elles ne produisent plus d'incident (perte de couverture)."),
+                "level": 4,
+                "_event_source": "xdr_health",
+                "_oms_event": "xdr_health",
+                "_signals_failed": ",".join(failed),
+                "_signals_failed_count": len(failed),
+            })
+        except Exception as exc:  # the health event must never break the cycle
+            log.warning("Événement xdr_health non émis: %s", exc)
 
     # état borné : une entrée plus ancienne que la fenêtre (et au moins 7 jours) n'a plus d'effet
     garde = max(dedup, 7 * 86400)

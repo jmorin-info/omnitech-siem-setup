@@ -68,11 +68,15 @@ def verify():
     # 23/12/2026 (audit de code) : une ligne qui n'est pas du JSON, ou a laquelle il manque un champ, faisait
     # sortir la verification en erreur (code 1) SANS emettre integrity_state=compromis : la forme d'alteration
     # la plus grossiere passait pour une panne du robot. Elle compte maintenant comme un maillon altere.
-    lines = [l for l in open(CHAIN) if l.strip()] if os.path.exists(CHAIN) else []
+    # La chaine est lue en octets et decodee ligne par ligne DANS le try : un octet non UTF-8 est lui aussi
+    # un maillon altere (UnicodeDecodeError est une ValueError), pas une panne.
+    lines = []
+    if os.path.exists(CHAIN):
+        with open(CHAIN, "rb") as f: lines = [l for l in f.read().split(b"\n") if l.strip()]
     chain = lines; ok = True; prev = "0" * 64
     for n, line in enumerate(lines, 1):
         try:
-            rec = json.loads(line)
+            rec = json.loads(line.decode("utf-8"))
             body = {k: rec[k] for k in ("seq","ts","prev_hash","index_count","total_docs","total_bytes","indices")}
             mh = sha(canon(body))
             if mh != rec["manifest_hash"]:

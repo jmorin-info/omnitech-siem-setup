@@ -40,7 +40,7 @@ cat > "$SBIN" <<'PYEOF'
 #   FORTI_DHCP_HOST (IP mgmt du FortiGate), FORTI_DHCP_TOKEN (cle API svc-siem-ro).
 #   Genere par 56-fortidhcp.sh - ne pas editer a la main.
 # =============================================================================
-import json, os, re, ssl, sys, urllib.request
+import ipaddress, json, os, re, ssl, sys, urllib.request
 
 GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
@@ -70,6 +70,16 @@ def gelf(fields):
             headers={"Content-Type": "application/json"}), timeout=10)
     except Exception as e:
         print("gelf KO:", e, file=sys.stderr)
+
+# 23/12/2026 (audit de code) : le nom d'hote DHCP est choisi par le poste client. Ecrit tel quel entre
+# guillemets, un nom contenant un guillemet et un saut de ligne ajoutait une ligne au lookup (attribution
+# d'une autre adresse a un nom au choix). Le CSV ne recoit que des adresses valides et du texte sur une ligne.
+def csv_text(value):
+    return "".join(c for c in str(value) if c.isprintable() and c not in '",\\')[:253]
+
+def csv_ip(value):
+    try: return str(ipaddress.ip_address(str(value).strip()))
+    except ValueError: return ""
 
 def main():
     if not ENABLED:
@@ -101,17 +111,20 @@ def main():
               "dhcp_reserved": bool(l.get("reserved", False)),
               "dhcp_expire": l.get("expire_time", 0),
               "short_message": f"DHCP {ip} -> {host or '?'} ({mac}) [{status}]"})
-        if host or mac:
-            rows[ip] = (host, mac)
+        key = csv_ip(ip)
+        if key and (host or mac):
+            rows[key] = (csv_text(host), csv_text(mac))
         n += 1
     # lookup CSV ip -> hostname,mac (ecrase a chaque run : etat courant des baux)
     try:
         os.makedirs(os.path.dirname(LOOKUP), exist_ok=True)
-        with open(LOOKUP, "w") as f:
+        tmp = LOOKUP + ".tmp"          # ecriture atomique : Graylog ne relit jamais un fichier a moitie ecrit
+        with open(tmp, "w") as f:
             f.write("ip,hostname,mac\n")
             for ip, (h, m) in sorted(rows.items()):
                 f.write(f'{ip},"{h}","{m}"\n')
-        os.chmod(LOOKUP, 0o644)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, LOOKUP)
     except Exception as e:
         print("lookup KO:", e, file=sys.stderr)
     print(f"[forti-dhcp] baux={n} attribution_csv={len(rows)} ({LOOKUP})")
