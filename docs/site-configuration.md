@@ -166,6 +166,8 @@ Created from `00-vars.env.example` with `install -m 600`. Keys are grouped as in
 | `ALERT_EMAIL` | `soc@example.com` | Default recipient of alerts and reports |
 | `SMTP_STARTTLS` | `0` | `0` or empty never, `auto` when offered, `1` / `yes` / `required` mandatory |
 | `OMS_MAJ_MAIL_TO` | empty | Recipient of update mails; empty means `ALERT_EMAIL` |
+| `OMS_MAJ_MEM_MIN_MO`, `OMS_MAJ_VAR_MIN_MO`, `OMS_MAJ_SAUV_MIN_MO`, `OMS_MAJ_DISQUE_MAX_PCT` | 1024, 3072, 3072, 97 | Thresholds of the pre-update checks of `oms-maj-siem` (available memory, free space on `/var`, free space for the backup, maximum occupation of the backup volume after the backup); `./update.sh` reads the same values |
+| `OMS_MAJ_MONGODUMP_FACTOR` | 2 | The backup space needed is the MongoDB directory size times this factor plus 1 GiB (`mongodump` writes uncompressed documents, the directory is compressed) |
 | `GRAYLOG_PUBLIC_URL` | empty | Link base in mails; empty means `https://<SIEM_FQDN>` |
 
 **SNMP** (`09-snmpd.sh`)

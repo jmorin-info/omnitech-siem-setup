@@ -106,6 +106,8 @@ def load_config() -> dict[str, Any]:
     }
 
 
+class StateError(RuntimeError):
+    """Fichier d'etat present mais impossible a lire ou a mettre de cote : rien n'est ecrit."""
 class OpenSearchError(RuntimeError):
     """Lecture OpenSearch impossible ou incomplete (revue de code 22/12/2026, constat 4).
     Une lecture en echec ne veut PAS dire "plus aucune breche" : on ne purge pas l'etat."""
@@ -215,11 +217,30 @@ def evaluate(cfg: dict, groups: list[dict], now_ms: float) -> list[dict]:
 
 
 def load_state(path: str) -> dict[str, Any]:
+    """Etat suivi. Fichier absent = premiere execution (etat vide). Fichier present mais illisible ou de mauvaise
+    forme (revue 23/12/2026) : il n'est PAS lu comme vide puis ecrase ; une copie est gardee a cote
+    (state.json.corrupt-<heure>), l'erreur est journalisee et le suivi repart de zero."""
     try:
         with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return data
+        reason = "pas un objet JSON"
+    except FileNotFoundError:
         return {}
+    except OSError as exc:
+        # lecture impossible (droits, disque) : le fichier existe peut-etre intact, on n'y touche pas
+        raise StateError(f"etat illisible ({exc}) : {path}") from exc
+    except ValueError as exc:
+        reason = f"JSON invalide ({exc})"
+    kept = f"{path}.corrupt-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
+    try:
+        os.replace(path, kept)
+    except OSError as exc:
+        raise StateError(f"etat corrompu ({reason}) et copie impossible ({exc}) : {path}") from exc
+    log.error("Etat SLA corrompu (%s) : copie gardee dans %s, suivi reinitialise (les breches en cours seront "
+              "emises une fois de plus).", reason, kept)
+    return {}
 
 
 def save_state(path: str, state: dict) -> None:
@@ -337,6 +358,9 @@ def main() -> int:
     except OpenSearchError as exc:
         # etat conserve tel quel : la prochaine lecture reussie reprend sans doublon ni oubli
         log.error("SLA SEAL : lecture impossible, etat conserve, aucune breche evaluee - %s", exc)
+        return 1
+    except StateError as exc:
+        log.error("SLA SEAL : %s ; rien n'est emis ni ecrit", exc)
         return 1
     if args.once:
         if not breaches:

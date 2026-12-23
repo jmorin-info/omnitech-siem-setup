@@ -221,3 +221,25 @@ def test_snap_plan_is_accepted_and_read_only(tmp_path, argument):
     result = run_snap(tmp_path, argument)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "index retenus" in result.stdout
+
+
+# --- review M2 (23/12/2026): backup estimate coherent with the uncompressed mongodump, factor from the site ---
+DU_STUB = 'case "$1" in -sm) printf "%s\\t%s\\n" "$STUB_DU_MO" "$2";; *) exit 1;; esac'
+@needs_tools
+@pytest.mark.parametrize("factor,expected", [(None, 200001024), ("3", 300001024), ("0", 200001024), ("abc", 200001024)])
+def test_maj_backup_estimate_uses_the_mongodump_factor(tmp_path, factor, expected):
+    env = {"STUB_DU_MO": "100000000", "OMS_MAJ_SAUV_MIN_MO": "1"}
+    if factor is not None:
+        env["OMS_MAJ_MONGODUMP_FACTOR"] = factor
+    result, _ = run_maj(tmp_path, "--simuler", extra_env=env, stubs={"du": DU_STUB})
+    journal = (tmp_path / "journal.log").read_text()
+    assert result.returncode == 1 and f"< {expected} Mo necessaires" in journal, journal
+@needs_tools
+def test_maj_backup_estimate_factor_can_come_from_the_site_file(tmp_path):
+    result, _ = run_maj(tmp_path, "--simuler", extra_env={"STUB_DU_MO": "100000000", "OMS_MAJ_SAUV_MIN_MO": "1"},
+                        stubs={"du": DU_STUB}, site_extra="OMS_MAJ_MONGODUMP_FACTOR=4\n")
+    assert "< 400001024 Mo necessaires" in (tmp_path / "journal.log").read_text()
+@needs_tools
+def test_maj_small_mongodb_is_still_governed_by_the_floor(tmp_path):
+    result, _ = run_maj(tmp_path, "--simuler", extra_env={"STUB_DU_MO": "678", "OMS_MAJ_SAUV_MIN_MO": "999999999"}, stubs={"du": DU_STUB})
+    assert "< 999999999 Mo necessaires" in (tmp_path / "journal.log").read_text()

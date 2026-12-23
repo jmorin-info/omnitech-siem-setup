@@ -187,3 +187,43 @@ def test_updater_state_of_another_checkout_is_ignored():
     git(host, "status", "--porcelain", "--untracked-files=no", out="")
     checkout = plan(host)["host"]["checkout"]
     assert checkout["method"] == "fast-forward" and not checkout["hybrid"]
+
+
+# --- review M2 (23/12/2026): the preflight reads the same OMS_MAJ_* thresholds as oms-maj-siem ---
+def vars_env(host, extra):
+    host.put(str(SOURCE / "00-vars.env"), host.read(str(SOURCE / "00-vars.env")) + extra)
+def os_check(report, name):
+    return next(c for c in report["preflight"]["os"] if c["name"] == name)
+def test_thresholds_default_to_the_tool_values():
+    assert hostplan.maj_thresholds({}) == {"mem_min_mib": 1024, "var_min_mib": 3072, "backup_min_mib": 3072,
+                                           "disk_max_pct": 97, "dump_factor": 2}
+@pytest.mark.parametrize("value", ["", "abc", "-5", "1.5", "99999999999"])
+def test_unusable_threshold_values_fall_back_to_the_default(value):
+    assert hostplan.maj_thresholds({"OMS_MAJ_MEM_MIN_MO": value, "OMS_MAJ_MONGODUMP_FACTOR": value})["mem_min_mib"] == 1024
+    assert hostplan.maj_thresholds({"OMS_MAJ_MONGODUMP_FACTOR": "0"})["dump_factor"] == 2
+def test_site_memory_threshold_is_applied_to_the_os_layer_only():
+    host = build("vm")                      # 7 GiB available
+    vars_env(host, 'OMS_MAJ_MEM_MIN_MO="9000"\n')
+    report = plan(host)
+    assert "memory" in names(report, "os", "blocking") and "9000" in os_check(report, "memory")["detail"]
+    assert "memory" not in names(report, "code", "blocking")
+def test_site_backup_floor_and_factor_change_the_estimate():
+    host = build("vm")
+    disk(host, "/", 244, 50, 7)
+    host.on(["du", "-sm", "/var/lib/mongodb"], "2048\t/var/lib/mongodb\n")
+    assert hostplan.profile(host, SOURCE)["site"]["maj"]["dump_factor"] == 2
+    vars_env(host, 'OMS_MAJ_MONGODUMP_FACTOR="100"\n')              # 2048 x 100 + 1024 MiB: far more than the free space
+    report = plan(host, ["os"])
+    assert "backup space" in names(report, "os", "blocking") and "x 100" in os_check(report, "backup space")["detail"]
+def test_site_disk_maximum_is_applied():
+    host = build("vm")
+    disk(host, "/", 244, 94, 7)
+    vars_env(host, 'OMS_MAJ_DISQUE_MAX_PCT="90"\n')
+    report = plan(host, ["os"])
+    assert "backup space" in names(report, "os", "blocking") and "maximum 90 %" in os_check(report, "backup space")["detail"]
+def test_var_space_threshold_blocks_like_the_tool():
+    host = build("physical")
+    disk(host, "/var", 1, 50, 1)           # about 512 MiB free
+    assert "var space" in names(plan(host, ["os"]), "os", "blocking")
+    vars_env(host, 'OMS_MAJ_VAR_MIN_MO="100"\n')
+    assert "var space" not in names(plan(host, ["os"]), "os", "blocking")

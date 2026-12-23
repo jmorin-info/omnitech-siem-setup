@@ -144,7 +144,9 @@ controle_final(){
 # ---------------- ressources : memoire et disque, AVANT d'arreter ou d'ecrire quoi que ce soit ----------------
 # Seuils surchargeables dans 00-vars.env : OMS_MAJ_MEM_MIN_MO (memoire disponible, defaut 1024),
 # OMS_MAJ_VAR_MIN_MO (libre sur /var, defaut 3072), OMS_MAJ_SAUV_MIN_MO (libre minimal pour la sauvegarde, defaut 3072,
-# sinon taille de MongoDB + 1 Go), OMS_MAJ_DISQUE_MAX_PCT (occupation maximale du volume
+# sinon taille de MongoDB x OMS_MAJ_MONGODUMP_FACTOR + 1 Go : mongodump ecrit les documents SANS compression alors que
+# le dossier MongoDB est compresse, le facteur par defaut est 2 ; mesure sur deux sites : le dump fait moins de 5 % du
+# dossier), OMS_MAJ_DISQUE_MAX_PCT (occupation maximale du volume
 # de sauvegarde APRES la sauvegarde, defaut 97). Une VM de petite taille ou un disque presque plein n'a donc pas
 # le meme comportement qu'un serveur physique : la mise a jour est annulee proprement (rien d'arrete) au lieu de
 # remplir le disque ou de s'arreter faute de memoire en cours de route.
@@ -155,17 +157,18 @@ df_champ(){ # df_champ <chemin> <colonne : 2 total, 3 utilise, 4 libre, 5 pource
 taille_mo(){ if [ -d "$1" ]; then du -sm "$1" 2>/dev/null | awk '{print $1+0}'; else echo 0; fi; }
 dbpath_mongo(){ local p; p="$(sed -n -E 's/^[[:space:]]*dbPath:[[:space:]]*//p' /etc/mongod.conf 2>/dev/null | tail -1 | tr -d "\"' ")"; echo "${p:-/var/lib/mongodb}"; }
 controle_ressources(){ # $1 = dossier de la sauvegarde (non encore cree). Une ligne par controle ; code 1 si l'un est KO.
-  local ko=0 mem memmin varlibre varmin mongo besoin smin total utilise libre proj max
+  local ko=0 mem memmin varlibre varmin mongo besoin smin total utilise libre proj max facteur
   mem="$(mem_dispo_mo)"; memmin="${OMS_MAJ_MEM_MIN_MO:-$(site_var OMS_MAJ_MEM_MIN_MO)}"; memmin="${memmin:-1024}"
   if [ "$mem" -ge "$memmin" ]; then echo "  [ok] memoire disponible ${mem} Mo (minimum ${memmin} Mo)"
   else echo "  [KO] memoire disponible ${mem} Mo < ${memmin} Mo"; ko=1; fi
   varlibre="$(df_champ /var 4)"; varmin="${OMS_MAJ_VAR_MIN_MO:-$(site_var OMS_MAJ_VAR_MIN_MO)}"; varmin="${varmin:-3072}"
   if [ "${varlibre:-0}" -ge "$varmin" ]; then echo "  [ok] /var : ${varlibre} Mo libres (minimum ${varmin} Mo)"
   else echo "  [KO] /var : ${varlibre:-0} Mo libres < ${varmin} Mo"; ko=1; fi
-  mongo="$(taille_mo "$(dbpath_mongo)")"; besoin=$(( mongo + 1024 )); smin="${OMS_MAJ_SAUV_MIN_MO:-$(site_var OMS_MAJ_SAUV_MIN_MO)}"; smin="${smin:-3072}"; [ "$besoin" -ge "$smin" ] || besoin="$smin"
+  mongo="$(taille_mo "$(dbpath_mongo)")"; facteur="${OMS_MAJ_MONGODUMP_FACTOR:-$(site_var OMS_MAJ_MONGODUMP_FACTOR)}"; [[ "$facteur" =~ ^[1-9][0-9]{0,2}$ ]] || facteur=2
+  besoin=$(( mongo * facteur + 1024 )); smin="${OMS_MAJ_SAUV_MIN_MO:-$(site_var OMS_MAJ_SAUV_MIN_MO)}"; smin="${smin:-3072}"; [ "$besoin" -ge "$smin" ] || besoin="$smin"
   total="$(df_champ "$1" 2)"; utilise="$(df_champ "$1" 3)"; libre="$(df_champ "$1" 4)"
   max="${OMS_MAJ_DISQUE_MAX_PCT:-$(site_var OMS_MAJ_DISQUE_MAX_PCT)}"; max="${max:-97}"
-  if [ "${libre:-0}" -lt "$besoin" ]; then echo "  [KO] sauvegarde ($(dossier_existant "$1")) : ${libre:-0} Mo libres < ${besoin} Mo necessaires (mongodump ${mongo} Mo + marge)"; ko=1
+  if [ "${libre:-0}" -lt "$besoin" ]; then echo "  [KO] sauvegarde ($(dossier_existant "$1")) : ${libre:-0} Mo libres < ${besoin} Mo necessaires (mongodump : MongoDB ${mongo} Mo x ${facteur} + marge)"; ko=1
   else
     proj=$(( (${utilise:-0} + besoin) * 100 / (${total:-1} > 0 ? ${total:-1} : 1) ))
     if [ "$proj" -ge "$max" ]; then echo "  [KO] sauvegarde : volume a ${proj} % apres sauvegarde (maximum ${max} %)"; ko=1
