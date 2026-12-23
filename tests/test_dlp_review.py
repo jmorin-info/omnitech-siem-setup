@@ -47,3 +47,44 @@ def test_merged_volume_is_the_union_of_the_members_not_the_largest_part():
     again = [fs("alice", f"s:\\Finance\\a{i}.xlsx", T0 + 1200 + i, flags=("delete",)) for i in range(20)]
     out = rules_of(new_engine().process(first + second + again, T0 + 1500), "DLP-033")
     assert out[0]["dlp_file_count"] == 240                    # the same files again are not counted twice
+
+
+# --------------------------------------------------------------------------- episode growth and maximum duration
+def test_a_share_to_a_new_guest_every_14_minutes_makes_a_version_each_time_and_the_episode_closes():
+    e = new_engine()
+    out = []
+    for i in range(22):                       # 22 shares, 14 minutes apart: 4 h 54 min
+        t = T0 + i * 840
+        out += rules_of(e.process([share_ext("alice", t, f"s{i}.docx", target=f"g{i}@other.example")], t + 60), "DLP-017")
+    assert len(out) == 22                     # every new recipient or document is a version (or a new signal)
+    cids = list(dict.fromkeys(x["dlp_correlation_id"] for x in out))
+    assert len(cids) == 2
+    for cid in cids:
+        versions = [x for x in out if x["dlp_correlation_id"] == cid]
+        assert parse_ts(versions[-1]["timestamp"]) - parse_ts(versions[0]["dlp_window_start"]) <= 4 * 3600
+    # nothing new: silent
+    assert not rules_of(e.process([fs("alice", "s:\\Team\\x.docx", T0 + 22 * 840)], T0 + 22 * 840 + 60), "DLP-017")
+
+
+def test_new_activity_joining_an_episode_is_published_even_without_a_doubling():
+    cor = Correlator(settings(), None, {})
+    first = [_rec(T0 + i, "dl", f"a{i}", _uid(i), l=3) for i in range(250)]
+    cor.ingest("alice", "alice", "deterministic", first)
+    v1 = [x for x in cor.evaluate(T0 + 600) if x["dlp_rule_id"] == "DLP-022"]
+    assert len(v1) == 1 and v1[0]["dlp_file_count"] == 250
+    later = [_rec(T0 + 3 * 3600 + i, "dl", f"b{i}", _uid(1000 + i), l=1) for i in range(150)]   # other files, lower level
+    cor.ingest("alice", "alice", "deterministic", later)
+    v2 = [x for x in cor.evaluate(T0 + 3 * 3600 + 600) if x["dlp_rule_id"] == "DLP-022"]
+    assert len(v2) == 1 and v2[0]["dlp_supersedes"] == v1[0]["dlp_event_id"] and v2[0]["dlp_file_count"] == 400
+    assert v2[0]["dlp_member_event_ids"].endswith(_uid(1149))
+
+
+def test_a_slow_leak_gets_a_version_at_each_half_step():
+    cor = Correlator(settings(), None, {})
+    cor.ingest("alice", "alice", "deterministic", [_rec(T0 + i, "dl", f"f{i}", _uid(i)) for i in range(200)])
+    out = [x for x in cor.evaluate(T0 + 300) if x["dlp_rule_id"] == "DLP-022"]
+    for step in range(1, 5):                  # +50 files per pass: 250, 300, 350, 400
+        recs = [_rec(T0 + step * 600 + i, "dl", f"g{step}-{i}", _uid(step * 1000 + i)) for i in range(50)]
+        cor.ingest("alice", "alice", "deterministic", recs)
+        out += [x for x in cor.evaluate(T0 + step * 600 + 300) if x["dlp_rule_id"] == "DLP-022"]
+    assert [x["dlp_file_count"] for x in out] == [200, 300, 400]

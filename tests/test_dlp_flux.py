@@ -139,14 +139,15 @@ def test_shares_of_one_person_close_in_time_make_one_signal_with_all_recipients(
     assert len(rules_of(new_engine().process(apart, T0 + 4 * 3600), "DLP-017")) == 2      # hours apart: two signals
 
 
-def test_a_late_share_joins_its_group_and_a_doubled_group_is_a_new_version():
+def test_a_late_share_joins_its_group_as_a_new_version():
     e = new_engine()
     first = rules_of(e.process([share_ext("alice", T0, "a.docx")], T0 + 300), "DLP-017")
     assert len(first) == 1 and first[0]["dlp_file_count"] == 1
     late = rules_of(e.process([share_ext("alice", T0 + 60, "b.docx")], T0 + 3 * 3600), "DLP-017")
     assert len(late) == 1 and late[0]["dlp_supersedes"] == first[0]["dlp_event_id"] and late[0]["dlp_file_count"] == 2
     again = rules_of(e.process([share_ext("alice", T0 + 90, "c.docx")], T0 + 4 * 3600), "DLP-017")
-    assert again == []                                         # 3 is not double 2: same signal, no new version
+    assert len(again) == 1 and again[0]["dlp_supersedes"] == late[0]["dlp_event_id"]      # every new share is new information
+    assert not rules_of(e.process([], T0 + 5 * 3600), "DLP-017")                           # nothing new: silent
 
 
 def test_recipient_list_is_cut_at_the_field_length_and_the_state_keeps_no_recipient():

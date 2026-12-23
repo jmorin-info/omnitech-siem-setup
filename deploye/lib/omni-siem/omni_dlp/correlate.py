@@ -27,12 +27,25 @@ BUFFER_AI_S = 26 * 3600         # AI records are compact aggregates: the 24-hour
 EPISODE_TTL_S = 2 * 86400
 MATERIAL_POINTS = 5
 SEVERITY_RANK = {"INFO": 0, "ELEVE": 1}
-GROWTH_FACTOR = 2               # a count (files, shares) that at least doubles makes a new version of the episode
+# 23/12/2026 (review): growth of an episode. Since its last version, an episode gets a new version when its count grew by
+# half of it or by half of the rule threshold (the smaller), or when enough member events were never published: any for a
+# share (event mode, every recipient or document is new information), MIN_NEW_MEMBERS or half of those published for the
+# file rules, AI_MIN_NEW_MEMBERS or as many as published for the AI rules (15-minute aggregates). Members already published
+# never count again: windows that take turns over the same records stay silent (the 221 re-emissions of 22/12).
+EPISODE_MAX_S = 4 * 3600        # an episode spans at most this: later activity starts a new episode
+EP_HASH_MAX = 400               # hashed identifiers of the published member events kept per episode (no names)
+MIN_NEW_MEMBERS = 5
+AI_MIN_NEW_MEMBERS = 4
 EVENT_GROUP_MIN_S = 900         # event-mode rules group the records of one person closer than this (or the rule window)
 TARGET_LIST_MAX = 512           # dlp_target_list: recipients of a signal, comma-separated (display only)
 LEVEL_POINTS = {0: 0, 1: 3, 2: 10, 3: 15}          # sensitive_access: PUBLIC / INTERNE / CONFIDENTIEL / STRICTEMENT_CONFIDENTIEL
 EXPOSURE_POINTS = {0: 0, 1: 4, 2: 8}               # member / organization link / guest, external or anonymous
 EXTERNAL_TARGETS = {"guest", "anyone_link"}
+
+
+def member_hash(ident):
+    """Short hash of a member event identifier: what the episode keeps to know which members it already published."""
+    return hashlib.sha1(str(ident).encode("utf-8")).hexdigest()[:10]
 
 
 def fid_of(*parts):
@@ -406,7 +419,7 @@ class Correlator:
         for r in sorted(recs, key=lambda x: x["t"]):
             if not (spec["select"](r) and r["l"] >= minlevel):
                 continue
-            if cur is None or r["t"] - cur["e"] > horizon:
+            if cur is None or r["t"] - cur["e"] > horizon or r["t"] - cur["s"] > EPISODE_MAX_S:
                 cur = {"s": r["t"], "e": r["t"], "m": 0, "n": 0, "lvl": r["l"], "basis": r.get("b", "default"),
                        "src": r["s"], "expo": 0, "ov": False, "gap": None, "doc": r["d"], "z": None, "thr": 1, "eis": []}
                 out.append(cur)
@@ -567,7 +580,7 @@ class Correlator:
         pad = self._window_s(rule_id)
         out = []
         for finding in sorted(findings, key=lambda f: (f["s"], f["e"])):
-            if out and finding["s"] - pad <= out[-1]["e"]:
+            if out and finding["s"] - pad <= out[-1]["e"] and finding["e"] - out[-1]["s"] <= EPISODE_MAX_S:
                 out[-1] = self._fold(rule_id, spec, entry, out[-1], finding)
             else:
                 out.append(finding)
@@ -698,6 +711,26 @@ class Correlator:
         raw = sum(parts.values())
         return clamp(raw, 0, ceiling), parts, ceiling, evidence, observation
 
+    def _grew(self, spec, episode, finding, confidence, severity, new_members):
+        """(changed, fell) of a finding against its episode (23/12/2026, review). Changed: the assessment rises (confidence
+        by MATERIAL_POINTS, severity, level), or the episode grew (see EPISODE_MAX_S above). A fall stays silent."""
+        rises = (confidence - episode["conf"] >= MATERIAL_POINTS
+                 or SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(episode["sev"], 0)
+                 or finding["lvl"] > episode["lvl"])
+        published = episode.get("pn") or 0
+        if spec["mode"] == "event":
+            need = 1
+        elif spec["mode"] == "ai":
+            need = max(AI_MIN_NEW_MEMBERS, published)
+        else:
+            need = max(MIN_NEW_MEMBERS, -(-published // 2))
+        last = episode.get("m") or 0
+        step = max(1.0, min(-(-last // 2), (finding.get("thr") or 1) / 2))
+        counted = spec["mode"] not in ("ai", "event", "novelty") and last > 0 and finding["m"] - last >= step
+        fell = (episode["conf"] - confidence >= MATERIAL_POINTS or finding["lvl"] < episode["lvl"]
+                or SEVERITY_RANK.get(severity, 0) < SEVERITY_RANK.get(episode["sev"], 0))
+        return bool(rises or new_members >= need or counted), fell
+
     def _to_event(self, rule_id, spec, ukey, entry, finding):
         mode = self.periods.mode(rule_id, finding["e"])
         if mode == "suppress":
@@ -709,47 +742,56 @@ class Correlator:
         severity_cap = self.cfg.severity_max(rule_id)
         severity = "ELEVE" if (confidence >= 65 and finding["lvl"] >= 2 and severity_cap == "ELEVE") else "INFO"
         window = self._window_s(rule_id)
+        members = list(dict.fromkeys(x for x in (finding.get("eis") or []) if x))
+        hashes = [member_hash(x) for x in members]
         if spec["mode"] == "novelty":
             cid = uid("chain", rule_id, ukey, finding["doc"])
             pad = 0
         else:
-            # 23/12/2026: event-mode findings are groups of records (see _event_findings): their episode is found by
-            # overlap, like a window finding, so a record that arrives late joins the signal of its group.
+            # 23/12/2026: an event-mode finding is a group of records (see _event_findings): it overlaps its episode, a late
+            # record being inside its group. Window findings join an episode less than a window away. An episode spans at
+            # most EPISODE_MAX_S: a finding that starts later opens a new one (review: a share every 14 minutes never closed).
             cid = None
-            pad = self._group_s(rule_id) if spec["mode"] == "event" else window
+            pad = 0 if spec["mode"] == "event" else window
         eps = self.state["ep"].setdefault(f"{rule_id}|{ukey}", [])
         episode = None
         if cid:
             episode = next((e for e in eps if e["cid"] == cid), None)
         else:
-            episode = next((e for e in eps if finding["s"] - pad <= e["e"] and finding["e"] + pad >= e["s"]), None)
+            episode = next((e for e in eps if finding["s"] - pad <= e["e"] and finding["e"] + pad >= e["s"]
+                            and finding["s"] < e["s"] + EPISODE_MAX_S), None)
             cid = episode["cid"] if episode else uid("chain", rule_id, ukey, round(finding["s"]))
         version = 1
         supersedes = None
         if episode:
-            # 23/12/2026: a new version only when the assessment rises (confidence by 5 points or more, severity, level).
-            # A fall is counted and kept silent: it came from records leaving the buffer or from a neighbouring window,
-            # and re-emitting it made the episode alternate between two versions at every pass.
-            # A count that at least doubles (files, shares) is also material, except for the AI rules whose count is bytes.
-            grew = spec["mode"] != "ai" and episode.get("m") and finding["m"] >= GROWTH_FACTOR * episode["m"]
-            changed = (confidence - episode["conf"] >= MATERIAL_POINTS
-                       or SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(episode["sev"], 0)
-                       or finding["lvl"] > episode["lvl"] or bool(grew))
-            fell = (episode["conf"] - confidence >= MATERIAL_POINTS or finding["lvl"] < episode["lvl"]
-                    or SEVERITY_RANK.get(severity, 0) < SEVERITY_RANK.get(episode["sev"], 0))
+            if "mh" not in episode:     # written by an earlier engine: what it covers counts as published, no re-emission
+                episode["mh"], episode["pn"] = hashes[-EP_HASH_MAX:], len(hashes)
+            known = set(episode["mh"])
+            new = [h for h in hashes if h not in known]
+            changed, fell = self._grew(spec, episode, finding, confidence, severity, len(new))
             episode["s"], episode["e"] = min(episode["s"], finding["s"]), max(episode["e"], finding["e"])
             if not changed:
                 self.count("lower_kept_silent" if fell else "deduplicated", rule_id)
                 return None
             version = episode["v"] + 1
             supersedes = episode["id"]
-        event_id = uid("rule", cid, version)
-        record = {"cid": cid, "s": finding["s"], "e": finding["e"], "id": event_id, "conf": confidence, "sev": severity,
-                  "lvl": finding["lvl"], "v": version, "m": finding["m"]}
-        if episode:
-            episode.update(record)
+            event_id = uid("rule", cid, version)
+            # the episode keeps its highest assessment, so a fall followed by a rise back is no new version
+            episode.update(id=event_id, v=version, conf=max(episode["conf"], confidence), lvl=max(episode["lvl"], finding["lvl"]),
+                           sev=severity if SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(episode["sev"], 0) else episode["sev"],
+                           m=max(episode.get("m") or 0, finding["m"]), mh=(episode["mh"] + new)[-EP_HASH_MAX:],
+                           pn=episode["pn"] + len(new))
         else:
-            eps.append(record)
+            if hashes and eps:
+                published = set()
+                for other in eps:
+                    published.update(other.get("mh") or ())
+                if all(h in published for h in hashes):
+                    self.count("already_published", rule_id)   # e.g. a group re-cut after its first records left the buffer
+                    return None
+            event_id = uid("rule", cid, version)
+            eps.append({"cid": cid, "s": finding["s"], "e": finding["e"], "id": event_id, "conf": confidence, "sev": severity,
+                        "lvl": finding["lvl"], "v": version, "m": finding["m"], "mh": hashes[-EP_HASH_MAX:], "pn": len(hashes)})
         title = ((self.cfg.catalogue.get(rule_id) or {}).get("title") or rule_id).replace("DLP - ", "", 1)
         event = {"event_source": "dlp", "timestamp": iso(finding["e"]), "source": "omni-dlp", "user": entry["u"][:128],
                  "dlp_event_id": event_id, "dlp_rule_id": rule_id,
@@ -781,10 +823,6 @@ class Correlator:
         if supersedes:
             event["dlp_supersedes"] = supersedes
         # 21/12/2026 (console refonte): the rule event names its member events and its window, so the console can show the proof.
-        members = []
-        for ident in finding.get("eis") or []:
-            if ident and ident not in members:
-                members.append(ident)
         if members:
             event["dlp_member_event_ids"] = ",".join(members[-MEMBER_MAX:])
             self._add_context(event, members)
