@@ -72,8 +72,11 @@ def group_key(inc, group_by):
     return tuple(inc[name] for name in group_by)
 
 
-def simulate(incidents, window_min=30, every_min=30, group_by=("rule", "entity"), grace_min=0, triage_dedup_min=0):
-    """Replay the scheduler: returns the notifications as dicts (time, key, rule, entity, incidents merged)."""
+def simulate(incidents, window_min=30, every_min=30, group_by=("rule", "entity"), grace_min=0, triage_dedup_min=0, min_count=1):
+    """Replay the scheduler: returns the notifications as dicts (time, key, rule, entity, incidents merged).
+
+    ``min_count`` is the threshold of the definition: a key only raises an event when at least that many items fall in
+    the window (count() >= min_count)."""
     if not incidents:
         return []
     every = every_min * 60
@@ -99,6 +102,8 @@ def simulate(incidents, window_min=30, every_min=30, group_by=("rule", "entity")
             for inc in hits:
                 by_key.setdefault(group_key(inc, group_by), []).append(inc)
             for key, members in by_key.items():
+                if len(members) < min_count:
+                    continue
                 if key in last_sent and run - last_sent[key] < grace:
                     continue
                 last_sent[key] = run

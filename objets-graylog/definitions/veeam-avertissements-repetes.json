@@ -1,0 +1,78 @@
+{
+  "title": "OMNI - Veeam : avertissements répétés (même job)",
+  "description": "P2 backups - a Veeam job finished with Warning at least twice in 3 days (repository or datastore space, guest agent, locked restore point). A single warning stays on the dashboard; the failure definition keeps watching Failed and Error. 3 day quiet period per job so a long episode mails once, not every hour.",
+  "priority": 2,
+  "alert": true,
+  "flux_par_titre": [
+    "OMNI - Windows autres"
+  ],
+  "notifications_par_titre": [
+    "OMNI - Mail equipe IT"
+  ],
+  "config": {
+    "type": "aggregation-v1",
+    "query": "alert_tag:veeam_job_warn AND winlogbeat_winlog_event_id:190",
+    "query_parameters": [],
+    "filters": [],
+    "streams": [],
+    "stream_categories": [],
+    "group_by": [
+      "veeam_job"
+    ],
+    "series": [
+      {
+        "type": "count",
+        "id": "count()",
+        "field": null
+      }
+    ],
+    "conditions": {
+      "expression": {
+        "expr": ">=",
+        "left": {
+          "expr": "number-ref",
+          "ref": "count()"
+        },
+        "right": {
+          "expr": "number",
+          "value": 2.0
+        }
+      }
+    },
+    "search_within_ms": 259200000,
+    "execute_every_ms": 3600000,
+    "use_cron_scheduling": false,
+    "cron_expression": null,
+    "cron_timezone": null,
+    "event_limit": 50
+  },
+  "field_spec": {
+    "veeam_job": {
+      "data_type": "string",
+      "providers": [
+        {
+          "type": "template-v1",
+          "template": "${source.veeam_job}",
+          "require_values": false,
+          "exclude_empty_fields": false
+        }
+      ]
+    }
+  },
+  "key_spec": [
+    "veeam_job"
+  ],
+  "notification_settings": {
+    "grace_period_ms": 259200000,
+    "backlog_size": 5
+  },
+  "storage": [
+    {
+      "type": "persist-to-streams-v1",
+      "streams": [
+        "000000000000000000000002"
+      ]
+    }
+  ]
+}
+

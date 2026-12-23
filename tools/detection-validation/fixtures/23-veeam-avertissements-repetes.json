@@ -1,0 +1,167 @@
+{
+  "titre": "OMNI - Veeam : avertissements répétés (même job)",
+  "critique": false,
+  "mitre": "T1490",
+  "justification": "A backup job that keeps finishing with Warning (repository space, guest agent) is a backup that is about to fail; the failure definition cannot see it.",
+  "capture": "2026-12-23, objets-graylog/definitions/veeam-avertissements-repetes.json",
+  "definition": {
+    "query": "alert_tag:veeam_job_warn AND winlogbeat_winlog_event_id:190",
+    "streams": [
+      "OMNI - Windows autres"
+    ],
+    "group_by": [
+      "veeam_job"
+    ],
+    "series": [
+      {
+        "type": "count",
+        "id": "count()",
+        "field": null
+      }
+    ],
+    "conditions": {
+      "expression": {
+        "expr": ">=",
+        "left": {
+          "expr": "number-ref",
+          "ref": "count()"
+        },
+        "right": {
+          "expr": "number",
+          "value": 2.0
+        }
+      }
+    },
+    "search_within_ms": 259200000,
+    "execute_every_ms": 3600000
+  },
+  "cas": [
+    {
+      "nom": "two warnings of one job in a day",
+      "attendu": {
+        "evenements": 1,
+        "cles": [["JOB-HOURLY"]]
+      },
+      "documents": [
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 3600,
+          "repeter": 2,
+          "pas_s": 3600,
+          "champs": {
+            "alert_tag": "veeam_job_warn",
+            "winlogbeat_winlog_event_id": "190",
+            "veeam_job": "JOB-HOURLY"
+          }
+        }
+      ]
+    },
+    {
+      "nom": "a single warning stays on the dashboard",
+      "attendu": {
+        "evenements": 0
+      },
+      "documents": [
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 3600,
+          "champs": {
+            "alert_tag": "veeam_job_warn",
+            "winlogbeat_winlog_event_id": "190",
+            "veeam_job": "JOB-DAILY"
+          }
+        }
+      ]
+    },
+    {
+      "nom": "one warning on each of two jobs is not a repeat",
+      "attendu": {
+        "evenements": 0
+      },
+      "documents": [
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 3600,
+          "champs": {
+            "alert_tag": "veeam_job_warn",
+            "winlogbeat_winlog_event_id": "190",
+            "veeam_job": "JOB-A"
+          }
+        },
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 7200,
+          "champs": {
+            "alert_tag": "veeam_job_warn",
+            "winlogbeat_winlog_event_id": "190",
+            "veeam_job": "JOB-B"
+          }
+        }
+      ]
+    },
+    {
+      "nom": "task-level warnings (event 450) are not counted",
+      "attendu": {
+        "evenements": 0
+      },
+      "documents": [
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 3600,
+          "repeter": 5,
+          "pas_s": 600,
+          "champs": {
+            "alert_tag": "veeam_job_warn",
+            "winlogbeat_winlog_event_id": "450",
+            "veeam_job": "JOB-HOURLY"
+          }
+        }
+      ]
+    },
+    {
+      "nom": "two warnings four days apart are outside the 3 day window",
+      "attendu": {
+        "evenements": 0
+      },
+      "documents": [
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 3600,
+          "champs": {
+            "alert_tag": "veeam_job_warn",
+            "winlogbeat_winlog_event_id": "190",
+            "veeam_job": "JOB-DAILY"
+          }
+        },
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 345600,
+          "champs": {
+            "alert_tag": "veeam_job_warn",
+            "winlogbeat_winlog_event_id": "190",
+            "veeam_job": "JOB-DAILY"
+          }
+        }
+      ]
+    },
+    {
+      "nom": "a failed job is the failure definition's business",
+      "attendu": {
+        "evenements": 0
+      },
+      "documents": [
+        {
+          "flux": "OMNI - Windows autres",
+          "age_s": 3600,
+          "repeter": 3,
+          "pas_s": 3600,
+          "champs": {
+            "alert_tag": "veeam_job_echec",
+            "winlogbeat_winlog_event_id": "190",
+            "veeam_job": "JOB-HOURLY"
+          }
+        }
+      ]
+    }
+  ]
+}
