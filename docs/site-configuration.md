@@ -278,6 +278,9 @@ Created from `00-vars.env.example` with `install -m 600`. Keys are grouped as in
 | `FORTI_DHCP_HOST` | `10.0.0.254` | FortiGate address |
 | `FORTI_DHCP_TOKEN` | `CHANGEME` | Read-only API token of a dedicated account |
 | `FORTI_DHCP_PORT` | `4443` | Administration port |
+| `FORTI_DHCP_TLS_VERIFY` | `0` | `1` checks the FortiGate certificate before the token is sent; `0` sends it without any check |
+| `FORTI_DHCP_CA_FILE` | *(empty)* | PEM file of the authority that issued the certificate (or the certificate itself when self-signed); empty uses the system store |
+| `FORTI_DHCP_TLS_NAME` | *(empty)* | Name or address expected in the certificate; empty uses `FORTI_DHCP_HOST` |
 
 ### Optional keys not in the example
 

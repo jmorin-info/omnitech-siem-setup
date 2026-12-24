@@ -87,7 +87,7 @@ fi
 TOK="$(grep -E '^TRIAGE_TOKEN=' /etc/omni-alert-triage.env 2>/dev/null | cut -d= -f2-)"
 if [[ -n "${TOK}" ]]; then
   api_get "/events/notifications/${TRIAGE_NID}" \
-    | jq -c --arg tok "${TOK}" 'del(._scope) | .config.api_key_as_header=true | .config.api_key="X-Triage-Token" | .config.api_secret={set_value:$tok} | .config.basic_auth=null' \
+    | TRIAGE_TOK="${TOK}" jq -c 'del(._scope) | .config.api_key_as_header=true | .config.api_key="X-Triage-Token" | .config.api_secret={set_value:$ENV.TRIAGE_TOK} | .config.basic_auth=null' \
     | api_put "/events/notifications/${TRIAGE_NID}" >/dev/null 2>&1 && ok "notif Triage : en-tete secret pose" || warn "pose secret : echec"
 fi
 

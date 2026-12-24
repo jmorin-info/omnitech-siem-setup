@@ -1581,11 +1581,21 @@ def save_fp(lst):
     tmp = FP_FILE + ".tmp"; json.dump(lst, open(tmp, "w")); os.replace(tmp, FP_FILE)
 def fp_active(now):
     return [r for r in load_fp() if r.get("until", 0) > now]
-def fp_match(rules, title, entity, tag=""):
+# 24/12/2026 : une regle marquee « no_dlp » (posee par la console quand la qualification DLP est active) ne fait jamais
+# taire une alerte DLP. La decision se prend ici, sur l'alerte REELLE (titre de la definition Graylog, champs dlp_* de
+# l'evenement), et non sur l'etiquette que le navigateur a envoyee en creant la regle. Sans marque : comportement d'avant.
+_DLP_WORD = re.compile(r"(?<![a-z0-9])dlp(?![a-z0-9])", re.I)
+def is_dlp_alert(title, fields):
+    if _DLP_WORD.search(str(title or "")):
+        return True
+    return any(str(k).lower().startswith("dlp_") and v not in (None, "", "-") for k, v in (fields or {}).items())
+def fp_match(rules, title, entity, tag="", dlp=False):
     tl = (title or "").lower(); tg = (tag or "").lower()
     for r in rules:
         ent = r.get("entity", "")
         if not ent or ent not in (entity or ""):
+            continue
+        if dlp and r.get("no_dlp"):
             continue
         rtag = (r.get("tag", "") or "").lower()
         sub  = (r.get("title_sub", "") or "").lower()
@@ -1829,8 +1839,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header("Content-Type", "application/json")
         self.end_headers(); self.wfile.write(json.dumps(obj).encode())
     def _auth_ok(self, e):
+        # 24/12/2026 : comparaison en temps constant (avant : ==, dont la duree depend du nombre de caracteres justes).
+        # TRIAGE_AUTH_REQUIRED=1 (inactif par defaut) : sans TRIAGE_TOKEN configure, les ecritures (alertes, /fp) sont
+        # refusees au lieu d'etre toutes acceptees. Les lectures GET /stats et GET /fp restent ouvertes en local.
         tok = e.get("TRIAGE_TOKEN", "")
-        return (not tok) or self.headers.get("X-Triage-Token", "") == tok
+        if not tok:
+            return str(e.get("TRIAGE_AUTH_REQUIRED", "0")).strip().lower() not in ("1", "true", "yes", "oui", "on")
+        return hmac.compare_digest(tok.encode(), str(self.headers.get("X-Triage-Token", "") or "").encode())
     def do_GET(self):
         if self.path.startswith("/stats"):
             self._json(200, load().get("stats", {})); return
@@ -1862,6 +1877,8 @@ class Handler(BaseHTTPRequestHandler):
             rtag = str(payload.get("tag", ""))[:60]
             rule = {"entity": ent, "tag": rtag, "title_sub": str(payload.get("title_sub", "")),
                     "until": now + days*86400, "by": str(payload.get("by", "?"))[:60]}
+            if payload.get("no_dlp") is True:
+                rule["no_dlp"] = True          # voir fp_match : cette regle ne couvre pas les alertes DLP
             lst = [r for r in load_fp() if r.get("until", 0) > now
                    and not (r.get("entity") == ent and (r.get("tag", "") or "") == rtag)]
             lst.append(rule); save_fp(lst)
@@ -2077,7 +2094,7 @@ class Handler(BaseHTTPRequestHandler):
         decision, reason = "drop", tier.lower()
 
         fp = {x.strip() for x in e.get("TRIAGE_FP_ENTITIES","").split(",") if x.strip()}
-        dyn_rule = fp_match(fp_active(now), title, entity, f.get("alert_tag", ""))   # FP appris (/soc/, script...)
+        dyn_rule = fp_match(fp_active(now), title, entity, f.get("alert_tag", ""), is_dlp_alert(title, f))   # FP appris (/soc/, script...)
         kth = int(e.get("KILLCHAIN_COUNT","4"))
         want_mail = False
         if entity in fp:                       # match EXACT (avant : sous-chaine ->

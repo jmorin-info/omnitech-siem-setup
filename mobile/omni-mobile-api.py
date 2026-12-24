@@ -1508,17 +1508,16 @@ def triage_fp_add(entity, title_sub, by, tag=""):
     refused = fp_dlp_refusal(tag, title_sub) if DLP_CASES_ENABLED else None
     if refused:
         return refused
-    tok = ""
-    try:
-        for line in open("/etc/omni-alert-triage.env"):
-            if line.startswith("TRIAGE_TOKEN="):
-                tok = line.split("=", 1)[1].strip()
-    except OSError:
-        pass
-    data = json.dumps({"entity": entity, "tag": (tag or "")[:60],
-                       "title_sub": (title_sub or "")[:80],
-                       "by": (by or "soc")[:60], "ttl_days": 30}).encode()
-    req = urllib.request.Request("http://127.0.0.1:8089/fp", data=data,
+    tok = _triage_token()
+    rule = {"entity": entity, "tag": (tag or "")[:60], "title_sub": (title_sub or "")[:80],
+            "by": (by or "soc")[:60], "ttl_days": 30}
+    if DLP_CASES_ENABLED:
+        # 24/12/2026 : l'étiquette et le titre ci-dessus viennent du navigateur (ou du lien signé d'un mail). Une requête sans
+        # étiquette, ou avec une étiquette anodine, passait le refus ci-dessus et faisait taire aussi les alertes DLP de la
+        # personne. La règle est donc marquée : le tri ne l'applique jamais à une alerte DLP, qu'il reconnaît sur l'alerte réelle.
+        rule["no_dlp"] = True
+    data = json.dumps(rule).encode()
+    req = urllib.request.Request(SOC_TRIAGE_URL + "/fp", data=data,
         headers={"Content-Type": "application/json", "X-Triage-Token": tok})
     try:
         return json.load(urllib.request.urlopen(req, timeout=8))
@@ -1546,8 +1545,8 @@ def soar_block(ip, by):
     if not ip:
         return {"ok": False, "error": "ip requise"}
     data = json.dumps({"ip": ip, "manual": True, "by": (by or "mail-link")[:60]}).encode()
-    req = urllib.request.Request("http://127.0.0.1:8088/block", data=data,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(SOC_SOAR_URL + "/block", data=data,
+                                 headers=dict({"Content-Type": "application/json"}, **_soar_auth_headers()))
     try:
         return json.load(urllib.request.urlopen(req, timeout=8))
     except Exception as ex:
@@ -3817,6 +3816,11 @@ def _http_json(method, url, payload=None, headers=None, timeout=8):
     return json.loads(raw or b"null")
 
 
+def _soar_auth_headers():
+    """24/12/2026 : en-tête d'authentification du SOAR (SOAR_TOKEN de soar.env, relu à chaque appel). Sans le réglage,
+    aucun en-tête n'est ajouté et l'appel est celui d'avant."""
+    tok = (_read_env_keys(SOC_SOAR_ENV, {"SOAR_TOKEN"}) or {}).get("SOAR_TOKEN", "")
+    return {"X-Soar-Token": tok} if tok else {}
 def _triage_token():
     v = _read_env_keys(SOC_TRIAGE_ENV, {"TRIAGE_TOKEN"}) or {}
     return v.get("TRIAGE_TOKEN", "")
@@ -4177,7 +4181,7 @@ def _p_soar_block(c):
 
 
 def _x_soar_block(c, actor, motif, rid):
-    res = _http_json("POST", SOC_SOAR_URL + "/block", {"ip": c["ip"], "manual": True, "by": f"soc:{actor}"[:60]})
+    res = _http_json("POST", SOC_SOAR_URL + "/block", {"ip": c["ip"], "manual": True, "by": f"soc:{actor}"[:60]}, _soar_auth_headers())
     ok = bool(isinstance(res, dict) and res.get("ok"))
     return {"ok": ok, "message": "IP bloquée." if ok else "", "error": "" if ok else str((res or {}).get("error", "refus du SOAR"))[:200],
             "rollback": {"action": "soar_unblock", "params": {"ip": c["ip"]}} if ok else None}
@@ -6431,7 +6435,14 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
     if state != "ready":
         return _dlp_empty(state)
     rows, total = _dlp_scan_signals(days)
-    cases = _dlp_cases_or_error() if DLP_CASES_ENABLED else None
+    cases, cases_error = None, False
+    if DLP_CASES_ENABLED:
+        try:
+            cases = dlp_cases_read()
+        except OSError:
+            # 24/12/2026 : registre des qualifications hors d'atteinte (droits, disque). Avant : 503 sur toute la page DLP.
+            # Les signaux restent consultables, sans champ case_* ni filtre d'état, avec un indicateur d'erreur.
+            cases_error = True
     if cases is not None:        # 24/12/2026 : état de qualification de chaque signal (registre dlp-cases.json)
         for r in rows:
             c = cases.get(str(r.get("dlp_correlation_id") or ""))
@@ -6478,6 +6489,8 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
         pool = [r for r in rows if keep(r, True, True)]
         out["case_counts"] = {k: sum(1 for r in pool if r["case_status"] == k) for k in ("new", "in_progress", "reopened", "closed")}
         out["case_register_reset"] = dlp_cases_register_reset()
+    if cases_error:
+        out["case_register_error"] = True
     return out
 def _dlp_threshold_observed(unit, src):
     if unit in ("files", "links", "shares", "operations", "chains", "members", "launches"):
@@ -6557,8 +6570,11 @@ def get_dlp_signal(event_id):
            "members": {"how": how, "total": total, "returned": len(members), "events": members}, "context": ctx}
     if DLP_CASES_ENABLED:        # 24/12/2026 : dossier de qualification de l'enchaînement
         cid = str(src.get("dlp_correlation_id") or "")
-        out["case"] = dict(dlp_case_view(_dlp_cases_or_error().get(cid), src), enabled=True, id=cid, verdicts=list(DLP_CASE_VERDICTS),
-                           register_reset=dlp_cases_register_reset())
+        try:
+            out["case"] = dict(dlp_case_view(dlp_cases_read().get(cid), src), enabled=True, id=cid, verdicts=list(DLP_CASE_VERDICTS),
+                               register_reset=dlp_cases_register_reset())
+        except OSError:              # registre hors d'atteinte : la fiche reste lisible, sans la section de qualification
+            out["case_register_error"] = True
     return out
 def get_dlp_people(days, sort="priority", page=1, size=25):
     """Classement par personne (identité résolue) ; adresses, postes et comptes d'application sont rangés à part."""
@@ -6677,12 +6693,14 @@ def dlp_named_view(name, q1, days):
         who = q1("who", "")[:128]
         if any(ord(c) < 32 for c in who):
             raise DlpError(400, "bad_request", "Paramètre invalide.")
-        case = q1("case", "")
+        # 24/12/2026 : le paramètre case n'existe que si la qualification est activée ; sinon il est ignoré comme tout paramètre
+        # inconnu (avant : une valeur hors liste répondait 400 même sans la fonction, ce qui révélait sa présence dans le code).
+        case = q1("case", "") if DLP_CASES_ENABLED else ""
         if case not in _DLP_CASE_FILTERS:
             raise DlpError(400, "bad_request", "Paramètre invalide.")
-        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who, case if DLP_CASES_ENABLED else "")
+        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who, case)
         target = f"{days}j priorité={priority} règle={rule or '-'} sensibilité>={min_class or '-'} personne={who or '-'} page={data.get('page', 1)}"
-        if case and DLP_CASES_ENABLED:
+        if case:
             target += f" dossier={case}"
     elif name == "signal":
         ident = q1("id", "")
@@ -6824,7 +6842,9 @@ def _dlp_case_apply(c, act, value, who, motif, now, sig):
         c["status"] = value
     elif act == "verdict":
         c["verdict"] = value
-        if c.get("status") == "closed":
+        if c.get("status") == "closed" and value == "undetermined":
+            c["status"] = "in_progress"          # 24/12/2026 : « à suivre » ne ferme pas ; posé sur un dossier clos, il le remet en cours
+        elif c.get("status") == "closed":
             c["closed_at"] = snapshot            # jugé de nouveau : la comparaison repart de la version vue maintenant
         elif c.get("status", "new") == "new":
             c["status"] = "in_progress"

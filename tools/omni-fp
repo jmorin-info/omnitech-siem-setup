@@ -11,22 +11,24 @@
 #   omni-fp del <entite>          # retire la suppression
 # =============================================================================
 set -euo pipefail
-ENV=/etc/omni-alert-triage.env
-URL=http://127.0.0.1:8089/fp
+ENV="${OMNI_TRIAGE_ENV:-/etc/omni-alert-triage.env}"
+URL="${OMNI_FP_URL:-http://127.0.0.1:8089/fp}"
 TOK="$(grep -E '^TRIAGE_TOKEN=' "$ENV" 2>/dev/null | cut -d= -f2- || true)"
-H=(-H "X-Triage-Token: ${TOK}" -H 'Content-Type: application/json')
+# 24/12/2026 : le jeton n'est plus un argument de curl (lisible dans la liste des processus) ; curl lit l'en-tete dans un
+# tube ecrit par printf, commande interne du shell.
+tcurl() { curl -s -H @<(printf 'X-Triage-Token: %s\n' "$TOK") -H 'Content-Type: application/json' "$@"; }
 
 case "${1:-list}" in
   list)
     curl -s "$URL" | jq -r 'if length==0 then "  (aucun FP actif)" else .[] | "  \(.entity)\(if .title_sub!="" then "  [titre~"+.title_sub+"]" else "" end)  par \(.by)  expire \(((.until)|todate))" end' ;;
   add)
     [ $# -ge 2 ] || { echo "usage: omni-fp add <entite> [titre] [ttl_jours] [par]"; exit 1; }
-    curl -s "${H[@]}" -X POST "$URL" \
+    tcurl -X POST "$URL" \
       -d "$(jq -nc --arg e "$2" --arg t "${3:-}" --argjson d "${4:-30}" --arg b "${5:-${SUDO_USER:-$USER}}" \
             '{entity:$e,title_sub:$t,ttl_days:$d,by:$b}')" \
       | jq -r 'if .ok then "  FP ajoute : \(.rule.entity)  (\(.actifs) actifs)" else "  ERREUR: \(.error // .)" end' ;;
   del)
     [ $# -ge 2 ] || { echo "usage: omni-fp del <entite>"; exit 1; }
-    curl -s "${H[@]}" -X DELETE "$URL?entity=$2" | jq -r '"  retire: \(.removed_entity)  (\(.restant) restants)"' ;;
+    tcurl -X DELETE "$URL?entity=$2" | jq -r '"  retire: \(.removed_entity)  (\(.restant) restants)"' ;;
   *) echo "usage: omni-fp [list] | add <entite> [titre] [ttl_jours] [par] | del <entite>"; exit 1 ;;
 esac

@@ -221,6 +221,30 @@ SOAR settings live in `/etc/omni-soar/soar.env` (`SOAR_MODE=actif|simulation`, `
 `SOAR_PAYS_NORMAUX`, `SOAR_EXCL_JOURS`, `SOAR_MAIL_TO`, `SOAR_DETECTIONS_SIMULATION`) and in `00-vars.env`
 (`SOAR_MIN_HITS`, `SOAR_MAX`, `SOAR_TTL_HOURS`, `SOAR_WHITELIST`). Model: [`soar.env.exemple`](../soar-v2/soar.env.exemple).
 
+### Authenticate the block route (optional)
+
+`omni-soar` listens on the loopback interface only, and by default accepts every local caller of `POST /block`.
+Three optional settings of `/etc/omni-soar/soar.env` close that route. The file is read again at every call, so a
+change needs no restart.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `SOAR_AUTH` | `off` | `observe` accepts every call and records the callers that send no valid token (`auth_absente` in `decisions.log` and in the SIEM, one line per caller and per five minutes). `token` refuses them with HTTP 403 (`auth_refusee`). Any other value counts as `token`. |
+| `SOAR_TOKEN` | *(empty)* | Shared secret expected in the `X-Soar-Token` header. With `SOAR_AUTH=token` and no token, every call is refused. Write the line without a trailing comment. |
+| `SOAR_MANUAL_FORCE` | `1` | `0` makes a manual block respect the exclusion lists even when the caller sends `force`. |
+
+The console, `oms-xdr` and `oms-graph` read `SOAR_TOKEN` from the same file and send the header as soon as the
+token exists. The Graylog notification `OMNI - SOAR auto-block` receives it from `36-soar.sh` (or by hand: custom
+header `X-Soar-Token` in the notification).
+
+1. Add `SOAR_TOKEN` (for example the output of `openssl rand -hex 32`, appended without displaying it) and
+   `SOAR_AUTH=observe` to `soar.env`.
+2. Give the token to the Graylog notification.
+3. Watch `auth_absente` for a few days: `grep -c auth_absente /var/log/omni-soar/decisions.log`.
+4. When no caller is recorded any more, set `SOAR_AUTH=token`.
+
+Rollback: set `SOAR_AUTH=off` or remove the line. The token can stay.
+
 ## Operating it
 
 ### Approve or refuse a request
