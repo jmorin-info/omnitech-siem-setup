@@ -497,6 +497,7 @@ Description=Collecte O365 Management Activity (Exchange/SharePoint) -> Graylog
 After=graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-m365-activity
 EOF
 cat > /etc/systemd/system/omni-m365-activity.timer <<'EOF'

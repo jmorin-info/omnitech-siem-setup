@@ -302,6 +302,7 @@ Description=OMNI SIEM - rapport executif mensuel (PDF)
 After=network-online.target graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=2h
 ExecStart=/usr/local/sbin/omni-monthly-report
 Nice=15
 EOF

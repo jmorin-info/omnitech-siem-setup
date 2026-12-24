@@ -191,6 +191,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-ndr-dns
 Nice=15
 EOF

@@ -422,6 +422,7 @@ Description=Expiration des IP de la blocklist SOAR
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/bin/python3 /usr/local/sbin/omni-soar-expire
 OMNIUNIT
 cat > /etc/systemd/system/omni-soar-expire.timer <<'OMNIUNIT'

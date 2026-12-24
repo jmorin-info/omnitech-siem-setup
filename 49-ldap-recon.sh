@@ -201,6 +201,7 @@ After=network-online.target graylog-server.service
 Wants=network-online.target
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-ldap-recon
 Nice=15
 EOF

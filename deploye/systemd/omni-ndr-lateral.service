@@ -3,5 +3,6 @@ Description=OMNI SIEM - mouvement lateral reussi
 After=graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-ndr-lateral
 Nice=15

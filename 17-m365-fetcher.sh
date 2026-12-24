@@ -244,6 +244,7 @@ Description=Collecte Microsoft 365 -> Graylog (GELF)
 After=graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-m365-fetch
 EOF
 cat > /etc/systemd/system/omni-m365-fetch.timer <<'EOF'

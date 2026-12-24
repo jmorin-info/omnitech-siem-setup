@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 User=root
 WorkingDirectory=/root/omnitech-siem-setup/oms-ml
 ExecStart=/root/omnitech-siem-setup/oms-ml/.venv/bin/python -m oms_ml.run anomaly --entity all --push --config /etc/oms-ml/config.yaml

@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 User=root
 WorkingDirectory=/root/omnitech-siem-setup/oms-xdr
 # Token Graylog NON requis (lecture OpenSearch local) ; env optionnel (Teams/AD/Ninja)

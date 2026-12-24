@@ -135,6 +135,7 @@ Description=OMNI - Watchdog fraicheur des sources
 After=network-online.target
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-source-watchdog
 EOF
 cat > /etc/systemd/system/omni-source-watchdog.timer <<'EOF'

@@ -3,4 +3,5 @@ Description=SOAR OMNITECH - liste d'exclusion dynamique (authentifications reuss
 After=opensearch.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/bin/python3 /usr/local/sbin/omni-soar-exclusions

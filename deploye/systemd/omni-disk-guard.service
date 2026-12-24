@@ -3,4 +3,5 @@ Description=Garde-fou disque /data du SIEM (alerte 80%, purge urgence 88%)
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/bin/bash /root/omnitech-siem-setup/32-disk-guard.sh

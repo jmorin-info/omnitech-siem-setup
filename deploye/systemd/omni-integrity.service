@@ -6,6 +6,7 @@ ConditionPathExists=/etc/graylog/omni-integrity.key
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-integrity
 # copie hors-SIEM du registre (best-effort) vers le partage SMB des sauvegardes
 ExecStartPost=+/bin/bash -c 'M=$(mktemp -d); mount -t cifs "//10.33.50.5/Informatique" "$M" -o "credentials=/root/.smb-siem-backup.cred,vers=3.0" 2>/dev/null && { mkdir -p "$M/SIEM-Sauvegardes/integrity"; cp -f /var/lib/omni-integrity/chain.jsonl "$M/SIEM-Sauvegardes/integrity/"; umount "$M"; }; rmdir "$M" 2>/dev/null || true'

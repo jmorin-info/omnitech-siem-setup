@@ -6,6 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 User=root
 EnvironmentFile=/etc/oms-seal-sla/seal-sla.env
 WorkingDirectory=/opt/oms-seal-sla

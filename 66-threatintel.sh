@@ -214,6 +214,7 @@ Description=OMNI - Refresh feeds threat intel (abuse.ch)
 After=network-online.target
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 EnvironmentFile=-/etc/default/omni-ti-feeds
 ExecStart=/usr/local/sbin/omni-ti-feeds
 EOF

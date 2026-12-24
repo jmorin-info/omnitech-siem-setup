@@ -172,6 +172,7 @@ After=network-online.target graylog-server.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-geo-flux
 Nice=15
 EOF

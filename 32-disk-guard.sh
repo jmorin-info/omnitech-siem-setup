@@ -48,13 +48,21 @@ fi
 # --- Purge d'urgence : index omni-* les plus anciens d'abord ------------------
 gelf disk_guard_prune "demarrage purge d'urgence a ${U}%"
 SUPPR=0
+SEULS=" "   # prefixes qui n'ont plus qu'un index : on ne les touche pas, on passe au suivant
+# 24/12/2026 : delais sur chaque appel OpenSearch (avant : "curl -s" sans delai, l'unite pouvait rester
+# "activating" sans fin) et passage au prefixe suivant quand l'index le plus ancien est le seul de son flux
+# (avant : la purge s'arretait sans rien supprimer alors que le disque restait plein).
 while (( $(usage_pct) > CIBLE && SUPPR < MAX_SUPPR )); do
-  IDX="$(curl -s '127.0.0.1:9200/_cat/indices/omni-*?h=index,creation.date&s=creation.date' \
-        | head -1 | awk '{print $1}')"
+  IDX=""
+  while read -r CAND _; do
+    [[ -z "${CAND}" ]] && continue
+    PFX="${CAND%_*}"
+    [[ "${SEULS}" == *" ${PFX} "* ]] && continue
+    NB="$(curl -s -m 20 "127.0.0.1:9200/_cat/indices/${PFX}_*?h=index" | wc -l)"
+    if (( NB <= 1 )); then SEULS+="${PFX} "; continue; fi   # jamais le seul/actif index d'un flux
+    IDX="${CAND}"; break
+  done < <(curl -s -m 20 '127.0.0.1:9200/_cat/indices/omni-*?h=index,creation.date&s=creation.date')
   [[ -z "${IDX}" ]] && break
-  PFX="${IDX%_*}"
-  NB="$(curl -s "127.0.0.1:9200/_cat/indices/${PFX}_*?h=index" | wc -l)"
-  if (( NB <= 1 )); then break; fi   # jamais le seul/actif index d'un flux
   api_del "/system/indexer/indices/${IDX}" >/dev/null || break
   echo "supprime : ${IDX}"
   SUPPR=$((SUPPR+1))
