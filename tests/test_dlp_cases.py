@@ -276,3 +276,37 @@ def test_the_case_route_is_the_only_dlp_write_route(dlp):
         for path in ("status", "overview", "signals", "signal", "cases", "investigate", "admin", "consultations"):
             assert call(dlp, base, "/m/api/dlp/" + path, method="POST", body={"action": "take"})[0] == 404, path
     assert not Path(dlp.DLP_CASES_FILE).exists()
+
+# ------------------------------------------------------------------------------------------------ CSV export of the register
+def export(api, base, user="admin1", motif=MOTIF):
+    headers = {"X-DLP-Motif": urllib.parse.quote(motif), "Cookie": "oms_session=" + api.sign_session(user)} if user else {}
+    request = urllib.request.Request(base + "/m/api/dlp/cases/export", headers=headers)
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, response.read().decode("utf-8"), response.headers
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode("utf-8"), error.headers
+def test_the_register_export_is_for_administrators_with_a_reason_and_is_journaled(dlp):
+    with serve(dlp.H) as base:
+        assert case(dlp, base, "take", ["chain-1"], user="bob")[0] == 200
+        assert case(dlp, base, "close", ["chain-2"], value="false_positive", motif="=HYPERLINK(\"http://x.example\") weekly export", user="alice")[0] == 200
+        assert export(dlp, base, user="alice")[0] == 403                          # an analyst is not an administrator
+        assert export(dlp, base, user=None)[0] == 401
+        assert export(dlp, base, motif="short")[0] == 400
+        code, text, headers = export(dlp, base)
+    assert code == 200 and headers["Content-Type"] == "text/csv; charset=utf-8" and headers["Content-Disposition"].startswith('attachment; filename="dlp-qualifications-')
+    lines = text.lstrip("\ufeff").splitlines()
+    assert lines[0].startswith("chain_id,rule,status,verdict,assignee,opened,updated,closed,actions,last_action,last_by,last_reason") and len(lines) == 3
+    assert lines[1].startswith("chain-1,DLP-009,in_progress,,bob,") and lines[2].startswith("chain-2,DLP-017,closed,false_positive,,") and ",close,alice," in lines[2]
+    assert "'=HYPERLINK" in lines[2] and ",=HYPERLINK" not in lines[2]            # spreadsheet formulas are neutralised
+    entry = journal(dlp)["entries"][0]
+    assert entry["action"] == "dlp_case_export" and entry["actor"] == "admin1" and entry["motif"] == MOTIF and entry["result"] == "2 lignes"
+def test_the_register_export_does_not_exist_without_the_setting_and_needs_the_journal(dlp, monkeypatch):
+    with serve(dlp.H) as base:
+        def broken(*args, **kwargs):
+            raise OSError("disk")
+        monkeypatch.setattr(dlp, "dlp_consult_append", broken)
+        code, text, _ = export(dlp, base)
+        assert code == 503 and "chain" not in text
+        monkeypatch.setattr(dlp, "DLP_CASES_ENABLED", False)
+        assert export(dlp, base)[0] == 404

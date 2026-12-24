@@ -6868,6 +6868,27 @@ def dlp_case_update(user, body, ip):
             raise DlpError(503, "cases_unavailable", "Le journal est écrit mais le registre des qualifications ne répond pas : recommencez.") from None
     return {"ok": True, "updated": len(ids), "cases": {i: {k: v for k, v in dlp_case_view(st[i], found[i]).items() if k != "history"} for i in ids},
             "case": dlp_case_view(st[ids[0]], found[ids[0]])}
+def dlp_cases_csv():
+    """Registre des qualifications en CSV (preuve d'examen : qui a jugé quoi, quand, pourquoi). Une ligne par enchaînement ; aucun nom de
+    personne ni de fichier (le registre n'en contient pas), mais le dernier motif est le texte libre de l'analyste. Les cellules qui
+    commencent par =, +, -, @ ou une tabulation sont neutralisées pour les tableurs. Renvoie (texte, nombre de lignes)."""
+    import csv
+    import io
+    def cell(v):
+        v = " ".join(str(v if v is not None else "").split())
+        return "'" + v if v[:1] in ("=", "+", "-", "@") else v
+    buf = io.StringIO(newline="")
+    out = csv.writer(buf, lineterminator="\n")
+    out.writerow(["chain_id", "rule", "status", "verdict", "assignee", "opened", "updated", "closed", "actions", "last_action", "last_by", "last_reason"])
+    rows = 0
+    for cid, c in sorted(_dlp_cases_or_error().items()):
+        if not isinstance(c, dict):
+            continue
+        last = (c.get("history") or [{}])[-1]
+        out.writerow([cell(x) for x in (cid, c.get("rule"), c.get("status"), c.get("verdict"), c.get("assignee"), c.get("created"), c.get("updated"),
+                                        c.get("closed_ts"), len(c.get("history") or []), last.get("action"), last.get("by"), last.get("motif"))])
+        rows += 1
+    return buf.getvalue(), rows
 def get_dlp_case_stats():
     """Qualifications par règle, sans nom ni chemin. Une part élevée de faux positifs sur une règle donne une PROPOSITION d'exception
     à étudier : rien n'est créé (les exceptions restent dans exceptions.json, revues par un humain)."""
@@ -7326,6 +7347,32 @@ class H(BaseHTTPRequestHandler):
                 return self._json(data)
             if p == "/m/api/dlp/rules":
                 return self._json(get_dlp_rule_book())
+            if p == "/m/api/dlp/cases/export" and DLP_CASES_ENABLED:     # 24/12/2026 : registre des qualifications en CSV, administrateurs, motif exigé
+                if not soc_is_admin(user):
+                    trace_denied("cases_export", "role", motif=raw_header("X-DLP-Motif"))
+                    return refuse("Export réservé aux administrateurs.")
+                try:
+                    motif = _clean_text(urllib.parse.unquote(self.headers.get("X-DLP-Motif", "")), 300, 10, "motif")
+                except AdminError as exc:
+                    raise DlpError(400, "motif_required", str(exc)) from None
+                if not _dlp_rate_ok(user):
+                    raise DlpError(429, "rate_limited", "Trop de consultations nominatives en peu de temps.")
+                text, rows = dlp_cases_csv()
+                try:
+                    dlp_consult_append(user, "dlp_case_export", "cases", motif, rows, admin_client_ip(self), {"format": "csv"})
+                except OSError:
+                    return self._json({"error": "journal_unavailable", "available": False,
+                                       "message": "Export impossible : le journal ne répond pas."}, 503)
+                body = ("\ufeff" + text).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="dlp-qualifications-{time.strftime("%Y%m%d")}.csv"')
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if p == "/m/api/dlp/cases" and DLP_CASES_ENABLED:
                 if not dlp_role_ok(user):
                     trace_denied("cases", "role")
