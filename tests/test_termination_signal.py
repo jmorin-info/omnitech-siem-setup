@@ -99,3 +99,29 @@ def test_update_terminated_in_the_middle_of_apply_code_restores_the_copied_files
     assert (source / "mobile/omni-mobile-api.py").read_text() == "version = 1\n"
     assert (source / "mobile/soc/app.js").read_text() == "const version = 1;\n"
     assert not (state / "current.json").exists()
+@pytest.mark.parametrize("tool", [deploy_tool, update_tool], ids=["deploy", "update"])
+def test_commands_started_after_the_first_signal_can_still_be_stopped(handlers, tool):
+    # the signals used to be set to "ignored" for the rest of the process: every command the restoration
+    # started inherited that and could no longer be stopped by SIGTERM
+    tool.exit_on_termination()
+    with pytest.raises(SystemExit):
+        os.kill(os.getpid(), signal.SIGTERM)
+    child = subprocess.run(["sh", "-c", "kill -TERM $$; sleep 0.2; echo survived"], capture_output=True, text=True, timeout=30)
+    assert "survived" not in child.stdout and child.returncode == -signal.SIGTERM
+@pytest.mark.parametrize("tool", [deploy_tool, update_tool], ids=["deploy", "update"])
+def test_insisting_after_the_burst_interrupts_a_restoration_that_hangs(handlers, tool, capsys):
+    now = {"t": 100.0}
+    tool.exit_on_termination(clock=lambda: now["t"])
+    with pytest.raises(SystemExit):
+        os.kill(os.getpid(), signal.SIGHUP)
+    now["t"] += tool.STOP_BURST_SECONDS - 1
+    os.kill(os.getpid(), signal.SIGTERM)                   # same stop request (end of session, then kill): ignored
+    os.kill(os.getpid(), signal.SIGHUP)
+    assert capsys.readouterr().err == ""
+    now["t"] += 60
+    os.kill(os.getpid(), signal.SIGTERM)                   # later: ignored once, with a warning
+    warning = capsys.readouterr().err.lower()
+    assert "restor" in warning or "restaur" in warning
+    with pytest.raises(SystemExit) as raised:
+        os.kill(os.getpid(), signal.SIGTERM)               # the operator insists: the restoration is interrupted
+    assert raised.value.code == 128 + signal.SIGTERM

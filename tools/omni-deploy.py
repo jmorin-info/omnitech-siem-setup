@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 import signal
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -139,18 +140,35 @@ def verify(home: Path, as_json=False):
     return 0 if report["passed"] else 1
 
 
-def exit_on_termination():
-    """SIGTERM and SIGHUP (kill, end of an SSH session, service stop) become a normal exit, so that the automatic
-    rollback of ``Deployer.apply`` (``except BaseException``) runs instead of leaving a half-replaced tree, a
-    transaction marked "en_cours" and an orphan lock. 24/12/2026. A second signal received while the
-    rollback runs is ignored: it must not interrupt the restoration."""
+STOP_BURST_SECONDS = 5.0
+
+
+def exit_on_termination(clock=time.monotonic):
+    """SIGTERM and SIGHUP (kill, end of an SSH session, service stop) become a normal exit, so that the restore
+    already written (`except BaseException`) and the lock release run instead of leaving a half-replaced tree and
+    an orphan lock. 24/12/2026.
+
+    Later signals, second pass: they used to be ignored (SIG_IGN) until the process ended. A restoration that hangs
+    could then only be stopped by SIGKILL, and every command it started inherited the ignored signals. They are now
+    handled here, so child processes keep the default behaviour: a signal within STOP_BURST_SECONDS of the first
+    belongs to the same stop request and is ignored; the next one is ignored with a warning; the one after that
+    interrupts the restoration, on the operator's insistence."""
+    state = {"first": None, "warned": False}
+
     def handler(signum, frame):
-        for name in ("SIGTERM", "SIGHUP"):
-            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        now = clock()
+        if state["first"] is None:
+            state["first"] = now
+            raise SystemExit(128 + signum)
+        if now - state["first"] < STOP_BURST_SECONDS:
+            return
+        if not state["warned"]:
+            state["warned"] = True
+            print("Signal reçu pendant la restauration : ignoré, elle va à son terme. Un nouveau signal l'interrompt (état incomplet possible).", file=sys.stderr, flush=True)
+            return
         raise SystemExit(128 + signum)
     for name in ("SIGTERM", "SIGHUP"):
         signal.signal(getattr(signal, name), handler)
-
 
 if __name__ == "__main__":
     exit_on_termination()

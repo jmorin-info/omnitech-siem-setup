@@ -24,12 +24,20 @@ KEV_URL  = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulne
 NVD_URL  = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId="
 INV_INDEX = "omni-winother_*"
 
+def env_value(raw):
+    """Valeur d'une ligne CLE=... de 00-vars.env, sans ses guillemets ni le commentaire qui la suit.
+    24/12/2026 : pour CLE='0'   # note, le commentaire restait colle a la valeur (0'   # note)."""
+    raw = raw.strip()
+    m = re.match(r"""^(['"])(.*?)\1\s+#.*$""", raw)
+    if m: return m.group(2)
+    if raw[:1] not in ("'", '"'): raw = re.split(r"\s+#", raw, maxsplit=1)[0]
+    return raw.strip().strip("'").strip('"')
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
     env = {}
     try:
         for line in open(path):
             m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
+            if m: env[m.group(1)] = env_value(m.group(2))
     except OSError: pass
     return env
 ENV = load_env()
@@ -63,14 +71,23 @@ def load_kev():
     p = os.path.join(CACHE, "kev.json")
     fresh = os.path.exists(p) and (time.time() - os.path.getmtime(p)) < 7 * 86400
     if not fresh:
+        # 24/12/2026 : le catalogue n'est remplace qu'une fois recu en entier et relu comme un catalogue.
+        # Avant, le fichier etait vide des l'ouverture : un telechargement coupe (ou une page d'erreur) laissait
+        # un cache vide mais « frais », et la detection KEV restait muette pendant 7 jours (KEV=0, code 0).
         try:
             with urllib.request.urlopen(KEV_URL, timeout=60) as r:
-                open(p, "wb").write(r.read())
+                raw = r.read()
+            if not json.loads(raw).get("vulnerabilities"):
+                raise ValueError("catalogue vide ou de forme inattendue")
+            with open(p + ".tmp", "wb") as f:
+                f.write(raw)
+            os.replace(p + ".tmp", p)
         except Exception as e:
-            print("KEV download KO:", e, file=sys.stderr)
+            print("KEV download KO (catalogue precedent conserve):", e, file=sys.stderr)
     try:
         return json.load(open(p)).get("vulnerabilities", [])
-    except Exception:
+    except Exception as e:
+        print("KEV: catalogue local absent ou illisible, aucune exposition KEV calculee:", e, file=sys.stderr)
         return []
 
 STOP = {"server","and","for","reader","the","suite","manager","client","software",
@@ -108,15 +125,26 @@ def kev_match(installed_product, by_word):
     return [e for e in cand.values() if e["kw"].issubset(iw)]
 
 # --- 2. CVSS via NVD (best-effort, cache) ------------------------------------
+SANS_SCORE = "sans-score"   # reponse NVD recue, mais la CVE n'a pas (encore) de score : a ne pas redemander
 def load_cvss_cache():
+    # Les entrees « null » ecrites avant le 24/12/2026 melangent « pas de score » et « appel en echec » : elles sont
+    # redemandees une fois (dans la limite du budget par passage), puis rangees dans la bonne categorie.
     p = os.path.join(CACHE, "nvd-cvss.json")
-    try: return json.load(open(p))
+    try: return {k: v for k, v in json.load(open(p)).items() if v is not None}
     except Exception: return {}
+NVD_KO = set()   # CVE dont l'appel NVD a echoue pendant CE passage : a redemander au prochain, donc jamais ecrites dans le cache
 def save_cvss_cache(c):
-    try: json.dump(c, open(os.path.join(CACHE, "nvd-cvss.json"), "w"))
+    # 24/12/2026 : un echec NVD (limite de debit, delai) etait garde pour toujours comme « pas de score » ;
+    # la gravite « critique » (CVSS >= 9) n'etait alors plus jamais calculee pour cette CVE.
+    try:
+        p = os.path.join(CACHE, "nvd-cvss.json")
+        with open(p + ".tmp", "w") as f:
+            json.dump({k: v for k, v in c.items() if k not in NVD_KO and v is not None}, f)
+        os.replace(p + ".tmp", p)
     except Exception: pass
 def nvd_cvss(cve, cache, budget, deadline=None):
-    if cve in cache: return cache[cve]
+    if cve in cache:
+        return cache[cve] if isinstance(cache[cve], (int, float)) else None
     if budget[0] <= 0: return None
     if deadline and time.time() > deadline: return None   # deadline NVD atteinte -> on arrete d'enrichir (findings deja emis)
     budget[0] -= 1
@@ -129,11 +157,11 @@ def nvd_cvss(cve, cache, budget, deadline=None):
             if k in m:
                 cache[cve] = m[k][0]["cvssData"]["baseScore"]; break
         else:
-            cache[cve] = None
+            cache[cve] = SANS_SCORE
     except Exception:
-        cache[cve] = None
+        cache[cve] = None; NVD_KO.add(cve)
     time.sleep(0.6 if NVD_KEY else 6.5)   # respect du rate-limit NVD
-    return cache[cve]
+    return cache[cve] if isinstance(cache[cve], (int, float)) else None
 
 # --- collecte de l'inventaire (composite agg : combos distincts) -------------
 def inv_software():

@@ -20,8 +20,10 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 from urllib.parse import urlsplit
 import uuid
 
@@ -574,16 +576,36 @@ def main(argv=None):
     return 0
 
 
-def exit_on_termination():
+STOP_BURST_SECONDS = 5.0
+
+
+def exit_on_termination(clock=time.monotonic):
     """SIGTERM and SIGHUP (kill, end of an SSH session, service stop) become a normal exit, so that the restore
-    already written for apply-code (``except BaseException``) and the lock release run instead of leaving a
-    half-copied code tree and an orphan lock. 24/12/2026. A second signal during the restore is ignored."""
+    already written (`except BaseException`) and the lock release run instead of leaving a half-replaced tree and
+    an orphan lock. 24/12/2026.
+
+    Later signals, second pass: they used to be ignored (SIG_IGN) until the process ended. A restoration that hangs
+    could then only be stopped by SIGKILL, and every command it started inherited the ignored signals. They are now
+    handled here, so child processes keep the default behaviour: a signal within STOP_BURST_SECONDS of the first
+    belongs to the same stop request and is ignored; the next one is ignored with a warning; the one after that
+    interrupts the restoration, on the operator's insistence."""
+    state = {"first": None, "warned": False}
+
     def handler(signum, frame):
-        for name in ("SIGTERM", "SIGHUP"):
-            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        now = clock()
+        if state["first"] is None:
+            state["first"] = now
+            raise SystemExit(128 + signum)
+        if now - state["first"] < STOP_BURST_SECONDS:
+            return
+        if not state["warned"]:
+            state["warned"] = True
+            print("Signal received during the restore: ignored, the restore goes on. One more signal interrupts it (the tree may be left incomplete).", file=sys.stderr, flush=True)
+            return
         raise SystemExit(128 + signum)
     for name in ("SIGTERM", "SIGHUP"):
         signal.signal(getattr(signal, name), handler)
+
 if __name__ == "__main__":
     exit_on_termination()
     try:

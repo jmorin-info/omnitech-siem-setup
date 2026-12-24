@@ -850,6 +850,10 @@ def find_examples(path=None):
 
 
 # ----------------------------------------------------------------------------- point d'entrée
+# Repères d'avancement de la collecte (voir run) : ce qui a déjà été émis vers le SIEM.
+CURSEURS = ("alertes", "activite_id", "menace_ts", "installations_ts", "inventaire")
+
+
 def run(argv=None, *, ninja=None, graylog=None, gelf_opener=None, now=None):
     ap = argparse.ArgumentParser(description="Module NinjaOne (API v2 en lecture seule)")
     ap.add_argument("commande", nargs="?", default="collecter",
@@ -901,7 +905,19 @@ def run(argv=None, *, ninja=None, graylog=None, gelf_opener=None, now=None):
                         print("[ninjaone] secret api non configuré -> rien à faire.")
                         return 0
                     ninja = NinjaClient(cfg["instance"], *creds, pause_ms=int(cfg["pause_ms"]))
+            # 24/12/2026 (deuxième passe) : un message refusé par l'entrée GELF (Graylog qui redémarre) était compté
+            # puis oublié, et les curseurs avançaient quand même : ces alertes, activités, menaces et installations
+            # n'étaient jamais renvoyées, et le passage se disait « ok ». Les curseurs sont maintenant remis à leur
+            # valeur d'avant le passage, qui se termine en erreur ; le suivant renvoie tout (un message déjà passé
+            # avant la coupure peut alors arriver deux fois).
+            avant = {k: json.loads(json.dumps(state[k])) for k in CURSEURS if k in state}
             stats, lookup_rows, recent = collect(cfg, ninja, gelf, state, now)
+            if gelf.errors and not args.simuler:
+                for k in CURSEURS:
+                    state.pop(k, None)
+                state.update(avant)
+                raise RuntimeError(f"{gelf.errors} message(s) refusé(s) par l'entrée GELF : curseurs conservés, "
+                                   "le prochain passage les renvoie")
             if not args.simuler:
                 write_lookups(state, lookup_rows)
                 write_atomic(STATE_DIR / "activites-recentes.json", json.dumps(recent), 0o600)

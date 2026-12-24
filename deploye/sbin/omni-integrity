@@ -7,6 +7,7 @@ import json, hashlib, hmac, os, sys, urllib.request, datetime
 ES      = "http://127.0.0.1:9200"
 KEYFILE = "/etc/graylog/omni-integrity.key"
 CHAIN   = "/var/lib/omni-integrity/chain.jsonl"
+HEAD    = CHAIN + ".head"     # temoin : numero et hash du dernier maillon ajoute (voir verify)
 GELF    = "http://127.0.0.1:12201/gelf"
 SIEM    = "bx-it-graylog-vm"
 
@@ -42,6 +43,24 @@ def read_chain():
     if not os.path.exists(CHAIN): return []
     return [json.loads(l) for l in open(CHAIN) if l.strip()]
 
+def write_head(rec):
+    # 24/12/2026 (deuxieme passe) : sans temoin, un registre supprime ou raccourci se verifiait « OK ».
+    try:
+        with open(HEAD + ".tmp", "w") as f: json.dump({"seq": rec["seq"], "manifest_hash": rec["manifest_hash"]}, f)
+        os.chmod(HEAD + ".tmp", 0o600); os.replace(HEAD + ".tmp", HEAD)
+    except OSError as e:
+        print("temoin du dernier maillon non ecrit:", e, file=sys.stderr)
+
+def read_head():
+    """(numero, hash) du dernier maillon ajoute, ou None si le temoin n'existe pas encore ou est illisible."""
+    try:
+        with open(HEAD) as f: h = json.load(f)
+        return int(h["seq"]), str(h["manifest_hash"])
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"[integrity] temoin du dernier maillon illisible ({type(e).__name__}) : ignore"); return None
+
 def append_link(now_iso):
     os.makedirs(os.path.dirname(CHAIN), exist_ok=True)
     chain = read_chain()
@@ -57,6 +76,7 @@ def append_link(now_iso):
     rec = dict(manifest); rec["manifest_hash"] = mh; rec["hmac"] = sign(mh.encode())
     with open(CHAIN, "a") as f: f.write(json.dumps(rec) + "\n")
     os.chmod(CHAIN, 0o600)
+    write_head(rec)
     gelf({"event_source": "siem_integrity", "event_action": "manifeste_ajoute",
           "integrity_seq": seq, "integrity_total_docs": manifest["total_docs"],
           "integrity_index_count": len(idx), "integrity_hash": mh[:16],
@@ -73,7 +93,7 @@ def verify():
     lines = []
     if os.path.exists(CHAIN):
         with open(CHAIN, "rb") as f: lines = [l for l in f.read().split(b"\n") if l.strip()]
-    chain = lines; ok = True; prev = "0" * 64
+    chain = lines; ok = True; prev = "0" * 64; dernier = None
     for n, line in enumerate(lines, 1):
         try:
             rec = json.loads(line.decode("utf-8"))
@@ -86,9 +106,19 @@ def verify():
             if rec["prev_hash"] != prev:
                 print(f"[!] maillon #{rec['seq']} : CHAINAGE ROMPU (prev attendu {prev[:12]})"); ok = False
             prev = rec["manifest_hash"]
+            if isinstance(rec["seq"], int): dernier = rec["seq"]
         except (ValueError, KeyError, TypeError) as e:
             print(f"[!] ligne {n} : MAILLON ILLISIBLE ({type(e).__name__})"); ok = False
+    # 24/12/2026 (deuxieme passe) : un registre absent, vide ou raccourci passait pour « chaine OK » (supprimer le
+    # fichier suffisait a effacer la preuve sans alerte). Le temoin ecrit a chaque ajout dit jusqu'ou il doit aller.
+    # Sans temoin (robot jamais passe depuis cette version) : comportement d'avant.
+    temoin = read_head()
+    if temoin and (dernier is None or dernier < temoin[0]):
+        etat = "ABSENT" if not lines else "RACCOURCI"
+        print(f"[!] registre {etat} : le maillon #{temoin[0]} a ete ajoute, le registre s'arrete "
+              + ("avant le premier maillon" if dernier is None else f"au maillon #{dernier}")); ok = False
     msg = f"chaine OK ({len(chain)} maillons)" if ok else "CHAINE COMPROMISE"
+    if ok and not lines: msg += " - registre vide, aucun maillon encore ajoute"
     gelf({"event_source": "siem_integrity", "event_action": "verification",
           "integrity_state": "ok" if ok else "compromis", "integrity_links": len(chain),
           "short_message": f"Integrite verification: {msg}"})
