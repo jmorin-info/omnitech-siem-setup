@@ -152,7 +152,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
 3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. Without it, `soc` keeps being published under its own title.
 4. Roll back with `restore-dashboards socle --backup-dir <dir> --apply`: renamed views get their title back and the created dashboards are deleted.
 > [!WARNING]
-> The older generators (`82-graylog-analytics-dashboard.sh`, `84-dashboards-triage-site.sh`, `tools/dashboards/creer-dashboards-*.py` and the module `dashboards` command of the DLP module) create a view under the old title. Do not run them after the activation: they would bring the old title back next to the renamed one.
+> The older generators (`82-graylog-analytics-dashboard.sh`, `84-dashboards-triage-site.sh`, `tools/dashboards/creer-dashboards-*.py`, and any script kept outside the repository that publishes one of the replaced views by title) create a view under the old title. Do not run them after the activation: they would bring the old title back next to the renamed one.
 ## Catalog reference
 
 ### Dashboard keys
