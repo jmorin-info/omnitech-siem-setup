@@ -1824,6 +1824,8 @@ function detMore(){loadDetections(true);}
 function detKey(ev,i){if(ev&&ev.target&&ev.target.closest&&ev.target.closest(".dgbtn"))return;   /* le bouton « faux positif » garde ses propres touches */
   if(ev&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();openDet(i);}}
 function markFP(i){var EN=LANG==="en";var x=DETV[i];if(!x||!x.entity){toastInfo(EN?"No entity to mute.":"Pas d'entité.");return;}
+  /* 24/12/2026 : une alerte DLP se qualifie dans la page DLP (motif obligatoire, journal) ; la sourdine éteindrait aussi les alertes suivantes de la personne. */
+  if(/(^|[^a-z0-9])dlp([^a-z0-9]|$)/i.test((x.tag||"")+" "+(x.title||""))){toastInfo(EN?"DLP alert: qualify the signal in the DLP page (a reason is required) instead of muting it.":"Alerte DLP : qualifiez le signal dans la page DLP (motif obligatoire) au lieu de la mettre en sourdine.");return;}
   var who=((x.entity||"")+"").split("\\").pop();var det=nice(x.tag||"")||(EN?"this detection":"cette détection");
   const lead=EN?"Only this detection's mail is muted for 30 days. Critical and kill-chain alerts are never touched.":"Seul le mail de cette détection est mis en sourdine pendant 30 jours. Les alertes critiques et de chaîne d'attaque ne sont jamais touchées.";
   /* 21/12/2026 : même boîte de confirmation que les incidents et l'administration (socAsk) ; confirm() natif seulement si elle est absente. */
@@ -1840,7 +1842,7 @@ function markFPGo(x,det,who){var EN=LANG==="en";
     if(r.status===401){location.reload();throw "auth";}
     return r.json().catch(()=>({})).then(d=>({ok:r.ok,status:r.status,d:d||{}}));}).then(x2=>{
     if(x2.ok&&x2.d.ok!==false){toastOk((EN?"Recorded · ":"Enregistré · ")+det+" / "+who,{title:FPT});}
-    else{toastErr((EN?"Not recorded: ":"Non enregistré : ")+socErrText(x2.status,x2.d.error),{title:FPT});}
+    else{toastErr((EN?"Not recorded: ":"Non enregistré : ")+(x2.d.message||socErrText(x2.status,x2.d.error)),{title:FPT});}
   }).catch(function(e){if(e==="auth")return;toastErr(EN?"Not recorded: the server could not be reached. Try again.":"Non enregistré : le serveur est injoignable. Réessayez.",{title:FPT});}).finally(function(){markFP.busy=0;});}
 function exportDetections(){const E=LANG==="en",rows=DETV;
   if(!rows.length){toastInfo(E?"No detection to export for this filter.":"Aucune détection à exporter pour ce filtre.");return;}

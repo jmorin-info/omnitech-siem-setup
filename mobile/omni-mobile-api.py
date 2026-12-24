@@ -1194,6 +1194,9 @@ def get_graph():
 
 
 CASES_FILE = _setting("MOBILE_CASES_FILE", "/var/lib/omni-mobile/cases.json")
+# 24/12/2026 : qualification des signaux DLP (inactive tant que DLP_CASES_ENABLED n'est pas posé dans /etc/default/omni-mobile).
+DLP_CASES_ENABLED = str(_setting("DLP_CASES_ENABLED", "")).strip().lower() in ("1", "true", "yes", "on")
+DLP_CASES_FILE = _setting("MOBILE_DLP_CASES_FILE", os.path.join(os.path.dirname(CASES_FILE), "dlp-cases.json"))
 _CASES_LOCK = threading.Lock()   # serialise read-modify-write (ThreadingHTTPServer)
 
 
@@ -1486,10 +1489,24 @@ def get_case_detail(cid, days=None):
             "events": events, "events_total": total, "events_max": CASE_DETAIL_MAX_EVENTS, "history": history}
 # --- Boucle faux positifs : l'analyste marque une alerte FP -> le triage eteint le
 #     mail futur pour (entite [+ titre]). Scope + TTL cote service ; JAMAIS un CRITICAL.
+_FP_DLP_WORD = re.compile(r"(?<![a-z0-9])dlp(?![a-z0-9])", re.I)
+def fp_dlp_refusal(tag, title_sub):
+    """24/12/2026 : une alerte DLP ne se met pas en sourdine. La sourdine du triage éteint, 30 jours, les alertes suivantes de la
+    personne pour ce titre, sans motif et sans trace dans le journal DLP. Une alerte DLP se qualifie dans la page DLP
+    (motif obligatoire, journal chaîné). Renvoie la réponse de refus, ou None si l'alerte n'est pas une alerte DLP."""
+    if not (_FP_DLP_WORD.search(str(tag or "")) or _FP_DLP_WORD.search(str(title_sub or ""))):
+        return None
+    return {"ok": False, "code": "dlp_use_qualification",
+            "error": "Alerte DLP : elle ne se met pas en sourdine (cela éteindrait aussi les alertes suivantes de la personne, sans motif ni trace). "
+                     "Qualifiez le signal dans la page DLP : motif obligatoire, enregistré dans le journal.",
+            "message": "Alerte DLP : qualifiez le signal dans la page DLP (motif obligatoire) au lieu de la mettre en sourdine."}
 def triage_fp_add(entity, title_sub, by, tag=""):
     entity = (entity or "").strip()
     if not entity:
         return {"ok": False, "error": "entité requise"}
+    refused = fp_dlp_refusal(tag, title_sub)
+    if refused:
+        return refused
     tok = ""
     try:
         for line in open("/etc/omni-alert-triage.env"):
@@ -2138,6 +2155,56 @@ def get_entity_timeline(name, days=14, limit=60, kind="user"):
     return {"items": out, "linked": [_rd(u) for u in linked] if len(linked) > 1 else []}
 
 
+# --- 24/12/2026 : export d'un dossier d'entité en Markdown (inactif par défaut) --------------------------------------
+# SOC_DOSSIER_EXPORT=1 : GET /m/api/entity-dossier?u=<entité>&kind=user|host|ip&days=1..90&lang=fr|en. Même données que la page entité
+# (aucun droit nouveau, rôle lecteur compris), assemblées en un fichier à joindre à un ticket ou à un compte rendu. Chaque export est
+# écrit dans le journal d'audit (qui, quand, quelle entité). Instantané en lecture seule : ce n'est pas une conclusion.
+SOC_DOSSIER_EXPORT = str(_setting("SOC_DOSSIER_EXPORT", "")).strip().lower() in ("1", "true", "yes", "on")
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]<>#|!~])")
+def _md(value, limit=200):
+    """Texte venu des journaux (nom de compte, message) rendu inoffensif dans un fichier Markdown : espaces réduits, longueur bornée,
+    caractères de mise en forme neutralisés (pas de lien, de balise ni de tableau forgés par celui qui a écrit le journal)."""
+    text = " ".join(str(value if value is not None else "").split())
+    if len(text) > limit:
+        text = text[:limit - 1] + "…"
+    return _MD_SPECIAL.sub(r"\\\1", text)
+def entity_dossier_markdown(name, kind, days, who, lang="fr", now=None):
+    fr = lang != "en"
+    def L(a, b):
+        return a if fr else b
+    ent, inv, tl = get_entity(name, 20, 0, kind), get_investigation(name, days, kind), get_entity_timeline(name, days, 60, kind)
+    risk = ent.get("risk") or {}
+    sc = ent.get("scores") or {}
+    stamp = (now or datetime.datetime.now().astimezone()).isoformat(timespec="seconds")
+    title, caveat = L("Dossier de l'entité", "Entity dossier"), L("Échantillon borné et trié par date : il n'établit pas un enchaînement d'attaque.", "Bounded sample sorted by time: it does not establish an attack sequence.")
+    out = [f"# {title} : {_md(ent.get('name') or name, 120)}", "",
+           f"- {L('Type', 'Kind')} : {_md(kind)} · {L('période', 'period')} : {int(days)} {L('jours', 'days')} · {L('généré le', 'generated')} {_md(stamp)} · {L('par', 'by')} {_md(who, 80)}",
+           f"- {L('Instantané en lecture seule du SIEM : ce document décrit des faits observés, pas une conclusion.', 'Read-only snapshot of the SIEM: it lists observed facts, not a conclusion.')}"]
+    if ent.get("linked"):
+        out.append(f"- {L('Comptes rattachés', 'Linked accounts')} : " + ", ".join(_md(u, 80) for u in ent["linked"]))
+    out += ["", f"## {L('Risque', 'Risk')}", "",
+            f"- {L('Score fusionné', 'Fused score')} : {_md(risk.get('score'))} ({_md(risk.get('label'))}) · {L('signal dominant', 'main signal')} : {_md(risk.get('main') or '-')}",
+            f"- ML : {_md((sc.get('ml') or {}).get('score'))} · UEBA : {_md((sc.get('ueba') or {}).get('score'))} · {L('sous surveillance', 'watched')} : {L('oui', 'yes') if ent.get('watched') else L('non', 'no')}",
+            "", f"## {L('Détections (7 derniers jours)', 'Detections (last 7 days)')} : {int(ent.get('total') or 0)}", ""]
+    if ent.get("techniques") or ent.get("tactics"):
+        out.append(f"- {L('Techniques', 'Techniques')} : " + ", ".join(f"{_md(t['k'], 40)} ({int(t['n'])})" for t in ent.get("techniques", [])))
+        out.append(f"- {L('Tactiques', 'Tactics')} : " + ", ".join(f"{_md(t['k'], 40)} ({int(t['n'])})" for t in ent.get("tactics", [])))
+        out.append("")
+    dets = inv.get("detections") or []
+    out += [f"| {L('Détection', 'Detection')} | {L('Occurrences', 'Occurrences')} | Source | {L('Dernière', 'Last')} |", "|---|---|---|---|"]
+    out += [f"| {_md(d.get('tag'), 80)} | {int(d.get('n') or 0)} | {_md(d.get('source'), 40)} | {_md(d.get('last'), 20)} |" for d in dets] or [f"| {L('aucune', 'none')} | | | |"]
+    out += ["", f"## {L('Dernières détections', 'Latest detections')} ({len(ent.get('events') or [])})", "",
+            f"| {L('Heure', 'Time')} | {L('Détection', 'Detection')} | {L('Technique', 'Technique')} | Message |", "|---|---|---|---|"]
+    out += [f"| {_md(e.get('ts'), 30)} | {_md(e.get('tag'), 80)} | {_md(e.get('tech'), 20)} | {_md(e.get('msg'), 160)} |" for e in ent.get("events") or []] or [f"| {L('aucune', 'none')} | | | |"]
+    items = tl.get("items") or []
+    out += ["", f"## {L('Chronologie observée', 'Observed timeline')} ({len(items)})", "",
+            f"*{caveat}*", "",
+            f"| {L('Heure', 'Time')} | {L('Nature', 'Kind')} | {L('Libellé', 'Label')} | {L('Adresse', 'Address')} | {L('Détail', 'Detail')} |", "|---|---|---|---|---|"]
+    out += [f"| {_md(i.get('ts'), 30)} | {_md(i.get('kind'), 20)}{'' if i.get('ok') is None else (' ✓' if i.get('ok') else ' ✗')} | {_md(i.get('label'), 80)} | {_md(i.get('ip'), 60)} | {_md(i.get('detail'), 160)} |" for i in items] or [f"| {L('aucun', 'none')} | | | | |"]
+    sources = inv.get("sources") or []
+    if sources:
+        out += ["", f"## {L('Sources vues', 'Sources seen')}", "", ", ".join(f"{_md(x.get('k'), 40)} ({int(x.get('n') or 0)})" for x in sources)]
+    return _walk_redact("\n".join(out) + "\n")
 def get_entities_browse(days=7):
     """Page Entités : top COMPTES et top MACHINES, classés par SCORE DE RISQUE FUSIONNÉ
     (ML + UEBA + sévérité détections) — point de départ priorisé. Efficient : 2 cartes de
@@ -3479,7 +3546,7 @@ _PROD_PREFIXES = ("/var/lib", "/etc", "/var/www", "/var/log", "/usr", "/opt/oms-
 
 def state_paths():
     return {"MOBILE_SUBS_FILE": SUBS_FILE, "MOBILE_CASES_FILE": CASES_FILE, "MOBILE_WATCH_FILE": WATCH_FILE,
-            "MOBILE_REVOKED_FILE": REVOKED_FILE,
+            "MOBILE_REVOKED_FILE": REVOKED_FILE, "MOBILE_DLP_CASES_FILE": DLP_CASES_FILE,
             "SOC_REQ_DIR": SOC_REQ_DIR, "SOC_ADMIN_DIR": SOC_ADMIN_DIR,
             "SOC_APPEARANCE_DIR": SOC_APPEARANCE_DIR, "SOC_MODULES_DIR": SOC_MODULES_DIR}
 
@@ -6358,12 +6425,17 @@ def _dlp_scan_signals(days):
     hits = (res.get("hits") or {}).get("hits") or []
     total = ((res.get("hits") or {}).get("total") or {}).get("value", len(hits))
     return [_dlp_signal_row(h) for h in hits], total
-def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", page=1, size=25, who=""):
+def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", page=1, size=25, who="", case=""):
     state = _dlp_state()
     if state != "ready":
         return _dlp_empty(state)
     rows, total = _dlp_scan_signals(days)
-    def keep(r, ignore_priority=False):
+    cases = _dlp_cases_or_error() if DLP_CASES_ENABLED else None
+    if cases is not None:        # 24/12/2026 : état de qualification de chaque signal (registre dlp-cases.json)
+        for r in rows:
+            c = cases.get(str(r.get("dlp_correlation_id") or ""))
+            r["case_status"], r["case_verdict"], r["case_assignee"] = dlp_case_state(c, r), (c or {}).get("verdict", ""), (c or {}).get("assignee", "")
+    def keep(r, ignore_priority=False, ignore_case=False):
         if rule and r.get("dlp_rule_id") != rule:
             return False
         if who and str(r.get("dlp_identity_key", "")).lower() != who.lower():
@@ -6371,6 +6443,8 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
         if min_class and _DLP_CLASS_RANK.get(r.get("dlp_file_classification", ""), -1) < _DLP_CLASS_RANK[min_class]:
             return False
         if attributed == "known" and r.get("dlp_attribution") == "unknown":
+            return False
+        if cases is not None and not ignore_case and not _dlp_case_wanted(r["case_status"], case):
             return False
         return ignore_priority or priority in ("", "all") or r["priority"] == priority
     base = [r for r in rows if keep(r, True)]
@@ -6396,9 +6470,14 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
         r.pop("member_ids", None)
         r["file"], r["host"] = file, host or r.get("host_name", "")
         out_rows.append(r)
-    return {"available": True, "state": "ready", "days": days, "total": len(chosen), "matching_period": total, "scanned": len(rows),
-            "capped": total > len(rows), "page": page, "pages": pages, "page_size": size, "counts": counts,
-            "by_rule": [{"k": k, "n": n} for k, n in sorted(by_rule.items(), key=lambda kv: -kv[1])], "rows": out_rows}
+    out = {"available": True, "state": "ready", "days": days, "total": len(chosen), "matching_period": total, "scanned": len(rows),
+           "capped": total > len(rows), "page": page, "pages": pages, "page_size": size, "counts": counts,
+           "by_rule": [{"k": k, "n": n} for k, n in sorted(by_rule.items(), key=lambda kv: -kv[1])], "rows": out_rows}
+    if cases is not None:
+        pool = [r for r in rows if keep(r, True, True)]
+        out["case_counts"] = {k: sum(1 for r in pool if r["case_status"] == k) for k in ("new", "in_progress", "reopened", "closed")}
+        out["case_register_reset"] = dlp_cases_register_reset()
+    return out
 def _dlp_threshold_observed(unit, src):
     if unit in ("files", "links", "shares", "operations", "chains", "members", "launches"):
         return src.get("dlp_file_count")
@@ -6473,8 +6552,13 @@ def get_dlp_signal(event_id):
         c = os_search(DLP_INDEX, {"size": 0, "track_total_hits": True,
                                   "query": _dlp_query(7, [{"term": {"dlp_identity_key": src["dlp_identity_key"]}}, _dlp_rule_clause()])})
         ctx["same_person_signals_7d"] = c["hits"]["total"]["value"]
-    return {"available": True, "state": "ready", "signal": sig, "rule": rule, "score_parts": parts, "score_ceiling": ceiling,
-            "members": {"how": how, "total": total, "returned": len(members), "events": members}, "context": ctx}
+    out = {"available": True, "state": "ready", "signal": sig, "rule": rule, "score_parts": parts, "score_ceiling": ceiling,
+           "members": {"how": how, "total": total, "returned": len(members), "events": members}, "context": ctx}
+    if DLP_CASES_ENABLED:        # 24/12/2026 : dossier de qualification de l'enchaînement
+        cid = str(src.get("dlp_correlation_id") or "")
+        out["case"] = dict(dlp_case_view(_dlp_cases_or_error().get(cid), src), enabled=True, id=cid, verdicts=list(DLP_CASE_VERDICTS),
+                           register_reset=dlp_cases_register_reset())
+    return out
 def get_dlp_people(days, sort="priority", page=1, size=25):
     """Classement par personne (identité résolue) ; adresses, postes et comptes d'application sont rangés à part."""
     state = _dlp_state()
@@ -6592,8 +6676,13 @@ def dlp_named_view(name, q1, days):
         who = q1("who", "")[:128]
         if any(ord(c) < 32 for c in who):
             raise DlpError(400, "bad_request", "Paramètre invalide.")
-        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who)
+        case = q1("case", "")
+        if case not in _DLP_CASE_FILTERS:
+            raise DlpError(400, "bad_request", "Paramètre invalide.")
+        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who, case if DLP_CASES_ENABLED else "")
         target = f"{days}j priorité={priority} règle={rule or '-'} sensibilité>={min_class or '-'} personne={who or '-'} page={data.get('page', 1)}"
+        if case and DLP_CASES_ENABLED:
+            target += f" dossier={case}"
     elif name == "signal":
         ident = q1("id", "")
         if not _DLP_UUID.fullmatch(ident):
@@ -6626,6 +6715,216 @@ def dlp_consult_append(actor, action, target, motif, rows, ip, extra=None):
     """Journal chaîné des consultations nominatives : même mécanisme que l'audit, fichier distinct, jamais de copie GELF."""
     return audit_append(actor, "consultation", action, target=target, motif=motif, result=f"{int(rows)} lignes",
                         ip=ip, extra=extra, journal=DLP_CONSULT_FILE)
+# --- 24/12/2026 : qualification des signaux DLP par l'analyste (inactive par défaut) ------------------------------------
+# Réglage de site : DLP_CASES_ENABLED=1. Sans lui : aucune route, aucun champ ajouté aux réponses. Un dossier = un enchaînement
+# (dlp_correlation_id), jamais une personne. La qualification n'agit pas sur le système d'information (ni blocage, ni désactivation,
+# ni message) : elle distingue « vu, légitime » de « pas encore regardé » et mesure la part de faux positifs par règle. Chaque action
+# exige un motif et s'écrit dans le journal chaîné des consultations AVANT la réponse.
+DLP_CASE_ACTIONS = ("take", "status", "verdict", "close", "note")
+DLP_CASE_STATUSES = ("new", "in_progress", "closed")
+DLP_CASE_VERDICTS = ("legitimate", "policy_breach", "confirmed_leak", "false_positive", "undetermined")
+DLP_CASE_BULK_MAX = 500
+DLP_CASE_LOG_MAX = 50      # lignes d'historique gardées par dossier
+DLP_CASE_FP_MIN = 5        # faux positifs sur une même règle avant de proposer une exception (proposition seulement)
+DLP_CASE_FP_SHARE = 0.8    # part des dossiers qualifiés de la règle
+_DLP_CASE_ID = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
+_DLP_CASE_FILTERS = ("", "all", "todo", "new", "in_progress", "reopened", "closed")
+_DLP_SEVERITY_RANK = {"INFO": 0, "ELEVE": 1}
+_DLP_CASES_LOCK = threading.Lock()
+_DLP_CASES_CACHE = {"key": None, "data": {}}
+def dlp_cases_read():
+    """Dossiers en lecture seule (ne pas modifier le résultat) ; le fichier n'est relu que s'il a changé."""
+    try:
+        st = os.stat(DLP_CASES_FILE)
+    except FileNotFoundError:
+        return {}
+    key = (st.st_mtime_ns, st.st_size)
+    if _DLP_CASES_CACHE["key"] != key:
+        _DLP_CASES_CACHE.update(key=None, data=_read_state_json(DLP_CASES_FILE, dict, {}))
+        _DLP_CASES_CACHE["key"] = key
+    return _DLP_CASES_CACHE["data"]
+def dlp_cases_register_reset():
+    """True while a damaged register has been set aside (``dlp-cases.json.corrupt-<time>`` next to it): the console then
+    starts from an empty register, so every signal already judged shows as untouched. Review 24/12/2026: say so instead of
+    letting an analyst re-qualify them. It stays true until an administrator moves the set-aside file away after checking it."""
+    try:
+        return bool(_glob.glob(_glob.escape(DLP_CASES_FILE) + ".corrupt-*"))
+    except OSError:
+        return False
+def _dlp_cases_or_error():
+    try:
+        return dlp_cases_read()
+    except OSError:
+        raise DlpError(503, "cases_unavailable", "Le registre des qualifications est illisible : l'état des signaux n'est pas affiché.") from None
+def dlp_case_reopened(case, src):
+    """Un dossier clos se rouvre quand une version plus récente du même enchaînement est plus forte que celle qui a été jugée :
+    confiance en hausse d'au moins 5 points, sensibilité plus haute ou gravité plus haute (même règle que les versions du moteur)."""
+    if not isinstance(case, dict) or case.get("status") != "closed":
+        return False
+    at = case.get("closed_at") if isinstance(case.get("closed_at"), dict) else {}
+    try:
+        if int(src.get("dlp_confidence") or 0) >= int(at.get("confidence") or 0) + 5:
+            return True
+    except (TypeError, ValueError):
+        return False
+    if _DLP_CLASS_RANK.get(src.get("dlp_file_classification") or "", -1) > _DLP_CLASS_RANK.get(at.get("level") or "", -1):
+        return True
+    return _DLP_SEVERITY_RANK.get(src.get("dlp_severity"), 0) > _DLP_SEVERITY_RANK.get(at.get("severity"), 0)
+def dlp_case_state(case, src):
+    """État affiché : new, in_progress, closed, ou reopened (clos, puis un signal plus fort est arrivé)."""
+    if not isinstance(case, dict):
+        return "new"
+    return "reopened" if dlp_case_reopened(case, src) else (case.get("status") if case.get("status") in DLP_CASE_STATUSES else "new")
+def dlp_case_view(case, src=None):
+    case = case if isinstance(case, dict) else {}
+    return {"status": dlp_case_state(case, src) if src is not None else (case.get("status") or "new"), "assignee": case.get("assignee", ""),
+            "verdict": case.get("verdict", ""), "closed_ts": case.get("closed_ts"), "updated": case.get("updated"),
+            "history": list(case.get("history") or [])[-20:]}
+def _dlp_case_wanted(state, wanted):
+    if wanted in ("", "all"):
+        return True
+    return state in ("new", "in_progress", "reopened") if wanted == "todo" else state == wanted
+def _dlp_case_ids(body):
+    ids = body.get("ids")
+    if ids is None:
+        ids = [body.get("id")]
+    if not isinstance(ids, list) or not 1 <= len(ids) <= DLP_CASE_BULK_MAX:
+        raise DlpError(400, "bad_request", f"Liste de signaux attendue (1 à {DLP_CASE_BULK_MAX}).")
+    out = list(dict.fromkeys(i for i in ids if isinstance(i, str) and _DLP_CASE_ID.fullmatch(i)))
+    if len(out) != len(set(map(str, ids))):
+        raise DlpError(400, "bad_request", "Identifiant d'enchaînement invalide.")
+    return out
+def _dlp_case_lookup(ids):
+    """Version courante (non remplacée, 90 jours) de chaque enchaînement : règle, confiance, sensibilité, gravité. Inconnu = refus."""
+    if _dlp_state() != "ready":
+        raise DlpError(503, "dlp_unavailable", "Aucune donnée DLP disponible : qualification impossible pour le moment.")
+    res = os_search(DLP_INDEX, {"size": min(2000, 4 * len(ids)), "timeout": "10s", "sort": [{"timestamp": "desc"}],
+                                "_source": ["dlp_correlation_id", "dlp_rule_id", "dlp_confidence", "dlp_file_classification", "dlp_severity"],
+                                "query": _dlp_query(90, [_dlp_rule_clause(), {"terms": {"dlp_correlation_id": ids}}])})
+    found = {}
+    for hit in (res.get("hits") or {}).get("hits") or []:
+        src = hit.get("_source") or {}
+        found.setdefault(str(src.get("dlp_correlation_id")), src)
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise DlpError(404, "unknown_signal", "Signal introuvable (ancien de plus de 90 jours ou identifiant inexact) : " + ", ".join(missing[:3]) + ".")
+    return found
+def _dlp_case_apply(c, act, value, who, motif, now, sig):
+    """Applique une action à un dossier en mémoire. Chaque action laisse une ligne d'historique avec son motif."""
+    snapshot = {"confidence": sig.get("dlp_confidence"), "level": sig.get("dlp_file_classification") or "", "severity": sig.get("dlp_severity") or ""}
+    c["rule"] = str(sig.get("dlp_rule_id") or c.get("rule") or "")
+    c["updated"] = now
+    if act == "take":
+        c["assignee"] = str(who)[:120]
+        if c.get("status") != "closed" or dlp_case_reopened(c, sig):
+            c["status"] = "in_progress"
+            c.pop("closed_ts", None), c.pop("closed_at", None)
+    elif act == "status":
+        c["status"] = value
+    elif act == "verdict":
+        c["verdict"] = value
+        if c.get("status") == "closed":
+            c["closed_at"] = snapshot            # jugé de nouveau : la comparaison repart de la version vue maintenant
+        elif c.get("status", "new") == "new":
+            c["status"] = "in_progress"
+    elif act == "close":
+        c["verdict"], c["status"] = value, "closed"
+    if c.get("status") == "closed" and act in ("status", "close"):
+        c["closed_ts"], c["closed_at"] = now, snapshot
+    elif c.get("status") != "closed":
+        c.pop("closed_ts", None), c.pop("closed_at", None)
+    log = c.setdefault("history", [])
+    log.append({"ts": now, "by": str(who)[:120], "action": act, "value": value if act in ("status", "verdict", "close") else "", "motif": motif})
+    del log[:-DLP_CASE_LOG_MAX]
+def dlp_case_update(user, body, ip):
+    """POST /m/api/dlp/case : prendre en charge, changer l'état, qualifier (verdict), clore ou commenter un ou plusieurs signaux.
+    Le motif (10 à 300 caractères) est obligatoire pour toute action ; clore exige un verdict tranché (pas « à suivre »).
+    Tout ou rien : un seul refus et rien n'est écrit. Journal chaîné d'abord, registre ensuite."""
+    act = body.get("action")
+    if act not in DLP_CASE_ACTIONS:
+        raise DlpError(400, "bad_request", "Action inconnue.")
+    ids = _dlp_case_ids(body)
+    try:
+        motif = _clean_text(body.get("motif", ""), 300, 10, "motif")
+    except AdminError as exc:
+        raise DlpError(400, "motif_required", str(exc)) from None
+    value = str(body.get("value") or "")
+    if act == "status" and value not in DLP_CASE_STATUSES or act in ("verdict", "close") and value not in DLP_CASE_VERDICTS:
+        raise DlpError(400, "bad_request", "Valeur inconnue pour cette action.")
+    if act == "close" and value == "undetermined":
+        raise DlpError(400, "verdict_required", "Clore demande un verdict tranché : « à suivre » reste ouvert.")
+    if not _dlp_rate_ok("case:" + str(user)):
+        raise DlpError(429, "rate_limited", "Trop de qualifications en peu de temps.")
+    found = _dlp_case_lookup(ids)
+    now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    with _DLP_CASES_LOCK:
+        st = _read_state_json(DLP_CASES_FILE, dict, {})
+        if act == "status" and value == "closed":
+            lacking = [i for i in ids if (st.get(i) or {}).get("verdict") in (None, "", "undetermined")]
+            if lacking:
+                raise DlpError(400, "verdict_required", f"Clore exige un verdict : {len(lacking)} signal(aux) sans verdict tranché.")
+        for cid in ids:
+            c = st.setdefault(cid, {"status": "new", "assignee": "", "verdict": "", "created": now, "history": []})
+            _dlp_case_apply(c, act, value, user, motif, now, found[cid])
+        try:
+            audit_append(user, "qualification", "dlp_case_" + act, target="dlp_case:" + (ids[0] if len(ids) == 1 else f"{len(ids)} signaux"),
+                         motif=motif, result=f"{len(ids)} dossier(s)", ip=ip, journal=DLP_CONSULT_FILE,
+                         extra={"value": value, "count": len(ids), "ids": ids[:DLP_CASE_BULK_MAX]})
+        except OSError:
+            raise DlpError(503, "journal_unavailable", "Qualification impossible : le journal ne répond pas.") from None
+        try:
+            _atomic_write_json(DLP_CASES_FILE, st, 0o600)
+        except OSError:
+            raise DlpError(503, "cases_unavailable", "Le journal est écrit mais le registre des qualifications ne répond pas : recommencez.") from None
+    return {"ok": True, "updated": len(ids), "cases": {i: {k: v for k, v in dlp_case_view(st[i], found[i]).items() if k != "history"} for i in ids},
+            "case": dlp_case_view(st[ids[0]], found[ids[0]])}
+def dlp_cases_csv():
+    """Registre des qualifications en CSV (preuve d'examen : qui a jugé quoi, quand, pourquoi). Une ligne par enchaînement ; aucun nom de
+    personne ni de fichier (le registre n'en contient pas), mais le dernier motif est le texte libre de l'analyste. Les cellules qui
+    commencent par =, +, -, @ ou une tabulation sont neutralisées pour les tableurs. Renvoie (texte, nombre de lignes)."""
+    import csv
+    import io
+    def cell(v):
+        v = " ".join(str(v if v is not None else "").split())
+        return "'" + v if v[:1] in ("=", "+", "-", "@") else v
+    buf = io.StringIO(newline="")
+    out = csv.writer(buf, lineterminator="\n")
+    out.writerow(["chain_id", "rule", "status", "verdict", "assignee", "opened", "updated", "closed", "actions", "last_action", "last_by", "last_reason"])
+    rows = 0
+    for cid, c in sorted(_dlp_cases_or_error().items()):
+        if not isinstance(c, dict):
+            continue
+        last = (c.get("history") or [{}])[-1]
+        out.writerow([cell(x) for x in (cid, c.get("rule"), c.get("status"), c.get("verdict"), c.get("assignee"), c.get("created"), c.get("updated"),
+                                        c.get("closed_ts"), len(c.get("history") or []), last.get("action"), last.get("by"), last.get("motif"))])
+        rows += 1
+    return buf.getvalue(), rows
+def get_dlp_case_stats():
+    """Qualifications par règle, sans nom ni chemin. Une part élevée de faux positifs sur une règle donne une PROPOSITION d'exception
+    à étudier : rien n'est créé (les exceptions restent dans exceptions.json, revues par un humain)."""
+    cases = _dlp_cases_or_error()
+    by_status = {s: 0 for s in DLP_CASE_STATUSES}
+    rules = {}
+    for c in cases.values():
+        if not isinstance(c, dict):
+            continue
+        status = c.get("status") if c.get("status") in DLP_CASE_STATUSES else "new"
+        by_status[status] += 1
+        r = rules.setdefault(str(c.get("rule") or "?"), {"id": str(c.get("rule") or "?"), "cases": 0, "closed": 0, "verdicts": {v: 0 for v in DLP_CASE_VERDICTS}})
+        r["cases"] += 1
+        r["closed"] += status == "closed"
+        if c.get("verdict") in r["verdicts"]:
+            r["verdicts"][c["verdict"]] += 1
+    rows, proposals = [], []
+    for r in sorted(rules.values(), key=lambda x: x["id"]):
+        qualified = sum(r["verdicts"].values())
+        fp = r["verdicts"]["false_positive"]
+        r.update(title=_dlp_title(r["id"]), qualified=qualified, false_positive_share=round(fp / qualified, 2) if qualified else None)
+        rows.append(r)
+        if fp >= DLP_CASE_FP_MIN and qualified and fp / qualified >= DLP_CASE_FP_SHARE:
+            proposals.append({"rule": r["id"], "title": r["title"], "false_positive": fp, "qualified": qualified})
+    return {"available": True, "enabled": True, "total": sum(by_status.values()), "by_status": by_status, "rules": rows, "proposals": proposals,
+            "proposal_threshold": {"false_positive_min": DLP_CASE_FP_MIN, "share_min": DLP_CASE_FP_SHARE}}
 class H(BaseHTTPRequestHandler):
     timeout = 30        # un client qui n'envoie rien (ou trop lentement) ne garde pas son thread indéfiniment
     def log_message(self, *a):  # silencieux
@@ -6868,6 +7167,36 @@ class H(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 _days = 14
             return self._json(get_investigation(qs.get("u", [""])[0], _days, qs.get("kind", ["user"])[0]))
+        if p == "/m/api/entity-dossier" and SOC_DOSSIER_EXPORT:      # 24/12/2026 : export Markdown d'un dossier d'entité (inactif par défaut)
+            import urllib.parse as _up
+            qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            user = self._user()
+            name, kind, lang = qs.get("u", [""])[0].strip(), qs.get("kind", ["user"])[0], qs.get("lang", ["fr"])[0]
+            try:
+                days = max(1, min(90, int(qs.get("days", ["14"])[0])))
+            except (ValueError, TypeError):
+                days = 14
+            if not name or len(name) > 200 or any(ord(c) < 32 for c in name) or kind not in ("user", "host", "ip") or lang not in ("fr", "en"):
+                return self._json({"error": "bad_request", "message": "Paramètre invalide."}, 400)
+            if not _search_rate_ok(user):
+                return self._json({"error": "rate_limited", "message": "Trop d'exports en peu de temps : patientez une minute."}, 429)
+            text = entity_dossier_markdown(name, kind, days, user, lang)
+            try:
+                audit_append(user, "export", "entity_dossier", target=f"{kind}:{_RD_REV.get(name, name)}", result=f"{days} j, {len(text)} octets",
+                             ip=admin_client_ip(self))
+            except OSError:
+                return self._json({"error": "journal_unavailable", "message": "Export impossible : le journal d'audit ne répond pas."}, 503)
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "_", _RD_REV.get(name, name))[:60].strip("._") or "entite"
+            body = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="dossier-{slug}-{time.strftime("%Y%m%d")}.md"')
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if p == "/m/api/entity-timeline":
             import urllib.parse as _up
             qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
@@ -6924,6 +7253,32 @@ class H(BaseHTTPRequestHandler):
             return self._sse()
         self._json({"error": "not found"}, 404)
 
+    def _dlp_case(self, b):
+        """POST /m/api/dlp/case : qualification d'un signal (voir dlp_case_update). Même garde que les vues nominatives, origine stricte en plus."""
+        user = self._user()
+        if not user:
+            return self._json({"error": "auth"}, 401)
+        if not DLP_CASES_ENABLED:
+            return self._json({"ok": False, "error": "feature_disabled", "message": "La qualification des signaux n'est pas activée sur ce site."}, 404)
+        if not origin_ok(self.headers, strict=True):
+            return self._json({"ok": False, "error": "origine refusée"}, 403)
+        ip = admin_client_ip(self)
+        def trace(code, motif=""):
+            if not role_of(user) or not _dlp_rate_ok("denied:" + str(user)):
+                return
+            try:
+                dlp_consult_append(user, "dlp_denied_case", " ".join(str(b.get("action") or "").split())[:40], " ".join(str(motif or "").split())[:300], 0, ip, {"code": code})
+            except OSError:
+                pass
+        if not dlp_role_ok(user):
+            trace("role", b.get("motif"))
+            return self._json({"ok": False, "error": "forbidden", "message": "Vous n'avez pas accès à la qualification des signaux. Contactez le responsable."}, 403)
+        try:
+            return self._json(dlp_case_update(user, b, ip))
+        except DlpError as exc:
+            if exc.code in ("bad_request", "motif_required", "rate_limited", "verdict_required"):
+                trace(exc.code, b.get("motif"))
+            return self._json({"ok": False, "error": exc.code, "message": exc.message}, exc.status)
     def _dlp(self, p):
         """Page DLP : lectures seules. Vues agrégées pour tout compte connecté ; vues nominatives réservées (rôle + motif + journal)."""
         user = self._user()
@@ -6949,7 +7304,7 @@ class H(BaseHTTPRequestHandler):
             days = _dlp_days(q1("days", "30"))
             if p == "/m/api/dlp/status":
                 return self._json(dict(get_dlp_status(), can_investigate=dlp_role_ok(user), is_admin=soc_is_admin(user),
-                                         analysts_unset=not DLP_ANALYSTS))
+                                         analysts_unset=not DLP_ANALYSTS, **({"cases_enabled": True} if DLP_CASES_ENABLED else {})))
             if p == "/m/api/dlp/overview":
                 return self._json(get_dlp_overview(days))
             if p == "/m/api/dlp/ai":
@@ -7002,6 +7357,37 @@ class H(BaseHTTPRequestHandler):
                 return self._json(data)
             if p == "/m/api/dlp/rules":
                 return self._json(get_dlp_rule_book())
+            if p == "/m/api/dlp/cases/export" and DLP_CASES_ENABLED:     # 24/12/2026 : registre des qualifications en CSV, administrateurs, motif exigé
+                if not soc_is_admin(user):
+                    trace_denied("cases_export", "role", motif=raw_header("X-DLP-Motif"))
+                    return refuse("Export réservé aux administrateurs.")
+                try:
+                    motif = _clean_text(urllib.parse.unquote(self.headers.get("X-DLP-Motif", "")), 300, 10, "motif")
+                except AdminError as exc:
+                    raise DlpError(400, "motif_required", str(exc)) from None
+                if not _dlp_rate_ok(user):
+                    raise DlpError(429, "rate_limited", "Trop de consultations nominatives en peu de temps.")
+                text, rows = dlp_cases_csv()
+                try:
+                    dlp_consult_append(user, "dlp_case_export", "cases", motif, rows, admin_client_ip(self), {"format": "csv"})
+                except OSError:
+                    return self._json({"error": "journal_unavailable", "available": False,
+                                       "message": "Export impossible : le journal ne répond pas."}, 503)
+                body = ("\ufeff" + text).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="dlp-qualifications-{time.strftime("%Y%m%d")}.csv"')
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if p == "/m/api/dlp/cases" and DLP_CASES_ENABLED:
+                if not dlp_role_ok(user):
+                    trace_denied("cases", "role")
+                    return refuse("Vue réservée aux analystes DLP.")
+                return self._json(get_dlp_case_stats())
             name = p.rsplit("/", 1)[-1]
             if name in DLP_NAMED_VIEWS:
                 # 21/12/2026 : signaux, fiche de signal, personnes, fichiers. Même garde que l'enquête : rôle analyste listé, motif obligatoire,
@@ -7251,6 +7637,8 @@ class H(BaseHTTPRequestHandler):
             if b.get("a") == "block":
                 return self._json(soar_block(str(b.get("e", "")), "mail-link"))
             return self._json({"ok": False, "error": "action inconnue"}, 400)
+        if p == "/m/api/dlp/case":      # 24/12/2026 : qualification d'un signal DLP (inactive sans DLP_CASES_ENABLED)
+            return self._dlp_case(b)
         if p == "/m/api/soar/unblock":
             u = self._user()
             if not u:
