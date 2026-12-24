@@ -17,9 +17,10 @@ source ./lib-graylog.sh
 [[ $EUID -eq 0 ]] || die "root requis"
 require_api
 
-TRIAGE_STREAM="$(api_get '/streams?per_page=200' | jq -r '.streams[]|select(.title=="OMNI - M365")|.id')"
-# fallback : le stream qui contient effectivement les events alert_triage
-[[ -n "$TRIAGE_STREAM" ]] || TRIAGE_STREAM="6a2ac4a165bc77613c83b22a"
+# 24/12/2026 (demande jmorin) : les décisions du tri (event_source:alert_triage) sont écrites dans le flux interne du SIEM,
+# pas dans celui de Microsoft 365 (les widgets « Filtrage triage » restaient vides). Pas d'identifiant de site en secours.
+TRIAGE_STREAM="$(get_stream_id 'OMNI - Interne SIEM')"
+[[ -n "$TRIAGE_STREAM" ]] || die "stream OMNI - Interne SIEM introuvable"
 FORTI_STREAM="$(get_stream_id 'OMNI - FortiGate')"
 [[ -n "$FORTI_STREAM" ]] || die "stream FortiGate introuvable"
 ok "streams : triage=${TRIAGE_STREAM} forti=${FORTI_STREAM}"
