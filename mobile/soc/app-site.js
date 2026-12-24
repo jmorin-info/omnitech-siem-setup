@@ -5,6 +5,8 @@
 (function () {
   "use strict";
   var applied = false;
+  var en = function () { return document.documentElement.lang === "en"; };
+  var text = function (fr, english) { return en() ? english : fr; };
 
   function navAnchor(page) { return document.querySelector('#nav a[data-p="' + page + '"]'); }
 
@@ -16,7 +18,7 @@
     box.setAttribute("role", "note");
     var body = document.createElement("div");
     var title = document.createElement("b");
-    title.textContent = "Non configuré sur ce site";
+    title.textContent = text("Non configuré sur ce site", "Not configured on this site");
     var sub = document.createElement("div");
     sub.className = "msub";
     sub.textContent = text;
@@ -59,7 +61,7 @@
       }
     });
     if (site.detections && site.detections.configured === false) {
-      notice("overview", "Aucune définition d'alerte n'est provisionnée : les compteurs d'alertes, d'incidents et de tri restent vides. Les détections calculées par les pipelines et toutes les données reçues restent visibles (Santé & Collecte).");
+      notice("overview", text("Aucune définition d'alerte n'est provisionnée : les compteurs d'alertes, d'incidents et de tri restent vides. Les détections calculées par les pipelines et toutes les données reçues restent visibles (Santé & Collecte).", "No alert definition is provisioned: the alert, incident and triage counters stay empty. Detections computed by the pipelines and all received data remain visible (Health & Collection)."));
     }
     if (!site.legacy) rename(window.SOC_APP_NAME && window.SOC_APP_NAME !== "OMNI SOC" ? window.SOC_APP_NAME : "");
     if (site.error && window.console) window.console.warn("Capacités du site :", site.error);

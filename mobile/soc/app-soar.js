@@ -54,10 +54,10 @@ document.addEventListener("soc:ui",function(){try{if($("#todo")&&$("#todo").firs
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
   const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
   /* 23/12/2026 : la lecture /health que l'actualisation vient de faire est réutilisée (une lecture par cycle au lieu de deux). */
-  /* 24/12/2026 : l'exploitation, les blocages et la santé ne changent pas à la minute : leur dernière lecture est réutilisée 150 s
+  /* 24/12/2026 : l'exploitation, les blocages et la santé ne changent pas à la minute : leur dernière lecture est réutilisée 5 min (2 min pour les blocages)
      (avant, chaque actualisation de la vue d'ensemble les relisait). Les pages Santé, Blocages et Exploitation rafraîchissent ce cache. */
-  const TC=window.SOC_TODO_CACHE=window.SOC_TODO_CACHE||{},FRESH=150000;
-  const slow=(k,url)=>{const c=TC[k];if(c&&Date.now()-c.at<FRESH)return Promise.resolve(c.d);return j(url).then(d=>{TC[k]={d:d,at:Date.now()};return d;}).catch(()=>null);};
+  const TC=window.SOC_TODO_CACHE=window.SOC_TODO_CACHE||{},FRESH=300000,FRESH_SOAR=120000;
+  const slow=(k,url)=>{const c=TC[k];if(c&&Date.now()-c.at<(k==="soar"?FRESH_SOAR:FRESH))return Promise.resolve(c.d);return j(url).then(d=>{TC[k]={d:d,at:Date.now()};return d;}).catch(()=>null);};
   const hs=window.SOC_HEALTH,hp=hs&&hs.d&&Date.now()-hs.at<FRESH?Promise.resolve(hs.d):j("/health").then(d=>{window.SOC_HEALTH={d:d,at:Date.now()};return d;}).catch(()=>null);
   Promise.all([slow("ops","/siem-ops"),slow("soar","/soar"),hp,cg]).then(([o,s,h,c])=>{
   const L=[];const gs=((c&&c.groups)||[]).filter(g=>g.open);

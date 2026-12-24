@@ -70,15 +70,15 @@ def test_pages_without_their_own_reads_only_refresh_the_incident_list(page):
 
 @needs_node
 def test_overview_cycle_skips_slow_reads_that_are_fresh_and_never_reads_other_pages():
-    fresh = {u: 30000 for u in ("/by-tactic", "/top-sources", "/kpi-trend", "/geo", "/attack-graph")}
+    fresh = {u: 30000 for u in ("/by-tactic", "/top-sources", "/top-detections", "/kpi-trend", "/geo", "/attack-graph")}
     result = refresh_calls(page="overview", ages=fresh, todo=True)
-    assert result["calls"] == sorted(["/overview-stats", "/timeseries", "/top-detections", "/risk", "/case-groups"])
+    assert result["calls"] == sorted(["/overview-stats", "/timeseries", "/risk", "/case-groups"])
     assert result["todo"] == 1
 
 
 @needs_node
 def test_overview_cycle_rereads_slow_reads_once_they_are_old_enough():
-    old = {"/by-tactic": 181000, "/top-sources": 181000, "/kpi-trend": 301000, "/geo": 301000, "/attack-graph": 301000}
+    old = {"/by-tactic": 181000, "/top-sources": 181000, "/top-detections": 181000, "/kpi-trend": 301000, "/geo": 301000, "/attack-graph": 301000}
     calls = refresh_calls(page="overview", ages=old)["calls"]
     for url in old:
         assert url in calls
@@ -118,7 +118,7 @@ def test_page_open_and_timer_use_the_targeted_refresh():
 def test_slow_overview_strip_reads_are_shared_and_cached():
     soar = read("app-soar.js")
     todo = soar[soar.index("window.loadTodo="):]
-    assert "SOC_TODO_CACHE" in todo and "FRESH=150000" in todo
+    assert "SOC_TODO_CACHE" in todo and "FRESH=300000" in todo
     assert todo.count('j("/siem-ops")') == 0 and todo.count('j("/soar")') == 0, "the strip reads through the cache only"
     v3 = read("app-v3.js")
     assert "SOC_TODO_CACHE" in v3[v3.index("window.loadSoar="):v3.index("/* ---------- thème")]
@@ -135,3 +135,23 @@ def test_environment_editor_labels_follow_the_language():
         assert positions, fragment
         for at in positions:
             assert source[max(0, at - 3):at] == 'T("', "untranslated label: " + fragment
+
+
+
+def test_session_name_is_read_once_at_start():
+    assert "window.SOC_ME_USER=d.user" in read("app.js")
+    cases = read("app-cases.js")
+    assert "window.SOC_ME_USER" in cases[cases.index("function loadMe()"):cases.index("document.addEventListener(\"soc:data-state\", function once")]
+
+
+def test_static_attributes_that_users_hear_or_see_are_translatable():
+    html = read("index.html")
+    for tag in re.findall(r"<[a-z0-9]+[^>]*>", html):
+        if 'id="themeBtn"' in tag:
+            continue   # its label follows the language in socTheme()
+        for attr, marker in (("aria-label", "data-i18n-al"), ("title", "data-i18n-t")):
+            m = re.search(r'\b%s="([^"]*[àâçéèêëîïôûùü][^"]*)"' % attr, tag)
+            if m:
+                assert marker in tag or "data-i18n" in tag, "French %s without translation: %s" % (attr, m.group(1))
+
+

@@ -893,7 +893,10 @@ document.addEventListener("keydown", function (e) {
 (function () { var l = q1("#palList"); if (l) l.setAttribute("role", "listbox"); })();
 
 /* ---------- démarrage ---------- */
-function loadMe() { j("/me").then(function (d) { ME = (d && d.user) || ""; render(); refreshOpen(); }).catch(function () { /* hors session */ }); }
+function loadMe() {
+  /* 24/12/2026 : le nom de la session est déjà connu quand app.js a lu /me au démarrage (une lecture au lieu de deux) */
+  if (typeof window.SOC_ME_USER === "string" && window.SOC_ME_USER) { ME = window.SOC_ME_USER; render(); refreshOpen(); return; }
+  j("/me").then(function (d) { ME = (d && d.user) || ""; render(); refreshOpen(); }).catch(function () { /* hors session */ }); }
 document.addEventListener("soc:data-state", function once() { document.removeEventListener("soc:data-state", once); loadMe(); });
 if (typeof setLang === "function") { var _sl = setLang; window.setLang = function () { var r = _sl.apply(this, arguments); render(); refreshOpen(); try { document.dispatchEvent(new Event("soc:lang")); } catch (e) { } return r; }; }
 // feuille de style du lot : normalement déclarée dans index.html, ajoutée ici si elle manque

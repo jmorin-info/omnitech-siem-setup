@@ -80,7 +80,7 @@
 </div>
 
 <div id="netbar" role="status" aria-live="polite"><svg class="svi" aria-hidden="true"><use href="#i-wifioff"></use></svg><span class="nbt"></span><button type="button" data-onclick="socRetry()">Réessayer</button></div>
-<div id="updbar" role="status" aria-live="polite"><span class="ubt">Nouvelle version de la console disponible.</span><button type="button" id="updGo">Recharger</button><button type="button" class="ux" aria-label="Plus tard" data-onclick="this.parentNode.classList.remove('on')">✕</button></div>
+<div id="updbar" role="status" aria-live="polite"><span class="ubt">Nouvelle version de la console disponible.</span><button type="button" id="updGo">Recharger</button><button type="button" class="ux" aria-label="Plus tard" data-i18n-al="al_later" data-onclick="this.parentNode.classList.remove('on')">✕</button></div>
 <div id="sheet" aria-hidden="true"><div class="scrim2" data-onclick="socCloseSheet()"></div><div class="shbox" role="dialog" aria-modal="true" aria-labelledby="shTitle" tabindex="-1"><div class="grip" style="margin:2px auto 10px"></div><div class="shhd"><h2 id="shTitle">Menu</h2><button class="iconbtn" type="button" data-onclick="socCloseSheet()" data-i18n-al="al_menuclose" aria-label="Fermer le menu">✕</button></div><div id="shBody"></div></div></div>
 <div id="app">
   <aside>
@@ -127,7 +127,7 @@
     <button class="iconbtn" id="helpBtn" data-onclick="openHelp()" aria-haspopup="dialog" aria-expanded="false" data-i18n-t="t_help" data-i18n-al="al_help" title="Aide et raccourcis (touche ?)" aria-label="Ouvrir l'aide et les raccourcis clavier"><svg class="svi"><use href="#i-help"></use></svg></button>
     <button class="iconbtn" id="appBtn" type="button" data-onclick="socSheet()" aria-haspopup="dialog" aria-expanded="false" data-i18n-t="t_app" data-i18n-al="al_app" title="Application, notifications et réglages" aria-label="Application, notifications et réglages"><svg class="svi" aria-hidden="true"><use href="#i-bell"></use></svg><i class="appdot" hidden></i></button>
     <button class="iconbtn lo" data-onclick="logout()" data-i18n-t="t_logout" data-i18n-al="al_logout" title="Se déconnecter" aria-label="Se déconnecter"><svg class="svi"><use href="#i-logout"></use></svg></button>
-    <button class="iconbtn" id="acctBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="acctMenu" title="Compte et préférences" aria-label="Compte et préférences"><svg class="svi" aria-hidden="true"><use href="#i-user"></use></svg></button>
+    <button class="iconbtn" id="acctBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="acctMenu" title="Compte et préférences" aria-label="Compte et préférences" data-i18n-t="t_acct" data-i18n-al="t_acct"><svg class="svi" aria-hidden="true"><use href="#i-user"></use></svg></button>
   </header>
 
   <main>
@@ -149,11 +149,11 @@
       <details class="ov-more" id="ovMore"><summary data-i18n="ov_more">Plus de détails</summary>
       <div class="grid ui-grid ov-stats" id="kpisMore"></div>
       <div class="grid cols">
-        <div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> <span data-i18n="card_tactics">Tactiques ATT&CK</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox"><canvas id="cTac" role="img" aria-label="Répartition des détections par tactique"></canvas></div></div>
-        <div class="card"><h3><svg class="svi"><use href="#i-flame"></use></svg> <span data-i18n="card_topdet">Top détections</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cDet" role="img" aria-label="Détections les plus fréquentes"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-target"></use></svg> <span data-i18n="card_tactics">Tactiques ATT&CK</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox"><canvas id="cTac" role="img" aria-label="Répartition des détections par tactique" data-i18n-al="al_cv_tac"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-flame"></use></svg> <span data-i18n="card_topdet">Top détections</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cDet" role="img" aria-label="Détections les plus fréquentes" data-i18n-al="al_cv_det"></canvas></div></div>
       </div>
       <div class="grid cols">
-        <div class="card"><h3><svg class="svi"><use href="#i-antenna"></use></svg> <span data-i18n="card_sources">Sources</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cSrc" role="img" aria-label="Répartition des détections par source"></canvas></div></div>
+        <div class="card"><h3><svg class="svi"><use href="#i-antenna"></use></svg> <span data-i18n="card_sources">Sources</span><span class="tag" data-i18n="tag_7d">7 j</span></h3><div class="chartbox sm"><canvas id="cSrc" role="img" aria-label="Répartition des détections par source" data-i18n-al="al_cv_src"></canvas></div></div>
         <div class="card"><h3><svg class="svi"><use href="#i-cpu"></use></svg> <span data-i18n="card_mlanom">Anomalies ML</span><span class="tag" data-i18n="tag_mlanom">oms-ml · IsolationForest · cliquer pour la fiche</span></h3><div class="feed" id="mlTop"></div></div>
       </div>
       <div class="grid cols">
@@ -170,10 +170,10 @@
       <div class="dfilter">
         <input id="detSearch" class="search" data-oninput="applyDetSearch()" placeholder="🔎 Rechercher (tag, entité, technique, message…)" data-i18n-ph="ph_detsearch" autocomplete="off"
           style="flex:1;min-width:200px;margin:0">
-        <select id="fTactic" data-onchange="onFilter()" aria-label="Tactique"><option value="" data-i18n="opt_alltac">Toutes tactiques</option></select>
+        <select id="fTactic" data-onchange="onFilter()" aria-label="Tactique" data-i18n-al="al_tactic"><option value="" data-i18n="opt_alltac">Toutes tactiques</option></select>
         <select id="fSource" data-onchange="onFilter()" aria-label="Source"><option value="" data-i18n="opt_allsrc">Toutes sources</option></select>
         <button class="stb" data-onclick="clearFilter()" data-i18n="btn_reset">Réinitialiser</button>
-        <button class="stb" data-onclick="exportDetections()" data-i18n="btn_csv" title="Exporter en CSV">⤓ CSV</button>
+        <button class="stb" data-onclick="exportDetections()" data-i18n="btn_csv" title="Exporter en CSV" data-i18n-t="t_csv">⤓ CSV</button>
       </div>
       <div class="feed" id="detFeed"></div></div></section>
     <section class="page" id="p-attack">
@@ -184,7 +184,7 @@
     <section class="page" id="p-graph">
       <div class="card"><h3><svg class="svi"><use href="#i-network"></use></svg> <span data-i18n="card_graph">Graphe ATT&amp;CK</span><span class="tag" id="gCount">entités ↔ techniques ATT&CK (7 j)</span></h3>
         <div class="dfilter" style="margin-top:4px">
-          <select id="gTactic" data-onchange="applyGraphFilter()" aria-label="Tactique"><option value="" data-i18n="opt_alltac">Toutes tactiques</option></select>
+          <select id="gTactic" data-onchange="applyGraphFilter()" aria-label="Tactique" data-i18n-al="al_tactic"><option value="" data-i18n="opt_alltac">Toutes tactiques</option></select>
           <label class="muted" style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px;font-size:12px"><span data-i18n="g_minvol">Volume min.</span>
             <input id="gMinVol" type="range" min="0" max="1" value="0" step="1" data-oninput="gMinLbl()" data-onchange="applyGraphFilter()" style="flex:1;accent-color:var(--cy)">
             <span id="gMinVal" class="mono" style="color:var(--cy);min-width:42px">≥ 0</span></label>
@@ -230,9 +230,9 @@
           </div>
           <div id="globeHover" class="globe-hover"></div>
           <div class="globe-ctrl">
-            <button id="globeMenBtn" class="gctrl-btn" data-onclick="globeMenace()" title="Menaces seules">⚠ Menaces</button>
+            <button id="globeMenBtn" class="gctrl-btn" data-onclick="globeMenace()" title="Menaces seules" data-i18n-t="t_thr_only">⚠ Menaces</button>
             <button id="globeDayBtn" class="gctrl-btn" data-onclick="globeToggleDay()" data-i18n="globe_day">☀ Jour</button>
-            <button class="gctrl-btn" data-onclick="globeReset()" title="Recentrer / tout afficher">⌖</button>
+            <button class="gctrl-btn" data-onclick="globeReset()" title="Recentrer / tout afficher" data-i18n-t="t_recenter">⌖</button>
           </div>
         </div>
         <div class="globe-rail">
@@ -267,8 +267,8 @@
         <div class="card"><h3><svg class="svi"><use href="#i-pulse"></use></svg> <span data-i18n="soar_t3">Dernières décisions du SOAR</span><span class="tag" data-i18n="soar_g3">blocages, déblocages, exclusions</span></h3><div class="feed" id="shist"></div></div>
       </div>
     </section>
-    <section class="page" id="p-modules" aria-label="Pages de votre environnement"><div id="modulesRoot"></div></section>
-    <section class="page" id="p-kpi" aria-label="Indicateurs SOC">
+    <section class="page" id="p-modules" aria-label="Pages de votre environnement" data-i18n-al="al_p_modules"><div id="modulesRoot"></div></section>
+    <section class="page" id="p-kpi" aria-label="Indicateurs SOC" data-i18n-al="al_p_kpi">
       <div id="kpiRoot"></div>
     </section>
     <section class="page" id="p-ops">
@@ -276,7 +276,7 @@
       <div class="opsgrid" id="oitems"></div>
       <div class="card" style="margin-top:16px"><h3><svg class="svi"><use href="#i-cpu"></use></svg> <span data-i18n="ops_t1">Versions du socle</span><span class="tag" data-i18n="ops_g1">mises à jour automatiques le dimanche 04:30 · séries épinglées</span></h3><div id="overs" style="display:flex;flex-wrap:wrap;gap:6px"></div></div>
     </section>
-    <section class="page" id="p-admin" aria-label="Administration SOC">
+    <section class="page" id="p-admin" aria-label="Administration SOC" data-i18n-al="al_p_admin">
       <div id="admRoot"><div class="empty" data-i18n="adm_only">Espace réservé aux administrateurs SOC.</div></div>
     </section>
     <section class="page" id="p-report">
@@ -302,7 +302,7 @@
         </div></div>
     </section>
   </main>
-  <nav id="bnav" aria-label="Accès rapide (mobile)">
+  <nav id="bnav" aria-label="Accès rapide (mobile)" data-i18n-al="al_bnav">
     <a href="#p=overview" data-bp="overview"><svg class="svi" aria-hidden="true"><use href="#i-grid"></use></svg><span data-fr="Accueil" data-en="Home">Accueil</span></a>
     <a href="#p=incidents" data-bp="incidents"><svg class="svi" aria-hidden="true"><use href="#i-alert"></use></svg><span data-fr="Incidents" data-en="Incidents">Incidents</span><b class="bbadge" id="bbInc" hidden></b></a>
     <a href="#p=soar" data-bp="soar"><svg class="svi" aria-hidden="true"><use href="#i-unlock"></use></svg><span data-fr="SOAR" data-en="SOAR">SOAR</span></a>
