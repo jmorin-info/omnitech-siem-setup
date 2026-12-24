@@ -23,6 +23,11 @@ from datetime import datetime, timezone, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.application import MIMEApplication
+from html import escape as _escape
+
+def esc(value):
+    """24/12/2026 : tout texte venu des journaux (entite, message, facteur) est echappe avant d'entrer dans le rapport."""
+    return _escape(str(value if value is not None else ""))
 
 WEASYPRINT = "/opt/omni-venv/bin/weasyprint"   # vrai PDF (HTML->PDF, SVG+CSS)
 
@@ -174,16 +179,16 @@ def build_html(d, period):
     def kpi(val, lbl, col="#1f6feb"):
         return f'<div class="kpi"><div class="v" style="color:{col}">{val}</div><div class="l">{lbl}</div></div>'
     inc_rows = "".join(
-        f'<tr><td><span class="pill" style="background:{sevcol.get(i.get("severity"),"#888")}">{i.get("severity","")}</span></td>'
-        f'<td><b>{i.get("source","")}</b></td><td>{i.get("rule_id","")}</td>'
-        f'<td class="num">{i.get("tactic","")}</td><td class="chain">{i.get("mitre","")} &mdash; {str(i.get("message",""))[:120]}</td></tr>'
+        f'<tr><td><span class="pill" style="background:{sevcol.get(i.get("severity"),"#888")}">{esc(i.get("severity",""))}</span></td>'
+        f'<td><b>{esc(i.get("source",""))}</b></td><td>{esc(i.get("rule_id",""))}</td>'
+        f'<td class="num">{esc(i.get("tactic",""))}</td><td class="chain">{esc(i.get("mitre",""))} &mdash; {esc(str(i.get("message",""))[:120])}</td></tr>'
         for i in d["incidents"]) or '<tr><td colspan="5" class="muted">Aucun incident correle sur la periode.</td></tr>'
     def ueba_rows(lst):
-        return "".join(f'<tr><td><b>{u.get("ueba_entity","")}</b></td><td class="num">{u.get("ueba_score","")}</td>'
-                       f'<td class="muted">{u.get("ueba_top_factor","")}</td></tr>' for u in lst) or '<tr><td colspan="3" class="muted">-</td></tr>'
-    tac_rows = "".join(f'<tr><td>{t}</td><td class="num">{c}</td></tr>' for t,c in d["tactics"]) or '<tr><td colspan="2" class="muted">-</td></tr>'
+        return "".join(f'<tr><td><b>{esc(u.get("ueba_entity",""))}</b></td><td class="num">{esc(u.get("ueba_score",""))}</td>'
+                       f'<td class="muted">{esc(u.get("ueba_top_factor",""))}</td></tr>' for u in lst) or '<tr><td colspan="3" class="muted">-</td></tr>'
+    tac_rows = "".join(f'<tr><td>{esc(t)}</td><td class="num">{c}</td></tr>' for t,c in d["tactics"]) or '<tr><td colspan="2" class="muted">-</td></tr>'
     sla = d.get("sla",{})
-    cov = sla.get("sla_coverage_pct","--")
+    cov = esc(sla.get("sla_coverage_pct","--"))
     return f"""<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Rapport SOC {period}</title>
 <style>
   @page{{size:A4;margin:14mm}}
@@ -239,7 +244,7 @@ def build_html(d, period):
   <div><h2>Couverture ATT&amp;CK ({d['techniques']} techniques)</h2><table><tr><th>Tactique</th><th>Detections</th></tr>{tac_rows}</table></div>
   <div><h2>Sante &amp; conformite</h2><table>
     <tr><td>Couverture collecte (SLA)</td><td class="num good">{cov}%</td></tr>
-    <tr><td>Hotes go-dark (silencieux)</td><td class="num">{sla.get('sla_go_dark','--')}</td></tr>
+    <tr><td>Hotes go-dark (silencieux)</td><td class="num">{esc(sla.get('sla_go_dark','--'))}</td></tr>
     <tr><td>Hotes exposes (CVE exploitee KEV)</td><td class="num warn">{d['vuln_kev']}</td></tr>
     <tr><td>Volume journalier (sur disque)</td><td class="num">{d['gb_day']} Go/j</td></tr>
     <tr><td>Donnees indexees</td><td class="num">{d['store_tb']} To</td></tr>

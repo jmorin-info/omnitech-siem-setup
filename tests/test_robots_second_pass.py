@@ -326,3 +326,102 @@ def test_register_without_witness_or_with_a_damaged_one_verifies_as_before(integ
     assert module["verify"]() == 0 and _integrity_states(events) == ["ok", "ok"]
     module["append_link"]("2026-12-25T00:00:00+00:00")                      # the next link writes it again
     assert json.loads(witness.read_text(encoding="utf-8"))["seq"] == 3
+
+# ------------------------------------------------------------------ weekly and monthly reports
+EVIL = '<a href="http://phish.example.test">re-validate your account</a>'
+LIB = ROOT / "deploye" / "lib" / "omni-siem"
+
+
+class FakeSMTP:
+    sent: list = []
+    fail = False
+
+    def __init__(self, host, port=25, timeout=30):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def ehlo(self):
+        pass
+
+    def has_extn(self, name):
+        return False
+
+    def send_message(self, message, from_addr=None, to_addrs=None):
+        if FakeSMTP.fail:
+            raise OSError("relay unreachable")
+        FakeSMTP.sent.append(message)
+
+
+def _html_part(message):
+    for part in message.walk():
+        if part.get_content_type() == "text/html":
+            return part.get_payload(decode=True).decode("utf-8")
+    raise AssertionError("no HTML part")
+
+
+def _report(tmp_path, monkeypatch, robot, fail=()):
+    """Run a report against a fake OpenSearch / Graylog whose every text value is EVIL; returns the namespace."""
+    import smtplib
+    site = tmp_path / "00-vars.env"
+    site.write_text("SITE_LABEL='Test'\nSMTP_RELAY='smtp.example.test'\nSMTP_FROM='siem@example.test'\nALERT_EMAIL='soc@example.test'\n"
+                    "GRAYLOG_API_URL='http://graylog.invalid:9000'\nGRAYLOG_ADMIN_PASS='x'\n", encoding="utf-8")
+    text = (SBIN / robot).read_text(encoding="utf-8")
+    for old, new in (("/opt/omni-siem/repository/00-vars.env", str(site)), ("/var/backups/siem/", str(tmp_path) + "/"),
+                     ("/var/www/siem-kit/rapports", str(tmp_path / "archive")), ("/var/www/siem-kit/carte-world.geojson", str(tmp_path / "no-map.json")),
+                     ("/opt/omni-venv/bin/weasyprint", str(tmp_path / "no-weasyprint"))):
+        text = text.replace(old, new)
+    script = tmp_path / ("x-" + robot)
+    script.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("OMNI_SITE_VARS", str(site))
+    monkeypatch.setenv("OMNI_MAIL_LIB", str(LIB))
+    monkeypatch.delenv("REPORT_NOMAIL", raising=False)
+    FakeSMTP.sent, FakeSMTP.fail = [], "smtp" in fail
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    source = {k: EVIL for k in ("severity", "source", "rule_id", "tactic", "mitre", "message", "ueba_entity", "ueba_top_factor", "sla_go_dark")}
+    source.update({"ueba_score": 91, "sla_coverage_pct": 97})
+
+    def urlopen(request, timeout=0, context=None):
+        url = request if isinstance(request, str) else request.full_url
+        data = None if isinstance(request, str) else request.data
+        if any(marker in url + (data or b"").decode() for marker in fail):
+            raise urllib.error.URLError("timed out")
+        if ":12201" in url:
+            return Response(b"")
+        if "/events/definitions" in url:
+            return Response(json.dumps({"total": 1, "event_definitions": [{"id": "d1", "title": "OMNI - " + EVIL, "priority": 3}]}).encode())
+        if "indexer/failures" in url:
+            return Response(b'{"total": 0}')
+        if "_cat/indices" in url:
+            return Response(b'[{"index": "omni-test_0", "store.size": "1000", "docs.count": "5"}]' if "format=json" in url else b"omni-test_0 1000 5\n")
+        if url.endswith("/_count"):
+            return Response(b'{"count": 3}')
+        body = json.loads(data)
+        field = next(iter(body.get("aggs", {}).values()), {}).get("terms", {}).get("field", "")
+        bucket = {"key": "d1" if field == "event_definition_id" else EVIL, "doc_count": 2, "s": {"value": 7}}
+        return Response(json.dumps({"hits": {"hits": [{"_source": source}]},
+                                    "aggregations": {"a": {"buckets": [bucket]}, "t": {"buckets": [bucket]}, "c": {"value": 2}}}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    for name in ("omni_site", "omni_smtp"):
+        monkeypatch.delitem(__import__("sys").modules, name, raising=False)
+    return runpy.run_path(str(script), run_name="omni_report_second_pass")
+
+
+@pytest.mark.parametrize("robot", ["omni-weekly-report", "omni-monthly-report"])
+def test_report_escapes_every_text_taken_from_the_logs(tmp_path, monkeypatch, robot):
+    # an account or host name is chosen by whoever produces the log line (a failed logon is enough): written as is,
+    # it put a working link in a mail that the IT team trusts
+    from html import escape
+    ns = _report(tmp_path, monkeypatch, robot)
+    if robot == "omni-monthly-report":
+        ns["main"]()
+    assert len(FakeSMTP.sent) == 1
+    html = _html_part(FakeSMTP.sent[0])
+    assert EVIL not in html and "<a href" not in html.replace('<a href="https://', "")
+    assert escape(EVIL) in html                                            # the value is still shown, as text
+    saved = list(tmp_path.glob("rapport-hebdo_*.html")) + list((tmp_path / "archive").glob("rapport-*.html"))
+    assert len(saved) == 1 and EVIL not in saved[0].read_text(encoding="utf-8")
