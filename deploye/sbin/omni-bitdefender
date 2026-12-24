@@ -791,6 +791,9 @@ def allowed(address, networks):
     return any(ip in ipaddress.ip_network(net, strict=False) for net in networks)
 
 
+PUSH_DELAI_S = 30   # négociation TLS puis lecture d'une requête du récepteur push
+
+
 def make_handler(token, params, sender, stats):
     limit = int(params["push_max_body_mb"]) * 1024 * 1024
     sources = list(params["push_allowed_sources"] or [])
@@ -799,6 +802,26 @@ def make_handler(token, params, sender, stats):
     class Handler(BaseHTTPRequestHandler):
         server_version = "omni-bitdefender"
         sys_version = ""
+
+        timeout = PUSH_DELAI_S              # délai de lecture de chaque connexion (ligne de requête, en-têtes, corps)
+
+        def setup(self):
+            # 24/12/2026 (deuxième passe) : la négociation TLS se faisait dans la boucle d'écoute, à l'acceptation.
+            # Un seul client qui ouvrait la connexion sans rien envoyer bloquait alors la réception de TOUS les
+            # événements, sans limite de durée. Elle se fait maintenant ici, dans le fil de la requête, sous délai.
+            self.tls_refuse = False
+            try:
+                self.request.settimeout(self.timeout)
+                if isinstance(self.request, ssl.SSLSocket):
+                    self.request.do_handshake()
+            except (OSError, ValueError):
+                self.tls_refuse = True
+                stats["echecs_tls"] = stats.get("echecs_tls", 0) + 1
+            super().setup()
+
+        def handle(self):
+            if not self.tls_refuse:
+                super().handle()
 
         def log_message(self, fmt, *args):  # journal sans en-têtes (le jeton n'est jamais écrit)
             sys.stderr.write("[bitdefender-push] %s %s\n" % (self.client_address[0], fmt % args))
@@ -828,7 +851,12 @@ def make_handler(token, params, sender, stats):
             if length <= 0 or length > limit:
                 return self.reply(413, {"erreur": "taille"})
             try:
-                ident, events = parse_push_body(self.rfile.read(length))
+                corps = self.rfile.read(length)
+            except OSError:                 # corps annoncé mais jamais envoyé : la connexion est fermée par le délai
+                self.close_connection = True
+                return None
+            try:
+                ident, events = parse_push_body(corps)
             except ValueError:
                 stats["corps_invalides"] += 1
                 return self.reply(400, {"jsonrpc": "2.0", "id": None,
@@ -862,7 +890,8 @@ def serve_push(doc, params, *, tls=True, sender=None, ready=None):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(str(cert), str(key))
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        # négociation différée : faite par connexion dans Handler.setup(), jamais dans la boucle d'écoute
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     if ready:
         ready(server)
     print(f"[bitdefender-push] écoute {params['push_bind']}:{server.server_address[1]} "

@@ -264,6 +264,44 @@ def test_push_receiver_checks_source_and_token_then_forwards():
         closed.shutdown()
 
 
+def test_push_receiver_is_not_blocked_by_a_client_that_never_negotiates_tls(tmp_path, monkeypatch):
+    # the TLS handshake ran in the accept loop: one connection that sent nothing stopped every later event
+    import shutil
+    import socket
+    import ssl
+    import subprocess
+    if not shutil.which("openssl"):
+        pytest.skip("openssl is needed to make a throwaway certificate")
+    cred = tmp_path / "cred"
+    cred.mkdir()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(cred / "tls_key"),
+                    "-out", str(cred / "tls_cert"), "-subj", "/CN=localhost", "-days", "2"], check=True, capture_output=True)
+    (cred / "push_entete").write_text("Bearer jeton-fictif", encoding="utf-8")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(cred))
+    params = dict(bd.DEFAULTS, push_allowed_sources=["127.0.0.0/8"], push_bind="127.0.0.1", push_port=0)
+    sender, box = Collect(), {}
+    threading.Thread(target=bd.serve_push, args=({}, params), daemon=True,
+                     kwargs={"sender": sender, "ready": lambda server: box.setdefault("server", server)}).start()
+    for _ in range(100):
+        if "server" in box:
+            break
+        time.sleep(0.05)
+    port = box["server"].server_address[1]
+    silent = socket.create_connection(("127.0.0.1", port), timeout=5)      # connects and never starts TLS
+    try:
+        time.sleep(0.3)
+        context = ssl.create_default_context()
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE   # throwaway self-signed certificate
+        request = urllib.request.Request(f"https://127.0.0.1:{port}/api", data=_push_body(), method="POST",
+                                         headers={"Authorization": "Bearer jeton-fictif", "Content-Type": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+        with opener.open(request, timeout=5) as response:
+            assert response.status == 200
+        assert sender.sent == 6
+    finally:
+        silent.close()
+        box["server"].shutdown()
+
 def test_push_receiver_answers_503_when_the_siem_is_down():
     def down(fields):
         raise OSError("GELF indisponible")
