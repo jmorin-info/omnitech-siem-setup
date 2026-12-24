@@ -1520,6 +1520,8 @@
     if (!ep()) top.appendChild(mutedNote(T("La priorité est calculée par la console à partir du signal ; la gravité du moteur est « ", "The priority is calculated by the console from the signal; the engine severity is \"") + (s.dlp_severity || "INFO") + T(" » et n'a pas ce sens.", "\" and does not mean this.")));
     else row.appendChild(tip(T("La priorité est calculée par la console à partir du signal ; la gravité du moteur est « ", "The priority is calculated by the console from the signal; the engine severity is \"") + (s.dlp_severity || "INFO") + T(" » et n'a pas ce sens.", "\" and does not mean this.")));
     bodyEl.appendChild(top);
+    /* 24/12/2026 : qualification du signal (fichier app-dlp-cases.js) ; le serveur ne renvoie « case » que si le site l'a activée */
+    if (d.case && window.dlpCases && typeof window.dlpCases.mount === "function") window.dlpCases.mount(bodyEl, d.case);
     var who = section(T("Qui", "Who"));
     who.appendChild(kv([[T("Personne", "Person"), s.user], [T("Identité", "Identity"), s.dlp_identity_key], [T("Poste", "Device"), s.host || s.host_name], [T("Adresse", "Address"), s.src_ip],
       [T("Attribution", "Attribution"), L(ATTR, s.dlp_attribution)]]));
