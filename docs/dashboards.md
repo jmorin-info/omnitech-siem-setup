@@ -85,7 +85,7 @@ flowchart LR
 1. **Filter.** Each page and widget declares `requires` (sources from `sources.json`, or SOC features such as `detections`, `threat_intel`,
    `xdr`). A page or a widget is published when at least one of its required capabilities is enabled; a page left without widgets is dropped.
 2. **Scope.** A widget reads the streams of its sources (`scope: sources`, the default), every stream (`scope: all`, for collection health),
-   or the Graylog events stream (`scope: events`). When a source has no dedicated stream on the site, the widget searches every stream but
+   the Graylog events stream (`scope: events`) or the Graylog system events stream (`scope: system`). When a source has no dedicated stream on the site, the widget searches every stream but
    is narrowed with `event_source:(…)`, so it never shows data from other sources. A widget that nothing on the site can feed is omitted.
 3. **Layout.** Pages imported from a historical view keep their positions (`keep_positions`); other pages are laid out on the 12-column grid.
 4. **Identity.** Widget and search IDs are stable (UUIDv5 of catalog, dashboard, page and widget numbers), so a regeneration replaces the same
@@ -120,7 +120,7 @@ the number means and where to dig: another tab, a console page such as `/soc/#p=
 > Graylog tab titles have no description field. The dashboard description (shown in the view list) carries the reading guide.
 
 ## Consolidated set
-Several dashboards had grown around the same data: the same count of failed sign-ins, of silent hosts or of blocked addresses sat in three or four of them, each with its own window. The consolidated set answers each question in one place. Seven opt-in catalog dashboards replace them; every tab of `soc-complet` appears once, merged or moved, never dropped.
+Several dashboards had grown around the same data: the same count of failed sign-ins, of silent hosts or of blocked addresses sat in three or four of them, each with its own window. The consolidated set answers each question in one place. Seven opt-in catalog dashboards replace them; every tab of `soc-complet` appears once, merged or moved, never dropped, and a table says where each historic widget went (see [Proof table](#proof-table)).
 | Key | Title | Subject |
 |---|---|---|
 | `v2-ensemble` | `OMNI · Vue d'ensemble` | Executive figures, what to handle now, investigation, hunting, noise of the alerts |
@@ -130,13 +130,24 @@ Several dashboards had grown around the same data: the same count of failed sign
 | `v2-dlp` | `OMNI · DLP` | Data-leak detection (observation only): signals, people and files, flows, AI assistant |
 | `v2-collecte` | `OMNI · Santé de la collecte` | Collection coverage, silent hosts, robots, inputs and senders, SIEM health |
 | `v2-infra` | `OMNI · Infrastructure et cloud` | Vulnerabilities, backups, certificates, vSphere, Linux servers, antivirus and NPS |
-Rules the set follows, all checked by `tests/test_dashboards_consolidated.py`:
+Rules the set follows, all checked by `tests/test_dashboards_consolidated.py` and `tests/test_dashboards_migration.py`:
 - the first tab of each dashboard is a `Direction ·` tab with the few figures that matter, and those figures are removed from the detail tabs;
 - a widget appears once in the set (same type, field, query, window and sources); the few figures that existed in several places were kept where they are read first;
 - a dashboard has at most nine tabs and twenty widgets per tab;
 - every tab says how to filter it: typing `user:<account>` or `host:<machine>` in the search bar of a tab filters all its widgets, and a click on a table value opens the Graylog action menu;
-- a count that is normally zero carries `may_be_empty` with the reason, so `soc-check` reports `expected-empty` instead of a failure.
+- a count that is normally zero carries `may_be_empty` with the reason, so `soc-check` reports `expected-empty` instead of a failure; it is only set where another widget of the same tab, on a source the tolerated widget reads, shows that the source flows;
+- tabs follow the reading order `Direction`, `SOC`, `Chasse`, `Exploitation`, `Intégration`, and a description that names a tab, a dashboard or a console page names one that exists.
 The widgets that had no definition in the repository (workstation performance and network stability, analytics, triage, multi-site, DLP) are now catalog widgets: they pass the same offline contract, and their fields are declared.
+### Proof table
+`integrations/socle/dashboards-v2-migration.json` lists every widget of the historic dashboards with what became of it in the consolidated set. It is part of the offline contract: `soc-validate` fails when a widget of `soc` or `soc-complet` has no row.
+| Fate | Meaning | Checked |
+|---|---|---|
+| `carried` | The same measure exists in the set, under the tab and title given in `to`. | One target; for catalog rows, same type, fields, series, query and window. |
+| `merged` | The question is answered by the widgets given in `to`; `note` says how to read them. | Targets exist; with `window: tab`, the targets follow the time selector of their tab, so the historic window is one click away. |
+| `retired` | Left out on purpose; `note` says why. | No target, a reason. |
+
+Rows whose `from` is a catalog key are compared with the catalog. The other rows come from the views that only existed in Graylog on the reference site (read with GET requests on the `snapshot` date); the table records how many widgets each view had, and the plan compares them with the live views (see `unmapped_widgets` below). `soc-complet` is carried entirely: none of its widgets is retired. The generic `soc` dashboard is not: 37 of its widgets (WatchGuard, inventory and normalized-action variants) have no equivalent in the set, so a site that displays `soc` keeps it.
+
 ### Activate the set
 Nothing changes in Graylog until the site opts in. Both historic dashboards stay available the whole time: an old view is never deleted, only renamed `<title> (ancien)` once its replacement exists.
 1. Preview. Add to `site` in `/etc/omni-siem/integrations.json`, then run the plan (GET requests only):
@@ -148,9 +159,10 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
    python3 tools/omni-integrations.py soc-dashboards --api <GRAYLOG_API_URL> --ca <CA_FILE> --username admin --token-env GRAYLOG_ADMIN_PASS
    ```
    The plan lists the dashboards to create and `renames`: each old view that a published dashboard `replaces`, with its new title.
+   `unmapped_widgets` lists the widgets of those views that the proof table does not know, for example a widget added by hand since the table was written: decide what becomes of each before publishing. An empty list means every widget on screen today has a row.
    `v2-dlp` needs the DLP source, which a site enables with `"modules": ["dlp"]` (or the `dlp` integration) in `site`, never through `site.sources`; a published dashboard that has no tab for the site stops the plan with the sources it needs.
 2. Publish with a new backup directory, then check tab by tab (`soc-check`) as in [Operating it](#operating-it).
-3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. The vulnerability, backup, certificate, vSphere, Linux, antivirus and NPS tabs exist only in `v2-infra`, so a dashboard that declares `covers` can be retired only when every dashboard that covers it is published: the plan refuses otherwise. Without it, `soc` keeps being published under its own title. `tools/verify-installation.py` (check `graylog:soc-dashboard`) then accepts any published catalog dashboard other than the DLP one, because `OMNI - SOC` becomes `OMNI - SOC (ancien)`.
+3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. The vulnerability, backup, certificate, vSphere, Linux, antivirus and NPS tabs exist only in `v2-infra`, so `soc-complet`, which six dashboards declare in `covers`, can be retired only when all six are published: the plan refuses otherwise. No dashboard covers the generic `soc`: it may only be listed together with `soc-complet`, to keep it unpublished, and the plan refuses when the view titled `OMNI - SOC` shows the tabs of `soc` rather than those of `soc-complet`. Without `retired_dashboards`, `soc` keeps being published under its own title. `tools/verify-installation.py` (check `graylog:soc-dashboard`) then accepts any published catalog dashboard other than the DLP one, because `OMNI - SOC` becomes `OMNI - SOC (ancien)`.
 4. Roll back with `restore-dashboards socle --backup-dir <dir> --apply`: renamed views get their title back and the created dashboards are deleted.
 > [!WARNING]
 > The older generators (`82-graylog-analytics-dashboard.sh`, `84-dashboards-triage-site.sh`, `tools/dashboards/creer-dashboards-*.py`, and any script kept outside the repository that publishes one of the replaced views by title) create a view under the old title. Do not run them after the activation: they would bring the old title back next to the renamed one.
@@ -163,7 +175,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
 | `key` | Yes | Stable identifier, used by `site.dashboards` bindings. |
 | `title` | Yes | View title in Graylog. |
 | `opt_in` | No | `true`: published only when the site binds the key (`site.dashboards`) or lists it in `site.publish_dashboards`. |
-| `covers` | No | Keys of catalog dashboards whose tabs this one carries; such a dashboard can only be retired (`site.retired_dashboards`) when every dashboard that covers it is published or bound. |
+| `covers` | No | Keys of catalog dashboards whose widgets this one holds, declared only for a dashboard carried entirely (the proof table checks both); such a dashboard can only be retired (`site.retired_dashboards`) when every dashboard that covers it is published or bound. |
 | `replaces` | No | Titles of views that this dashboard supersedes; they are renamed `<title> (ancien)` when it is published. |
 | `summary`, `description` | No | Short summary for listings; reading guide shown with the view. |
 | `pages` | Yes | Ordered tabs. |
@@ -186,7 +198,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
 |---|---|
 | `title` | Unique within the page. A window in parentheses must match the effective `range`. |
 | `type` | `count` (single number), `terms` (breakdown or table), `timeline` (histogram), `messages` (message list). |
-| `requires`, `scope` | Sources the widget needs; `sources` (default), `all` or `events`. |
+| `requires`, `scope` | Sources the widget needs; `sources` (default), `all`, `events` or `system`. |
 | `query` | Graylog query, combined with the source narrowing. Mandatory for breakdowns on rare fields such as `alert_tag`. |
 | `field`, `split`, `split_limit`, `limit` | Breakdown field, timeline split and row limits. |
 | `series` | `count()`, `card(f)`, `latest(f)`, `max(f)`, `min(f)`, `avg(f)`, `sum(f)`. |
@@ -196,7 +208,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
 | `viz` | `numeric`, `table`, `bar`, `line`, `area`, `pie`, `heatmap`, `scatter`. |
 | `pos` | `[col, row, width, height]` on the 12-column grid. |
 | `description` | What the widget measures and where to dig. |
-| `may_be_empty` | Reason an empty result is normal (for example "no critical detection over 7 days"); `soc-check` then reports `expected-empty`. |
+| `may_be_empty` | Reason an empty result is normal (for example "no critical detection over 7 days"); `soc-check` then reports `expected-empty`, or `field-absent` when a field the widget uses was never indexed. |
 | `trend` | Single-number `count` widgets only: `lower`, `higher` or `neutral`, the direction that is good news. Adds the comparison with the previous period (see [Trends](#trends)). |
 
 ## Configuration
@@ -259,7 +271,7 @@ security signals, `neutral` for volumes. Each trend runs one extra query, so hun
 ### Expected zeros
 
 Many security signals are zero on a healthy day: account lockouts, Office starting a shell, impossible travel, failed backups. These widgets
-carry `may_be_empty` with the reason, and `soc-check` reports them as `expected-empty` instead of failures. A widget without `may_be_empty`
+carry `may_be_empty` with the reason, and `soc-check` reports them as `expected-empty` instead of failures. An empty widget whose field was never indexed is reported apart, as `field-absent` with `missing_fields` (one GET on `/system/fields`): that is a source or a collection step that is not there, not a quiet week. It counts as a failure unless the widget carries `may_be_empty`, and the report totals them in `field_absent`. A widget without `may_be_empty`
 that stays empty points to a broken query or a missing source, and fails the check.
 
 > [!TIP]
@@ -359,6 +371,7 @@ Delete an old visible copy by hand once nobody needs it.
 | A whole tab shows errors | One widget exceeded the OpenSearch timeout. | Run `soc-check`, then time the widgets of that tab and apply the [performance](#performance) rules. |
 | `drift` in `soc-check` | The view was edited by hand, or the site sources changed. | Re-run `soc-dashboards --apply`. |
 | `Graylog connection or TLS verification failed` | The API URL does not match the certificate names, or the CA file is wrong. | Use the host name present in the certificate and the issuing CA in `--ca`. |
+| A widget is `field-absent` | A field it uses is in no index: the source, or the collection step that writes the field, is not deployed. | Deploy the source, or accept the state until it is; `missing_fields` names the fields. |
 | A widget is always `empty` | No matching data on the site, or a value that never occurs (for example a localized log level). | Check the value in a search; if zero is the expected state, set `may_be_empty`. |
 
 ## Security notes
