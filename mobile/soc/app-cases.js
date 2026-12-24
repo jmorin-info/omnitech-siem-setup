@@ -892,6 +892,8 @@ window.renderPal = function (q) {
     });
   }, 220);
 };
+/* 24/12/2026 : palette fermée = recherche d'entités en attente annulée (elle partait encore 220 ms après la fermeture). */
+(function () { var close = window.closePal; if (typeof close !== "function") return; window.closePal = function () { clearTimeout(PAL_T); PALTOK++; return close.apply(this, arguments); }; })();
 window.socOpenCaseKey = function (i) { var g = GROUPS[+i]; if (!g) return; if (curPage() !== "incidents") goNav("incidents"); showCase(g, "fresh"); };
 function selPal(i) {
   var items = [].slice.call(document.querySelectorAll("#palList .pi")); if (!items.length) return;
