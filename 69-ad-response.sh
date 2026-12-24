@@ -90,7 +90,9 @@ if [[ -z "$BASE" ]]; then
   [[ "$dom" == *.* ]] && BASE="DC=${dom//./,DC=}"
 fi
 [[ -n "$BASE" ]] || { echo "ERREUR: base DN introuvable"; emit "error" "no_base_dn"; exit 4; }
-RES="$(ldapsearch -LLL -o ldif-wrap=no -H "ldaps://${LDAP_HOST}" -D "$LDAP_BIND_DN" -w "$LDAP_BIND_PASS" \
+# 24/12/2026 : le mot de passe de liaison n'est plus un argument (-w), lisible par tout compte local dans la liste des
+# processus ; il est lu par l'outil LDAP dans un tube (-y), ecrit par printf, commande interne du shell.
+RES="$(ldapsearch -LLL -o ldif-wrap=no -H "ldaps://${LDAP_HOST}" -D "$LDAP_BIND_DN" -y <(printf '%s' "$LDAP_BIND_PASS") \
         -b "$BASE" "(sAMAccountName=${SAM})" dn userAccountControl 2>/dev/null)" || { echo "ERREUR: requete LDAPS echouee"; emit "error" "ldap_search_failed"; exit 4; }
 DN="$(echo "$RES" | awk -F': ' '/^dn: /{print $2; exit}')"
 UAC="$(echo "$RES" | awk -F': ' '/^userAccountControl: /{print $2; exit}')"
@@ -106,7 +108,7 @@ if [[ "$ARM" != "1" ]]; then
 fi
 
 # --- Action reelle (ARM=1) ---
-if ldapmodify -H "ldaps://${LDAP_HOST}" -D "$LDAP_BIND_DN" -w "$LDAP_BIND_PASS" >/dev/null 2>&1 <<EOF
+if ldapmodify -H "ldaps://${LDAP_HOST}" -D "$LDAP_BIND_DN" -y <(printf '%s' "$LDAP_BIND_PASS") >/dev/null 2>&1 <<EOF
 dn: ${DN}
 changetype: modify
 replace: userAccountControl

@@ -51,8 +51,9 @@ else
   # Filtre : seul un membre (recursif, OID 1.2.840.113556.1.4.1941) du groupe
   # requis peut s'authentifier ; les autres comptes AD sont invisibles.
   PATTERN="(&(objectClass=user)(|(sAMAccountName={0})(userPrincipalName={0}))(memberOf:1.2.840.113556.1.4.1941:=${LDAP_REQUIRED_GROUP_DN}))"
-  BID="$(jq -n --arg t "${TITLE}" --arg h "${LDAP_HOST}" --argjson p "${LDAP_PORT}" \
-            --arg dn "${LDAP_BIND_DN}" --arg pw "${LDAP_BIND_PASS}" \
+  # 24/12/2026 : le mot de passe de liaison passe par l'environnement de jq ($ENV), plus par --arg (liste des processus).
+  BID="$(OMNI_LDAP_PW="${LDAP_BIND_PASS}" jq -n --arg t "${TITLE}" --arg h "${LDAP_HOST}" --argjson p "${LDAP_PORT}" \
+            --arg dn "${LDAP_BIND_DN}" \
             --arg base "${LDAP_SEARCH_BASE}" --arg role "${ROLE_ID}" \
             --arg pat "${PATTERN}" '{
       title: $t,
@@ -64,7 +65,7 @@ else
         transport_security: "tls",
         verify_certificates: true,
         system_user_dn: $dn,
-        system_user_password: {set_value: $pw},
+        system_user_password: {set_value: $ENV.OMNI_LDAP_PW},
         user_search_base: $base,
         user_search_pattern: $pat,
         user_name_attribute: "sAMAccountName",
