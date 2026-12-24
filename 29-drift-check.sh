@@ -286,6 +286,7 @@ Description=OMNI - Controle de derive depot/production
 After=network-online.target graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-drift-check
 Nice=15
 EOF

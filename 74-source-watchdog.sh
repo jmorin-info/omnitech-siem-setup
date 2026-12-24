@@ -31,7 +31,7 @@ echo "==> [2/4] Collecteur /usr/local/sbin/omni-source-watchdog"
 cat > /usr/local/sbin/omni-source-watchdog <<'PYEOF'
 #!/usr/bin/env python3
 """Watchdog fraicheur des sources -> GELF si une source decroche. Stdlib."""
-import json, time, urllib.request
+import json, sys, time, urllib.request
 ENV = {}
 for l in open("/etc/default/omni-watchdog"):
     if "=" in l and not l.lstrip().startswith("#"):
@@ -53,8 +53,23 @@ def gelf(f):
 # 23/12/2026 : deux temps au lieu d'une agrégation de 30 jours sur tout omni-* toutes les 15 minutes.
 # 1) les sources surveillées vues sur 2 jours (fenêtre arrondie à l'heure, cache de requêtes) ; 2) seulement celles
 # qui manquent, cherchées sur 30 jours (arrondis au jour). Le dernier horodatage obtenu est le même qu'avant.
+# 24/12/2026 : une recherche PARTIELLE (delai depasse, ou fragments en echec : charge, redemarrage d'OpenSearch)
+# n'est plus lue comme « source absente ». Elle est retentee une fois, puis le passage s'arrete en erreur
+# (code 1, aucune fausse alerte « source silencieuse »).
+# Relecture : sans « timeout » dans le corps, OpenSearch ne renvoie jamais timed_out=true ; le corps fixe maintenant 90 s
+# (inferieur au delai de lecture de 120 s). Le code 1 durable est signale par omni-self-health (omni-source-watchdog dans JOBS).
+class RecherchePartielle(Exception):
+    pass
+
+def verifier_complete(res):
+    shards = res.get("_shards") or {}
+    if res.get("timed_out"):
+        raise RecherchePartielle("la recherche a depasse son delai (timed_out)")
+    if shards.get("failed"):
+        raise RecherchePartielle("%s fragment(s) sur %s en echec" % (shards.get("failed"), shards.get("total", "?")))
+
 def agreger(fenetre, noms):
-    body = {"size": 0, "track_total_hits": False,
+    body = {"size": 0, "track_total_hits": False, "timeout": "90s",
             "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": fenetre}}},
                                           {"terms": {"event_source": sorted(noms)}}]}},
             "aggs": {"src": {"terms": {"field": "event_source", "size": max(len(noms), 1)},
@@ -64,6 +79,7 @@ def agreger(fenetre, noms):
     for essai in range(2):
         try:
             res = json.load(urllib.request.urlopen(req, timeout=120))
+            verifier_complete(res)
             break
         except Exception:
             if essai == 1:
@@ -75,26 +91,41 @@ def agreger(fenetre, noms):
         if last:
             vus[b["key"]] = last
     return vus
-now = time.time() * 1000
-seen = agreger("now-2d/h", TH) if TH else {}
-manquantes = [s for s in TH if s not in seen]
-if manquantes:
-    seen.update(agreger("now-30d/d", manquantes))
-alerts = 0
-for src, thr in TH.items():
-    last = seen.get(src)
-    if last is None:
-        gap = None
-    else:
-        gap = (now - last) / 60000.0
-    if last is None or gap > thr:
-        alerts += 1
-        gap_txt = ">30j" if last is None else ("%d min" % int(gap))
-        gelf({"short_message": "Source de collecte SILENCIEUSE: %s (silence %s, seuil %d min)" % (src, gap_txt, int(thr)),
-              "level": 3, "_event_source": "siem_watchdog", "_alert_tag": "source_silent",
-              "_silent_source": src, "_silent_gap_min": (-1 if last is None else int(gap)),
-              "_silent_threshold_min": int(thr), "_event_action": "collection_gap"})
-print("watchdog: %d source(s) surveillee(s), %d silencieuse(s)" % (len(TH), alerts))
+
+def main():
+    now = time.time() * 1000
+    try:
+        seen = agreger("now-2d/h", TH) if TH else {}
+        manquantes = [s for s in TH if s not in seen]
+        if manquantes:
+            seen.update(agreger("now-30d/d", manquantes))
+    except Exception as e:
+        print("watchdog: recherche impossible ou incomplete (%s: %s), aucune alerte emise" % (type(e).__name__, e), file=sys.stderr)
+        return 1
+    alerts = 0; echecs = 0
+    for src, thr in TH.items():
+        last = seen.get(src)
+        if last is None:
+            gap = None
+        else:
+            gap = (now - last) / 60000.0
+        if last is None or gap > thr:
+            alerts += 1
+            gap_txt = ">30j" if last is None else ("%d min" % int(gap))
+            try:
+                gelf({"short_message": "Source de collecte SILENCIEUSE: %s (silence %s, seuil %d min)" % (src, gap_txt, int(thr)),
+                      "level": 3, "_event_source": "siem_watchdog", "_alert_tag": "source_silent",
+                      "_silent_source": src, "_silent_gap_min": (-1 if last is None else int(gap)),
+                      "_silent_threshold_min": int(thr), "_event_action": "collection_gap"})
+            except Exception as e:
+                # une source qui n'a pas pu etre signalee ne doit pas empecher de signaler les suivantes
+                echecs += 1
+                print("watchdog: alerte non envoyee pour %s (%s: %s)" % (src, type(e).__name__, e), file=sys.stderr)
+    print("watchdog: %d source(s) surveillee(s), %d silencieuse(s)" % (len(TH), alerts))
+    return 1 if echecs else 0
+
+if __name__ == "__main__":
+    sys.exit(main())
 PYEOF
 chmod 755 /usr/local/sbin/omni-source-watchdog
 /usr/local/sbin/omni-source-watchdog && ok "watchdog execute" || warn "watchdog KO"
@@ -106,6 +137,7 @@ Description=OMNI - Watchdog fraicheur des sources
 After=network-online.target
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-source-watchdog
 EOF
 cat > /etc/systemd/system/omni-source-watchdog.timer <<'EOF'

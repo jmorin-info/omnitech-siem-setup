@@ -5,6 +5,7 @@ Wants=mongod.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=2h
 ExecStart=/usr/local/sbin/omni-mongo-backup
 Nice=10
 IOSchedulingClass=best-effort

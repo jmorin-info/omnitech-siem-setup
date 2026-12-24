@@ -6,4 +6,5 @@ ConditionPathExists=/etc/default/omni-leak
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-leak-github

@@ -45,16 +45,19 @@ def es(idx, body):
         return json.load(r)
 
 def gelf(fields):
+    """True si l'incident est parti (ou en essai a blanc), False sinon : l'appelant ne le marque « emis » que dans le premier cas."""
     if os.environ.get("UEBA_DRY"):
-        return
+        return True
     base = {"version": "1.1", "host": SIEM, "short_message": fields.get("short_message", "incident")}
     base.update({("_" + k if not k.startswith(("_", "version", "short_message")) else k): v
                  for k, v in fields.items()})
     try:
         urllib.request.urlopen(urllib.request.Request(GELF_URL, data=json.dumps(base).encode(),
             headers={"Content-Type": "application/json"}), timeout=10)
+        return True
     except Exception as e:
         print("gelf KO:", e, file=sys.stderr)
+        return False
 
 def saturate(raw):
     return round(100 * (1 - math.exp(-raw / K))) if raw > 0 else 0
@@ -69,14 +72,24 @@ def severity(score):
 STATE = ENV.get("INCIDENT_STATE", "/var/lib/omni-siem/incident-seen.json")
 REEMIT_H = float(ENV.get("INCIDENT_REEMIT_H", "12"))
 
+# 24/12/2026 : etat ecrit de facon atomique (avant : fichier tronque si le passage etait interrompu, donc tous les
+# incidents re-emis) et lu avec controle de forme (avant : un fichier qui n'est pas un objet faisait planter chaque passage).
 def load_state():
-    try: return json.load(open(STATE))
-    except Exception: return {}
-
+    try:
+        with open(STATE) as f: st = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        print("state illisible, reprise a vide:", e, file=sys.stderr); return {}
+    if not isinstance(st, dict):
+        print("state de forme inattendue, reprise a vide", file=sys.stderr); return {}
+    return {k: v for k, v in st.items() if isinstance(v, dict)}
 def save_state(st):
     try:
         os.makedirs(os.path.dirname(STATE), exist_ok=True)
-        json.dump(st, open(STATE, "w"))
+        tmp = STATE + ".tmp"
+        with open(tmp, "w") as f: json.dump(st, f)
+        os.replace(tmp, STATE)
     except Exception as e:
         print("state KO:", e, file=sys.stderr)
 
@@ -121,7 +134,7 @@ def main():
     now = datetime.now(timezone.utc)
     nowts = now.timestamp()
     state = load_state()
-    n = 0; skipped = 0
+    n = 0; skipped = 0; failed = 0
     for etype, efield in (("host", "host"), ("user", "user")):
         for inc in correlate(efield):
             ent = inc["entity"]
@@ -142,8 +155,7 @@ def main():
                         - datetime.fromisoformat(inc["first"].replace("Z", "+00:00"))).total_seconds() / 3600.0
             except Exception:
                 span = 0
-            n += 1
-            gelf({"event_source": "incident", "entity_type": etype, "incident_entity": ent,
+            sent = gelf({"event_source": "incident", "entity_type": etype, "incident_entity": ent,
                   "incident_score": score, "incident_severity": severity(score),
                   "incident_tactics": len(stages),
                   "incident_tactic_list": ", ".join(s["tactic"] for s in stages),
@@ -152,16 +164,24 @@ def main():
                   "incident_first_seen": inc["first"], "incident_last_seen": inc["last"],
                   "incident_span_h": round(span, 1),
                   "short_message": f"INCIDENT {etype} {ent} [{severity(score)} {score}/100] {len(stages)} tactiques : {chain}"})
+            if not sent:
+                # 24/12/2026 : un incident non parti n'est PAS marque « emis » : il repart au passage suivant
+                # (avant : perdu jusqu'a la fin du delai de re-emission).
+                failed += 1
+                continue
+            n += 1
             state[key] = {"sig": sig, "ts": nowts, "score": score}
             print(f"  [{severity(score)} {score}] {etype} {ent}: {chain}")
     # borne le fichier d'etat : on oublie les cles plus vieilles que 2x la fenetre
     cutoff = nowts - 2 * WINDOW_H * 3600
     state = {k: v for k, v in state.items() if v.get("ts", 0) >= cutoff}
-    save_state(state)
-    print(f"[incident] emis={n} ignores_dedup={skipped} (fenetre {WINDOW_H}h, reemit {REEMIT_H}h, min {MIN_TACTICS} tactiques)")
+    if not os.environ.get("UEBA_DRY"):   # un essai a blanc ne doit pas faire croire qu'un incident a ete emis
+        save_state(state)
+    print(f"[incident] emis={n} ignores_dedup={skipped} non_envoyes={failed} (fenetre {WINDOW_H}h, reemit {REEMIT_H}h, min {MIN_TACTICS} tactiques)")
+    return 1 if failed else 0
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except Exception as e:
         print("omni-incident-correlate KO:", e, file=sys.stderr); sys.exit(1)

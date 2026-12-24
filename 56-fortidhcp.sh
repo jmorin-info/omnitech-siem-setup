@@ -147,6 +147,7 @@ ConditionPathExists=|!/etc/omni-siem/modules.d
 After=network-online.target
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-fortidhcp-fetch
 Nice=10
 EOF

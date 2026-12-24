@@ -2,4 +2,5 @@
 Description=SOAR OMNITECH - recapitulatif quotidien par mail
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/bin/python3 /usr/local/sbin/omni-soar-rapport

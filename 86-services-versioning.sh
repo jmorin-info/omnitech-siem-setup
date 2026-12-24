@@ -57,6 +57,7 @@ After=network-online.target graylog-server.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-cert-check
 OMNIUNIT
 cat > /etc/systemd/system/omni-cert-check.timer <<'OMNIUNIT'
@@ -172,6 +173,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-cert-renew
 OMNIUNIT
 cat > /etc/systemd/system/omni-cert-renew.timer <<'OMNIUNIT'
@@ -241,6 +243,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=2h
 ExecStart=/usr/local/sbin/omni-postboot-check
 
 [Install]

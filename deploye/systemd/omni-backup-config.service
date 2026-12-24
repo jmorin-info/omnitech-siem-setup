@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=2h
 ExecStart=/usr/bin/bash /root/omnitech-siem-setup/30-backup-config.sh
 Nice=10
 IOSchedulingClass=idle

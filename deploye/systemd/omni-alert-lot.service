@@ -3,4 +3,5 @@ Description=OMNI SIEM - envoi groupe horaire des alertes ELEVE (v2 11/11/2026)
 After=network-online.target
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-alert-lot

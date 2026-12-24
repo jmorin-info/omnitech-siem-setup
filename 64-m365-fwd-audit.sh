@@ -137,6 +137,7 @@ Description=OMNI - Audit M365 des transferts mail externes existants
 After=network-online.target
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-m365-fwd-audit
 EOF
 cat > /etc/systemd/system/omni-m365-fwd-audit.timer <<'EOF'

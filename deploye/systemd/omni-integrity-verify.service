@@ -2,4 +2,5 @@
 Description=OMNI - Integrite logs : verification hebdomadaire de la chaine
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-integrity --verify

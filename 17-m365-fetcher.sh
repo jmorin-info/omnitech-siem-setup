@@ -47,6 +47,7 @@ STATE_DIR = "/var/lib/omni-m365"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 os.makedirs(STATE_DIR, exist_ok=True)
 GRAPH = "https://graph.microsoft.com/v1.0"
+PHASES = ("signins", "audits", "risks")
 
 import ipaddress
 def clean_ip(raw):
@@ -65,11 +66,24 @@ def clean_ip(raw):
 def log(msg): print(f"{datetime.now(timezone.utc).isoformat()} {msg}", flush=True)
 
 def load_state():
+    # 24/12/2026 : un curseur absent ou illisible ne remet que CE curseur a "il y a BACKFILL_HOURS heures"
+    # (avant : tout le fichier, ou une erreur a chaque passage si le contenu n'etait pas un objet).
+    start = (datetime.now(timezone.utc) - timedelta(hours=int(ENV.get("BACKFILL_HOURS", "24")))).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        with open(STATE_FILE) as f: return json.load(f)
-    except Exception:
-        start = (datetime.now(timezone.utc) - timedelta(hours=int(ENV.get("BACKFILL_HOURS", "24")))).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return {"signins": start, "audits": start, "risks": start}
+        with open(STATE_FILE) as f: saved = json.load(f)
+    except FileNotFoundError:
+        saved = {}
+    except Exception as e:
+        log(f"AVERTISSEMENT: etat illisible ({e}), reprise des {ENV.get('BACKFILL_HOURS', '24')} dernieres heures")
+        saved = {}
+    if not isinstance(saved, dict):
+        log("AVERTISSEMENT: etat de forme inattendue, reprise des dernieres heures")
+        saved = {}
+    st = dict(saved)
+    for key in PHASES:
+        if not isinstance(st.get(key), str) or not st[key]:
+            st[key] = start
+    return st
 
 def save_state(st):
     tmp = STATE_FILE + ".tmp"
@@ -88,15 +102,27 @@ def transitoire(e):
     if isinstance(e, urllib.error.HTTPError):
         return e.code in (500, 502, 503, 504)
     return isinstance(e, (TimeoutError, ConnectionError, urllib.error.URLError, OSError))
-def graph_pages(tok, url, max_pages=10):
-    pages = 0; essais = 0
+
+def attente_429(e):
+    # En-tete Retry-After en secondes (une date HTTP est possible : on prend alors 10 s), plafonne a 2 minutes.
+    try:
+        return max(1, min(int(e.headers.get("Retry-After", "10")), 120))
+    except (TypeError, ValueError):
+        return 10
+
+def graph_pages(tok, url, max_pages=10, max_429=5):
+    pages = 0; essais = 0; limites = 0
     while url and pages < max_pages:
         req = urllib.request.Request(url.replace(" ", "%20"), headers={"Authorization": f"Bearer {tok}"})
         try:
             doc = json.load(urllib.request.urlopen(req, timeout=60))
         except urllib.error.HTTPError as e:
             if e.code == 403: log(f"403 (permission manquante) sur {url.split('?')[0]}"); return
-            if e.code == 429: time.sleep(int(e.headers.get("Retry-After", "10"))); continue
+            if e.code == 429:
+                # 24/12/2026 : borne (avant : boucle sans fin si Graph repond 429 sans arret).
+                limites += 1
+                if limites > max_429: raise
+                time.sleep(attente_429(e)); continue
             if transitoire(e) and essais < 2: essais += 1; time.sleep(5 * essais); continue
             raise
         except Exception as e:
@@ -123,75 +149,96 @@ def epoch(iso):
 def local(u):
     return u.split("@")[0].lower() if u else None
 
+def collecter(tok, st, cle, url, champ_date, construire):
+    """Envoie une famille d'evenements, puis garde son curseur.
+    24/12/2026 : le curseur est enregistre apres CHAQUE famille, et aussi quand une famille s'interrompt, jusqu'au
+    dernier message reellement envoye (avant : ecrit une seule fois a la fin, donc une erreur dans la deuxieme
+    famille faisait renvoyer la premiere au passage suivant, et gonflait les compteurs de force brute).
+    24/12/2026 (relecture) : le filtre est `ge` et non `gt`, et l'etat garde les identifiants deja envoyes AU
+    curseur (cle + "_ids") : une rafale d'evenements de la meme seconde, coupee par une erreur, n'est ni perdue
+    (avec `gt`, les suivants de la seconde ne revenaient jamais) ni envoyee deux fois."""
+    cle_ids = cle + "_ids"
+    cur = st[cle]
+    deja = st.get(cle_ids)
+    deja = {i for i in deja if isinstance(i, str)} if isinstance(deja, list) else set()
+    newest = cur; ids_newest = set(deja); sent = 0
+    try:
+        for item in graph_pages(tok, url.replace("{cur}", cur)):
+            ts = item.get(champ_date, cur)
+            ident = item.get("id")
+            if ts == cur and isinstance(ident, str) and ident in deja:
+                continue
+            msg = construire(item, ts)
+            gelf_send({k: v for k, v in msg.items() if v is not None}); sent += 1
+            if ts > newest:
+                newest = ts; ids_newest = set()
+            if ts == newest and isinstance(ident, str):
+                ids_newest.add(ident)
+    except Exception as e:
+        log(f"INTERROMPU: {cle} apres {sent} message(s) envoye(s), curseur conserve a {newest} ({type(e).__name__}: {e})")
+        raise
+    finally:
+        if newest != st[cle] or sorted(ids_newest) != st.get(cle_ids, []):
+            st[cle] = newest; st[cle_ids] = sorted(ids_newest); save_state(st)
+    return sent
+
+def signin(s, ts):
+    err = (s.get("status") or {}).get("errorCode", 0)
+    loc = s.get("location") or {}
+    return {
+        "version": "1.1", "host": "graph.microsoft.com",
+        "short_message": f"M365 signin {s.get('userPrincipalName','?')} {'OK' if err == 0 else 'ECHEC ' + str(err)}",
+        "timestamp": epoch(ts),
+        "_event_source": "m365", "_m365_type": "signin",
+        "_user": local(s.get("userPrincipalName")), "_upn": s.get("userPrincipalName"), "_src_ip": clean_ip(s.get("ipAddress")),
+        "_src_country": loc.get("countryOrRegion"), "_src_city": loc.get("city"),
+        "_app": s.get("appDisplayName"), "_client_app": s.get("clientAppUsed"),
+        "_device_os": (s.get("deviceDetail") or {}).get("operatingSystem"),
+        "_mfa": s.get("authenticationRequirement"),
+        "_event_action": "connexion_reussie" if err == 0 else "echec_connexion",
+        "_status_code": str(err),
+        "_failure_reason": (s.get("status") or {}).get("failureReason") if err != 0 else None,
+        "_risk_state": s.get("riskState"), "_risk_level": s.get("riskLevelAggregated"),
+        "_m365_id": s.get("id"),
+    }
+
+def audit(a, ts):
+    ini = (a.get("initiatedBy") or {})
+    who = (ini.get("user") or {}).get("userPrincipalName") or (ini.get("app") or {}).get("displayName")
+    targets = a.get("targetResources") or [{}]
+    target = targets[0].get("userPrincipalName") or targets[0].get("displayName")
+    return {
+        "version": "1.1", "host": "graph.microsoft.com",
+        "short_message": f"M365 audit {a.get('activityDisplayName','?')} par {who or '?'}",
+        "timestamp": epoch(ts),
+        "_event_source": "m365", "_m365_type": "audit",
+        "_user": local(who), "_upn": who, "_target": target,
+        "_event_action": a.get("activityDisplayName"),
+        "_event_category": a.get("category"), "_result": a.get("result"),
+        "_m365_id": a.get("id"),
+    }
+
+def risk(r, ts):
+    return {
+        "version": "1.1", "host": "graph.microsoft.com",
+        "short_message": f"M365 risque {r.get('riskEventType','?')} {r.get('userPrincipalName','?')}",
+        "timestamp": epoch(ts),
+        "_event_source": "m365", "_m365_type": "risk",
+        "_user": local(r.get("userPrincipalName")), "_upn": r.get("userPrincipalName"), "_src_ip": clean_ip(r.get("ipAddress")),
+        "_event_action": r.get("riskEventType"),
+        "_risk_state": r.get("riskState"), "_risk_level": r.get("riskLevel"),
+        "_m365_id": r.get("id"),
+    }
+
 def main():
     st = load_state(); tok = token(); sent = 0
-
-    # ---- 1. signIns -----------------------------------------------------------
-    cur = st["signins"]; newest = cur
-    url = f"{GRAPH}/auditLogs/signIns?$filter=createdDateTime gt {cur}&$orderby=createdDateTime asc&$top=200"
-    for s in graph_pages(tok, url):
-        ts = s.get("createdDateTime", cur); newest = max(newest, ts)
-        err = (s.get("status") or {}).get("errorCode", 0)
-        loc = s.get("location") or {}
-        msg = {
-            "version": "1.1", "host": "graph.microsoft.com",
-            "short_message": f"M365 signin {s.get('userPrincipalName','?')} {'OK' if err == 0 else 'ECHEC ' + str(err)}",
-            "timestamp": epoch(ts),
-            "_event_source": "m365", "_m365_type": "signin",
-            "_user": local(s.get("userPrincipalName")), "_upn": s.get("userPrincipalName"), "_src_ip": clean_ip(s.get("ipAddress")),
-            "_src_country": loc.get("countryOrRegion"), "_src_city": loc.get("city"),
-            "_app": s.get("appDisplayName"), "_client_app": s.get("clientAppUsed"),
-            "_device_os": (s.get("deviceDetail") or {}).get("operatingSystem"),
-            "_mfa": s.get("authenticationRequirement"),
-            "_event_action": "connexion_reussie" if err == 0 else "echec_connexion",
-            "_status_code": str(err),
-            "_failure_reason": (s.get("status") or {}).get("failureReason") if err != 0 else None,
-            "_risk_state": s.get("riskState"), "_risk_level": s.get("riskLevelAggregated"),
-            "_m365_id": s.get("id"),
-        }
-        gelf_send({k: v for k, v in msg.items() if v is not None}); sent += 1
-    st["signins"] = newest
-
-    # ---- 2. directoryAudits ----------------------------------------------------
-    cur = st["audits"]; newest = cur
-    url = f"{GRAPH}/auditLogs/directoryAudits?$filter=activityDateTime gt {cur}&$orderby=activityDateTime asc&$top=200"
-    for a in graph_pages(tok, url):
-        ts = a.get("activityDateTime", cur); newest = max(newest, ts)
-        ini = (a.get("initiatedBy") or {})
-        who = (ini.get("user") or {}).get("userPrincipalName") or (ini.get("app") or {}).get("displayName")
-        targets = a.get("targetResources") or [{}]
-        target = targets[0].get("userPrincipalName") or targets[0].get("displayName")
-        msg = {
-            "version": "1.1", "host": "graph.microsoft.com",
-            "short_message": f"M365 audit {a.get('activityDisplayName','?')} par {who or '?'}",
-            "timestamp": epoch(ts),
-            "_event_source": "m365", "_m365_type": "audit",
-            "_user": local(who), "_upn": who, "_target": target,
-            "_event_action": a.get("activityDisplayName"),
-            "_event_category": a.get("category"), "_result": a.get("result"),
-            "_m365_id": a.get("id"),
-        }
-        gelf_send({k: v for k, v in msg.items() if v is not None}); sent += 1
-    st["audits"] = newest
-
-    # ---- 3. riskDetections (tolere 403) ----------------------------------------
-    cur = st["risks"]; newest = cur
-    url = f"{GRAPH}/identityProtection/riskDetections?$filter=detectedDateTime gt {cur}&$orderby=detectedDateTime asc&$top=200"
-    for r in graph_pages(tok, url):
-        ts = r.get("detectedDateTime", cur); newest = max(newest, ts)
-        msg = {
-            "version": "1.1", "host": "graph.microsoft.com",
-            "short_message": f"M365 risque {r.get('riskEventType','?')} {r.get('userPrincipalName','?')}",
-            "timestamp": epoch(ts),
-            "_event_source": "m365", "_m365_type": "risk",
-            "_user": local(r.get("userPrincipalName")), "_upn": r.get("userPrincipalName"), "_src_ip": clean_ip(r.get("ipAddress")),
-            "_event_action": r.get("riskEventType"),
-            "_risk_state": r.get("riskState"), "_risk_level": r.get("riskLevel"),
-            "_m365_id": r.get("id"),
-        }
-        gelf_send({k: v for k, v in msg.items() if v is not None}); sent += 1
-    st["risks"] = newest
-
+    # 1. signIns ; 2. directoryAudits ; 3. riskDetections (403 toleree : licence absente)
+    sent += collecter(tok, st, "signins", f"{GRAPH}/auditLogs/signIns?$filter=createdDateTime ge {{cur}}&$orderby=createdDateTime asc&$top=200",
+                      "createdDateTime", signin)
+    sent += collecter(tok, st, "audits", f"{GRAPH}/auditLogs/directoryAudits?$filter=activityDateTime ge {{cur}}&$orderby=activityDateTime asc&$top=200",
+                      "activityDateTime", audit)
+    sent += collecter(tok, st, "risks", f"{GRAPH}/identityProtection/riskDetections?$filter=detectedDateTime ge {{cur}}&$orderby=detectedDateTime asc&$top=200",
+                      "detectedDateTime", risk)
     save_state(st)
     log(f"OK - {sent} message(s) envoye(s) (curseurs: {st})")
 
@@ -210,6 +257,7 @@ Description=Collecte Microsoft 365 -> Graylog (GELF)
 After=graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-m365-fetch
 EOF
 cat > /etc/systemd/system/omni-m365-fetch.timer <<'EOF'

@@ -28,6 +28,7 @@ Description=OMNI SIEM - auto-supervision des robots d'analyse
 After=graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-self-health
 Nice=15
 EOF

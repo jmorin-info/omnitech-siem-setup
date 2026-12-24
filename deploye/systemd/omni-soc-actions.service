@@ -2,4 +2,5 @@
 Description=OMNI - actions demandees depuis la console /soc (deblocage SOAR)
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-soc-actions

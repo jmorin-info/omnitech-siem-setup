@@ -439,11 +439,14 @@ def main():
             start_dt = max(start_dt, now - timedelta(hours=24))
             start = start_dt.strftime("%Y-%m-%dT%H:%M:%S")
             url = f"{BASE}/subscriptions/content?contentType={ct}&startTime={start}&endTime={end}"
+            listed = True
             while url:
                 try:
                     resp = req(tok, url)
                 except urllib.error.HTTPError as e:
-                    log(f"{ct} list KO {e.code}"); break
+                    # 24/12/2026 : la liste n'a pas pu etre lue jusqu'au bout : le curseur de cette famille n'avance pas
+                    # (avant : il avancait quand meme, et une panne de l'API de plus de 30 min faisait perdre les blocs).
+                    log(f"{ct} list KO {e.code}, curseur conserve"); listed = False; break
                 blobs = json.load(resp)
                 nxt = resp.headers.get("NextPageUri")
                 for b in as_dicts(blobs):
@@ -458,7 +461,7 @@ def main():
                     sent += send_events(events, records)
                     seen[cid] = None  # marque vu seulement apres lecture et envoi
                 url = nxt
-            st[ct] = end
+            if listed: st[ct] = end
     finally:
         st["seen"] = list(seen)
         st["records"] = records
@@ -497,6 +500,7 @@ Description=Collecte O365 Management Activity (Exchange/SharePoint) -> Graylog
 After=graylog-server.service
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-m365-activity
 EOF
 cat > /etc/systemd/system/omni-m365-activity.timer <<'EOF'

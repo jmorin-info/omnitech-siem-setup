@@ -6,4 +6,5 @@ ConditionPathExists=/etc/default/omni-m365
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-m365-fetch

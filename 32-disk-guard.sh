@@ -48,13 +48,30 @@ fi
 # --- Purge d'urgence : index omni-* les plus anciens d'abord ------------------
 gelf disk_guard_prune "demarrage purge d'urgence a ${U}%"
 SUPPR=0
+SEULS=" "   # prefixes qui n'ont plus qu'un index : on ne les touche pas (seulement si DISK_GUARD_SKIP_SINGLE=1)
+# 24/12/2026 : delais sur chaque appel OpenSearch (avant : "curl -s" sans delai, l'unite pouvait rester
+# "activating" sans fin).
+# Relecture 24/12/2026 : le passage au flux suivant quand l'index le plus ancien est le seul de son flux SUPPRIMAIT
+# des index que la purge ne touchait pas avant : ce n'est plus le comportement par defaut. Par defaut la purge
+# s'arrete comme avant ; DISK_GUARD_SKIP_SINGLE=1 (00-vars.env) l'active apres decision de jmorin, et
+# DISK_GUARD_PROTECT="prefixe1 prefixe2" (ex. omni-dlp) exclut des flux de toute suppression (dans les deux modes).
+SKIP_SINGLE="${DISK_GUARD_SKIP_SINGLE:-0}"
+PROTEGES=" ${DISK_GUARD_PROTECT:-} "
 while (( $(usage_pct) > CIBLE && SUPPR < MAX_SUPPR )); do
-  IDX="$(curl -s '127.0.0.1:9200/_cat/indices/omni-*?h=index,creation.date&s=creation.date' \
-        | head -1 | awk '{print $1}')"
+  IDX=""
+  while read -r CAND _; do
+    [[ -z "${CAND}" ]] && continue
+    PFX="${CAND%_*}"
+    [[ "${PROTEGES}" == *" ${PFX} "* ]] && continue
+    [[ "${SEULS}" == *" ${PFX} "* ]] && continue
+    NB="$(curl -s -m 20 "127.0.0.1:9200/_cat/indices/${PFX}_*?h=index" | wc -l)"
+    if (( NB <= 1 )); then   # jamais le seul/actif index d'un flux
+      if [[ "${SKIP_SINGLE}" == "1" ]]; then SEULS+="${PFX} "; continue; fi
+      break                  # comportement d'origine : la purge s'arrete la
+    fi
+    IDX="${CAND}"; break
+  done < <(curl -s -m 20 '127.0.0.1:9200/_cat/indices/omni-*?h=index,creation.date&s=creation.date')
   [[ -z "${IDX}" ]] && break
-  PFX="${IDX%_*}"
-  NB="$(curl -s "127.0.0.1:9200/_cat/indices/${PFX}_*?h=index" | wc -l)"
-  if (( NB <= 1 )); then break; fi   # jamais le seul/actif index d'un flux
   api_del "/system/indexer/indices/${IDX}" >/dev/null || break
   echo "supprime : ${IDX}"
   SUPPR=$((SUPPR+1))

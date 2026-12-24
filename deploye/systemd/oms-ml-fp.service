@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 User=root
 WorkingDirectory=/root/omnitech-siem-setup/oms-ml
 # S'auto-saute tant qu'il n'y a pas assez de labels analystes (cas qualifies VP/FP).

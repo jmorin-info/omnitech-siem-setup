@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 User=root
 WorkingDirectory=/root/omnitech-siem-setup/oms-graph
 ExecStart=/root/omnitech-siem-setup/oms-graph/.venv/bin/python -m oms_graph.run analyze --push --config /etc/oms-graph/config.yaml

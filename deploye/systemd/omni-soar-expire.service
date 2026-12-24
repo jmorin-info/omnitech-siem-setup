@@ -5,4 +5,5 @@ ConditionPathIsDirectory=/var/www/siem-kit/soar
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/bin/python3 /usr/local/sbin/omni-soar-expire

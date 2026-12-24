@@ -304,6 +304,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=2h
 ExecStart=/usr/local/sbin/omni-vuln-scan
 Nice=10
 EOF

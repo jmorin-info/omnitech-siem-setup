@@ -26,6 +26,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-alert-digest
 Nice=10
 # Durcissement : le recap lit OpenSearch en local et envoie un mail, rien d'autre.

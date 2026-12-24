@@ -4,5 +4,6 @@ After=graylog-server.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/omni-version-watch
 Nice=15

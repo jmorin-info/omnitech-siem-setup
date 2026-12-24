@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=30min
 User=root
 WorkingDirectory=/root/omnitech-siem-setup/oms-graph
 # --push (audit GELF) SANS --execute : detection + gradation + surface seulement.
