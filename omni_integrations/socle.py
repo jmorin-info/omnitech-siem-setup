@@ -451,6 +451,15 @@ def plan_socle(client, profile):
         if target and views[target].get("type") != "DASHBOARD":
             raise ValueError("Bound view is not a dashboard: " + target)
         built = build_socle_dashboard(capabilities, socle, spec, profile["enabled"], stream_ids)
+        if not built["widgets"]:
+            # A dashboard with no tab on this site would be created empty (or would empty the bound view) and would still
+            # push the old view aside: refuse when the site asked for it, otherwise leave it out of the plan.
+            if spec["key"] in publish or spec["key"] in profile["dashboards"]:
+                needed = sorted({c for page in spec["pages"] for c in (page.get("requires") or [])}
+                                | {c for page in spec["pages"] for w in page["widgets"] for c in (w.get("requires") or [])})
+                raise ValueError("Dashboard %s has no tab for this site: enable one of its sources or modules (%s)"
+                                 % (spec["key"], ", ".join(needed) or "none declared"))
+            continue
         dropped = [(page["title"], w["title"]) for page in spec["pages"] for w in page["widgets"]
                    if (page["title"], w["title"]) not in {(p, i["title"]) for p, i, _, _ in built["widgets"]}]
         vanishing = sorted(view_titles(views[target]) - view_titles(built["view"]), key=str) if target else []

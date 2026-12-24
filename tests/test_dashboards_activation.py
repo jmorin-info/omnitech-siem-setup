@@ -12,7 +12,8 @@ STREAM_TITLES = ["OMNI - FortiGate", "OMNI - Windows Security", "OMNI - Sysmon",
                  "OMNI - Interne SIEM", "OMNI - vSphere", "OMNI - BunkerWeb", "OMNI - ESET", "OMNI - Aruba", "OMNI - Linux",
                  "OMNI - FortiClient EMS", "OMNI integration - DLP"]
 STREAMS = {title: "%024x" % (index + 1) for index, title in enumerate(STREAM_TITLES)}
-SITE = {"schema_version": 1, "site": {"sources": ["windows_security", "sysmon", "windows", "inventory"], "features": ["deploy_kit"]}}
+SITE = {"schema_version": 1, "site": {"sources": ["windows_security", "sysmon", "windows", "inventory"], "features": ["deploy_kit"],
+                    "modules": ["dlp"]}}
 
 
 def profile(tmp_path, site_extra=None):
@@ -131,3 +132,16 @@ def test_apply_without_a_declared_site_is_still_refused(tmp_path):
     with pytest.raises(ValueError, match="Declare the site sources"):
         socle.deploy_socle(Graylog(OLD), socle.load_site_profile(tmp_path / "absent.json"), apply=True, backup_dir=tmp_path / "x")
 
+def test_a_published_dashboard_without_any_tab_for_the_site_is_refused(tmp_path):
+    # 24/12/2026 review: v2-dlp needs the dlp module; without it the plan would create an empty view and push the old DLP view aside.
+    without = dict(SITE["site"], modules=[])
+    path = tmp_path / "integrations.json"
+    path.write_text(json.dumps({"schema_version": 1, "site": dict(without, publish_dashboards=["v2-dlp"])}), encoding="utf-8")
+    with pytest.raises(ValueError, match="v2-dlp has no tab for this site.*dlp"):
+        socle.plan_socle(Graylog(OLD), socle.load_site_profile(path))
+def test_an_unrequested_dashboard_with_no_tab_is_left_out_of_the_plan(tmp_path, monkeypatch):
+    real = socle.build_socle_dashboard
+    monkeypatch.setattr(socle, "build_socle_dashboard", lambda *args: dict(real(*args), widgets=[]))
+    api = Graylog(OLD)
+    plan = socle.plan_socle(api, profile(tmp_path))
+    assert plan["dashboards"] == [] and plan["renames"] == [] and api.writes() == []

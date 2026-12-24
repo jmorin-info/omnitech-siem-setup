@@ -148,6 +148,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
    python3 tools/omni-integrations.py soc-dashboards --api <GRAYLOG_API_URL> --ca <CA_FILE> --username admin --token-env GRAYLOG_ADMIN_PASS
    ```
    The plan lists the dashboards to create and `renames`: each old view that a published dashboard `replaces`, with its new title.
+   `v2-dlp` needs the DLP source, which a site enables with `"modules": ["dlp"]` (or the `dlp` integration) in `site`, never through `site.sources`; a published dashboard that has no tab for the site stops the plan with the sources it needs.
 2. Publish with a new backup directory, then check tab by tab (`soc-check`) as in [Operating it](#operating-it).
 3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. Without it, `soc` keeps being published under its own title.
 4. Roll back with `restore-dashboards socle --backup-dir <dir> --apply`: renamed views get their title back and the created dashboards are deleted.
