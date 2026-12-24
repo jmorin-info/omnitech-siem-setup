@@ -479,12 +479,18 @@ def get_site():
         configured = site_enabled(*needs) or ("detections" in needs and detections)
         pages[page] = {"visible": visible, "notice": None if (not needs or configured) else spec.get("notice")}
     location = (profile or {}).get("location") or None
-    return {"legacy": profile is None or profile["legacy"], "error": data["error"],
-            "sources": [{"id": key, "title": caps["sources"][key]["title"]} for key in (profile or {}).get("sources", [])],
-            "features": (profile or {}).get("features", []), "pages": pages,
-            "detections": {"configured": bool(detections)},
-            "kpis_unavailable": [k for k, needs in caps.get("kpis", {}).items() if not site_enabled(*needs)],
-            "location": location}
+    out = {"legacy": profile is None or profile["legacy"], "error": data["error"],
+           "sources": [{"id": key, "title": caps["sources"][key]["title"]} for key in (profile or {}).get("sources", [])],
+           "features": (profile or {}).get("features", []), "pages": pages,
+           "detections": {"configured": bool(detections)},
+           "kpis_unavailable": [k for k, needs in caps.get("kpis", {}).items() if not site_enabled(*needs)],
+           "location": location}
+    # 24/12/2026 : fonctions facultatives que la console doit montrer (bouton d'export du dossier d'entité). La clé n'existe que si
+    # le site en a activé au moins une : sans réglage, la réponse est exactement celle d'avant.
+    announced = [name for name, on in (("entity_dossier_export", SOC_DOSSIER_EXPORT),) if on]
+    if announced:
+        out["console_features"] = announced
+    return out
 
 
 def _site_expected_sources():

@@ -4,13 +4,15 @@
  * CSP stricte : aucun script en ligne, aucun gestionnaire on* (voir app-csp.js). */
 (function () {
   "use strict";
-  var applied = false;
+  var applied = false, features = [];
   var en = function () { return document.documentElement.lang === "en"; };
   var text = function (fr, english) { return en() ? english : fr; };
 
   function navAnchor(page) { return document.querySelector('#nav a[data-p="' + page + '"]'); }
 
-  function notice(page, text) {
+  /* 24/12/2026 : le paramètre s'appelait « text » et masquait la fonction de traduction du même nom : le bandeau levait une exception
+     et le reste de la configuration du site n'était pas appliqué. */
+  function notice(page, message) {
     var section = document.getElementById("p-" + page);
     if (!section || section.querySelector(".site-notice")) return;
     var box = document.createElement("div");
@@ -21,7 +23,7 @@
     title.textContent = text("Non configuré sur ce site", "Not configured on this site");
     var sub = document.createElement("div");
     sub.className = "msub";
-    sub.textContent = text;
+    sub.textContent = message;
     body.appendChild(title); body.appendChild(sub); box.appendChild(body);
     section.insertBefore(box, section.firstChild);
   }
@@ -42,6 +44,8 @@
   function apply(site) {
     if (!site || typeof site !== "object" || !site.pages) return;
     applied = true;
+    /* 24/12/2026 : fonctions facultatives annoncées par le serveur (clé absente tant qu'aucune n'est activée sur le site) */
+    features = Array.isArray(site.console_features) ? site.console_features.slice() : [];
     document.documentElement.setAttribute("data-site-legacy", site.legacy ? "1" : "0");
     Object.keys(site.pages).forEach(function (page) {
       var state = site.pages[page] || {};
@@ -75,6 +79,7 @@
   }
 
   window.socSiteApply = apply;   // tests de rendu
+  window.socFeature = function (name) { return features.indexOf(name) >= 0; };
   document.addEventListener("soc:data-state", load);
   if (document.readyState !== "loading") load(); else document.addEventListener("DOMContentLoaded", load);
 })();

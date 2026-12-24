@@ -181,3 +181,7 @@ html:not([data-ui="classic"]) #p-dlp .dlp-form--row .ui-btn { justify-self: star
 /* intégration (22/12/2026) : « pas de période de comparaison » peut passer à la ligne dans une colonne étroite */
 html:not([data-ui="classic"]) .dlp-trend--none { white-space: normal; font-weight: var(--fw-regular); }
 html:not([data-ui="classic"]) .dlp-stat .dlp-trendslot:has(.dlp-trend--none) { display: block; }
+/* 24/12/2026 : colonne « Dossier » de la liste des signaux (présente seulement quand le site a activé la qualification) */
+#p-dlp .dlp-case-cell { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+#p-dlp .dlp-c-case { min-width: 10ch; }
+html:not([data-ui="classic"]) .dlp-lines-table .dlp-c-case { width: 1%; }

@@ -1843,6 +1843,16 @@ function markFPGo(x,det,who){var EN=LANG==="en";
     if(x2.ok&&x2.d.ok!==false){toastOk((EN?"Recorded · ":"Enregistré · ")+det+" / "+who,{title:FPT});}
     else{toastErr((EN?"Not recorded: ":"Non enregistré : ")+(x2.d.message||socErrText(x2.status,x2.d.error)),{title:FPT});}
   }).catch(function(e){if(e==="auth")return;toastErr(EN?"Not recorded: the server could not be reached. Try again.":"Non enregistré : le serveur est injoignable. Réessayez.",{title:FPT});}).finally(function(){markFP.busy=0;});}
+/* 24/12/2026 : téléchargement d'un export produit par le serveur (dossier d'entité en Markdown, registre des qualifications en CSV).
+   Rend {ok, name} ou {ok:false, status, message} ; le nom du fichier est celui que le serveur annonce. */
+function socDownload(url,headers,fallback){
+  return fetch(url,{credentials:"same-origin",headers:headers||{}}).then(r=>{
+    if(r.status===401){location.reload();throw "auth";}
+    if(!r.ok)return r.json().catch(()=>({})).then(d=>({ok:false,status:r.status,message:(d&&d.message)||socErrText(r.status,d&&d.error)}));
+    const m=/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition")||"");
+    return r.blob().then(b=>{const a=document.createElement("a"),u=URL.createObjectURL(b);a.href=u;a.download=(m&&m[1])||fallback||"export";
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>{try{URL.revokeObjectURL(u);}catch(e){}},10000);return {ok:true,name:a.download};});});}
+window.socDownload=socDownload;
 function exportDetections(){const E=LANG==="en",rows=DETV;
   if(!rows.length){toastInfo(E?"No detection to export for this filter.":"Aucune détection à exporter pour ce filtre.");return;}
   const cols=["ts","sev","score","tag","tech","tactic","source","entity","msg","count","first_ts"];

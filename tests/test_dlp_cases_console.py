@@ -14,7 +14,7 @@ def test_the_script_is_loaded_cached_and_hooked_with_one_version_everywhere():
     tag = re.findall(r'<script src="(/soc/app-dlp-cases\.js\?v=\d+)"></script>', html)
     assert len(tag) == 1 and sw.count('"' + tag[0] + '"') == 1
     assert html.index(tag[0]) > html.index("/soc/app-dlp.js?v=")        # after the page that calls it
-    hook = [line for line in read("app-dlp.js").splitlines() if "dlpCases" in line]
+    hook = [line for line in read("app-dlp.js").splitlines() if "dlpCases.mount" in line]
     assert len(hook) == 1 and "d.case &&" in hook[0] and "mount(bodyEl, d.case)" in hook[0]      # one line, guarded by the server field
 def test_every_front_end_file_touched_by_the_feature_gets_a_new_version_tag_and_a_new_cache():
     """Review 24/12/2026: app.js and app-dlp.js were changed without a new ?v= and without a new service worker VERSION, so a
