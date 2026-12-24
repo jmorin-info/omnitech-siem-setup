@@ -145,9 +145,12 @@ def kev_match(installed_product, by_word):
     return [e for e in cand.values() if e["kw"].issubset(iw)]
 
 # --- 2. CVSS via NVD (best-effort, cache) ------------------------------------
+SANS_SCORE = "sans-score"   # reponse NVD recue, mais la CVE n'a pas (encore) de score : a ne pas redemander
 def load_cvss_cache():
+    # Les entrees « null » ecrites avant le 24/12/2026 melangent « pas de score » et « appel en echec » : elles sont
+    # redemandees une fois (dans la limite du budget par passage), puis rangees dans la bonne categorie.
     p = os.path.join(CACHE, "nvd-cvss.json")
-    try: return json.load(open(p))
+    try: return {k: v for k, v in json.load(open(p)).items() if v is not None}
     except Exception: return {}
 NVD_KO = set()   # CVE dont l'appel NVD a echoue pendant CE passage : a redemander au prochain, donc jamais ecrites dans le cache
 def save_cvss_cache(c):
@@ -156,11 +159,12 @@ def save_cvss_cache(c):
     try:
         p = os.path.join(CACHE, "nvd-cvss.json")
         with open(p + ".tmp", "w") as f:
-            json.dump({k: v for k, v in c.items() if k not in NVD_KO}, f)
+            json.dump({k: v for k, v in c.items() if k not in NVD_KO and v is not None}, f)
         os.replace(p + ".tmp", p)
     except Exception: pass
 def nvd_cvss(cve, cache, budget, deadline=None):
-    if cve in cache: return cache[cve]
+    if cve in cache:
+        return cache[cve] if isinstance(cache[cve], (int, float)) else None
     if budget[0] <= 0: return None
     if deadline and time.time() > deadline: return None   # deadline NVD atteinte -> on arrete d'enrichir (findings deja emis)
     budget[0] -= 1
@@ -173,11 +177,11 @@ def nvd_cvss(cve, cache, budget, deadline=None):
             if k in m:
                 cache[cve] = m[k][0]["cvssData"]["baseScore"]; break
         else:
-            cache[cve] = None
+            cache[cve] = SANS_SCORE
     except Exception:
         cache[cve] = None; NVD_KO.add(cve)
     time.sleep(0.6 if NVD_KEY else 6.5)   # respect du rate-limit NVD
-    return cache[cve]
+    return cache[cve] if isinstance(cache[cve], (int, float)) else None
 
 # --- collecte de l'inventaire (composite agg : combos distincts) -------------
 def inv_software():

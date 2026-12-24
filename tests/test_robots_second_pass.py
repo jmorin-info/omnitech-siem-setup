@@ -453,3 +453,25 @@ def test_monthly_report_goes_out_when_one_search_fails(tmp_path, monkeypatch, ca
     expected = {"xdr_incident": "incidents", "ueba_score": "UEBA host", "collecte_sla": "couverture de collecte"}[down]
     assert "recherche(s) n'ont pas abouti" in html and expected in html
     assert "recherche sans reponse" in capsys.readouterr().err
+
+def test_nvd_entries_frozen_by_the_previous_version_are_asked_again_once(tmp_path, monkeypatch):
+    # the cache in service holds "null" entries: some are CVE without a score, some are lookups that failed
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    (tmp_path / "nvd-cvss.json").write_text(json.dumps({"CVE-2026-0001": None, "CVE-2026-0002": None, "CVE-2026-0003": 7.5}), encoding="utf-8")
+    asked = []
+
+    def urlopen(request, timeout=0):
+        asked.append(request.full_url.rsplit("=", 1)[1])
+        metrics = {"cvssMetricV31": [{"cvssData": {"baseScore": 9.1}}]} if asked[-1].endswith("0001") else {}
+        return Response(json.dumps({"vulnerabilities": [{"cve": {"metrics": metrics}}]}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    ns = _vuln_functions(tmp_path)
+    cache = ns["load_cvss_cache"]()
+    assert [ns["nvd_cvss"](c, cache, [5]) for c in ("CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003")] == [9.1, None, 7.5]
+    assert asked == ["CVE-2026-0001", "CVE-2026-0002"]
+    ns["save_cvss_cache"](cache)
+    asked.clear()
+    ns = _vuln_functions(tmp_path)                                         # next run: a CVE without score is not asked again
+    cache = ns["load_cvss_cache"]()
+    assert [ns["nvd_cvss"](c, cache, [5]) for c in ("CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003")] == [9.1, None, 7.5]
+    assert asked == []
