@@ -303,3 +303,31 @@ def test_aucune_valeur_client_dans_le_module():
     texts = [p.read_text(encoding="utf-8") for p in (SCRIPT, EXEMPLES, PROFILE, ROOT / "integrations/ninjaone/manifest.json")]
     for forbidden in ("omnitech", "sfpi", "groupesfpi", "10.33.", "192.1.75"):
         assert all(forbidden not in t.lower() for t in texts), forbidden
+
+
+class DownGelf:
+    """GELF input that refuses every message (Graylog restarting)."""
+
+    def __init__(self):
+        self.tried = 0
+
+    def open(self, req, timeout=None):
+        self.tried += 1
+        raise ConnectionRefusedError("connection refused")
+
+
+def test_gelf_input_down_keeps_the_cursors_for_the_next_pass(nj, tmp_path):
+    # every message was refused, the pass said "ok" and the cursors moved on: nothing was ever sent again
+    site = _site(tmp_path)
+    down = DownGelf()
+    assert nj.run(["collecter", "--site-config", str(site)], ninja=_client(nj, FakeNinjaOpener(NOW)), gelf_opener=down, now=NOW) == 1
+    assert down.tried > 4
+    state = json.loads((tmp_path / "state" / "etat.json").read_text(encoding="utf-8"))
+    assert not state.get("activite_id") and not state.get("alertes") and not state.get("inventaire")
+    assert state["dernier_collecter"]["statut"] == "erreur"
+    gelf = FakeGelf()
+    assert nj.run(["collecter", "--site-config", str(site)], ninja=_client(nj, FakeNinjaOpener(NOW)), gelf_opener=gelf, now=NOW + 300) == 0
+    kinds = [m.get("_ninja_record_type") for m in gelf.messages]
+    assert {m["_ninja_activity_id"] for m in gelf.messages if m.get("_ninja_record_type") == "activity"} == {5001, 5002, 5003, 5004}
+    assert "device" in kinds and "alert" in kinds and kinds[-1] == "collecte"
+    assert json.loads((tmp_path / "state" / "etat.json").read_text(encoding="utf-8"))["activite_id"] == 5004
