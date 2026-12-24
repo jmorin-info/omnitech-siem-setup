@@ -112,6 +112,7 @@ Seven work streams delivered together: platform, detections, dashboards, SOC con
 compatibility, and repository with documentation.
 
 ### Added
+- Integration review: the dashboard check still reports when the list of indexed fields cannot be read.
 - Integration review (second wave): the signal warning of the deployment tools cannot interrupt a restore when the terminal is gone; a CVE unknown to the score source is cached as without score; a trailing comment no longer turns the SOAR authentication mode into token.
 - Integration (24 December 2026, second wave): robots, console hooks, dashboard migration proof and opt-in hardening assembled; console cache tags raised, service worker soc-v35.
 - Integration review: the incident robot keeps a separate state in dry mode (copied once from the real one); the M365 robot sends nothing twice after reading a state written by the previous version; the disk guard stops again on an index list error.

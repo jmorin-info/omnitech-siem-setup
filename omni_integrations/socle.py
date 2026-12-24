@@ -713,7 +713,10 @@ def check_socle_site(client, profile, *, wait_seconds=120):
     specs = {spec["key"]: spec for spec in socle["dashboards"]}
     report, failures, absent = [], 0, 0
     # Names of every indexed field (one GET): an empty widget whose field was never indexed is not "empty as expected".
-    indexed = set(client.call("GET", "/system/fields").get("fields") or [])
+    try:
+        indexed = set(client.call("GET", "/system/fields").get("fields") or [])
+    except Exception:   # the field list is a refinement: without it the check still reports, as before
+        indexed = set()
     for item in plan["dashboards"]:
         if not item["view_id"]:
             report.append({"dashboard": item["title"], "status": "not-deployed"})
