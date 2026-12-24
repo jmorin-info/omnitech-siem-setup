@@ -1,5 +1,5 @@
 <!--
-  sysmonconfig-omnitech.xml - Configuration Sysmon de demarrage (compacte)
+  sysmonconfig-omnitech.xml - Configuration Sysmon de demarrage (compacte) - v2 26/10/2026 allegee pour les postes ; v3b CANDIDAT 23/12/2026 (NON PUBLIE, sans condition end-with-any)
   =========================================================================
   Philosophie : capter ce qui sert a la detection, exclure le bruit evident.
   Schema 4.50 : compatible Sysmon v13 a v15+.
@@ -9,7 +9,8 @@
 -->
 <Sysmon schemaversion="4.50">
   <HashAlgorithms>SHA256,IMPHASH</HashAlgorithms>
-  <ArchiveDirectory>SysmonQuarantine</ArchiveDirectory>
+  <CheckRevocation>False</CheckRevocation>
+  <DnsLookup>False</DnsLookup>
   <EventFiltering>
 
     <!-- EID 1 : creation de processus. Tout, sauf bruit massif connu. -->
@@ -56,15 +57,8 @@
       </DriverLoad>
     </RuleGroup>
 
-    <!-- EID 7 : DLL sensibles (vol de credentials) chargees hors processus systeme -->
-    <RuleGroup name="" groupRelation="or">
-      <ImageLoad onmatch="include">
-        <ImageLoaded condition="end with">samlib.dll</ImageLoaded>
-        <ImageLoaded condition="end with">vaultcli.dll</ImageLoaded>
-        <ImageLoaded condition="end with">wlanapi.dll</ImageLoaded>
-        <ImageLoaded condition="end with">dsquery.dll</ImageLoaded>
-      </ImageLoad>
-    </RuleGroup>
+    <!-- EID 7 : chargement de DLL desactive (performances postes, 26/10/2026) ; vol de credentials couvert par l'EID 10 -->
+    <ImageLoad onmatch="include" />
 
     <!-- EID 8 : injection de thread distant (hors AV) -->
     <RuleGroup name="" groupRelation="or">
@@ -105,30 +99,67 @@
         <TargetFilename condition="end with">.vbs</TargetFilename>
         <TargetFilename condition="end with">.hta</TargetFilename>
         <TargetFilename condition="end with">.lnk</TargetFilename>
-      </FileCreate>
-    </RuleGroup>
-    <!-- EID 11 (data-loss telemetry) : creation d'archives = preparation classique d'une sortie de donnees.
-         Groupe nomme : le champ RuleName de l'evenement vaut dlp_archive (filtre cote SIEM). -->
-    <RuleGroup name="dlp_archive" groupRelation="or">
-      <FileCreate onmatch="include">
-        <TargetFilename condition="end with">.zip</TargetFilename>
-        <TargetFilename condition="end with">.7z</TargetFilename>
-        <TargetFilename condition="end with">.rar</TargetFilename>
-        <TargetFilename condition="end with">.tar</TargetFilename>
-        <TargetFilename condition="end with">.gz</TargetFilename>
-        <TargetFilename condition="end with">.tgz</TargetFilename>
-        <TargetFilename condition="end with">.cab</TargetFilename>
-        <TargetFilename condition="end with">.iso</TargetFilename>
+        <!-- archives = preparation classique d'une sortie de donnees ; RuleName = dlp_archive cote SIEM -->
+        <TargetFilename name="dlp_archive" condition="end with">.zip</TargetFilename>
+        <TargetFilename name="dlp_archive" condition="end with">.7z</TargetFilename>
+        <TargetFilename name="dlp_archive" condition="end with">.rar</TargetFilename>
+        <TargetFilename name="dlp_archive" condition="end with">.tar</TargetFilename>
+        <TargetFilename name="dlp_archive" condition="end with">.gz</TargetFilename>
+        <TargetFilename name="dlp_archive" condition="end with">.tgz</TargetFilename>
+        <TargetFilename name="dlp_archive" condition="end with">.cab</TargetFilename>
+        <TargetFilename name="dlp_archive" condition="end with">.iso</TargetFilename>
       </FileCreate>
     </RuleGroup>
 
-    <!-- EID 11 : bruit connu des archives (dossiers systeme, navigateurs, agents, et outils de build/dev : tar.exe y est lance ~1 600 fois/jour sur le parc par des automatismes). Une regle ET (chemin bruyant ET extension d'archive) :
-         seules les archives de ces dossiers sont ecartees, les .exe/.dll/.ps1... gardent leur couverture (l'extension est testee en fin de nom : "end with any"). -->
     <RuleGroup name="" groupRelation="or">
       <FileCreate onmatch="exclude">
-        <Rule name="" groupRelation="and">
+        <Image condition="is">C:\Windows\servicing\TrustedInstaller.exe</Image>
+        <Image condition="end with">\TiWorker.exe</Image>
+        <Image condition="end with">\MsMpEng.exe</Image>
+        <Image condition="begin with">C:\Program Files\ESET\</Image>
+        <Image condition="begin with">C:\Program Files (x86)\NinjaRMMAgent\</Image>
+        <Image condition="end with">\OneDrive.exe</Image>
+        <Image condition="end with">\OneDriveStandaloneUpdater.exe</Image>
+        <Image condition="end with">\OfficeClickToRun.exe</Image>
+        <Image condition="end with">\MicrosoftEdgeUpdate.exe</Image>
+        <Image condition="end with">\setup.exe</Image>
+        <TargetFilename condition="begin with">C:\Windows\WinSxS\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\SoftwareDistribution\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\Prefetch\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\Microsoft\Windows Defender\</TargetFilename>
+        <!-- archives des dossiers bruyants (regles courtes : la regle unique de 430 caracteres du kit est suspectee du plantage) -->
+        <!-- 23/12/2026 (demande jmorin) v3b : la condition 'any' sur la fin de nom fait planter Sysmon 15.20 (0xC0000409, prouve sur BX-QA-TEST-VM) : une regle par extension -->
+        <Rule groupRelation="and">
           <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
-          <TargetFilename condition="end with any">.zip;.7z;.rar;.tar;.gz;.tgz;.cab;.iso</TargetFilename>
+          <TargetFilename condition="end with">.zip</TargetFilename>
+        </Rule>
+        <Rule groupRelation="and">
+          <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
+          <TargetFilename condition="end with">.7z</TargetFilename>
+        </Rule>
+        <Rule groupRelation="and">
+          <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
+          <TargetFilename condition="end with">.rar</TargetFilename>
+        </Rule>
+        <Rule groupRelation="and">
+          <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
+          <TargetFilename condition="end with">.tar</TargetFilename>
+        </Rule>
+        <Rule groupRelation="and">
+          <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
+          <TargetFilename condition="end with">.gz</TargetFilename>
+        </Rule>
+        <Rule groupRelation="and">
+          <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
+          <TargetFilename condition="end with">.tgz</TargetFilename>
+        </Rule>
+        <Rule groupRelation="and">
+          <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
+          <TargetFilename condition="end with">.cab</TargetFilename>
+        </Rule>
+        <Rule groupRelation="and">
+          <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
+          <TargetFilename condition="end with">.iso</TargetFilename>
         </Rule>
       </FileCreate>
     </RuleGroup>
@@ -143,6 +174,21 @@
         <TargetObject condition="contains">\Winlogon\Shell</TargetObject>
         <TargetObject condition="contains">\Winlogon\Userinit</TargetObject>
         <TargetObject condition="contains">\Policies\System\</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
+
+    <RuleGroup name="" groupRelation="or">
+      <RegistryEvent onmatch="exclude">
+        <Image condition="end with">\TiWorker.exe</Image>
+        <Image condition="is">C:\Windows\servicing\TrustedInstaller.exe</Image>
+        <Image condition="end with">\MsMpEng.exe</Image>
+        <Image condition="begin with">C:\Program Files\ESET\</Image>
+        <Image condition="begin with">C:\Program Files (x86)\NinjaRMMAgent\</Image>
+        <Image condition="is">C:\Windows\system32\services.exe</Image>
+        <TargetObject condition="contains">\Services\Tcpip\</TargetObject>
+        <TargetObject condition="contains">\Services\W32Time\</TargetObject>
+        <TargetObject condition="contains">\Services\SysmonDrv\</TargetObject>
+        <TargetObject condition="contains">\Policies\System\Kerberos\</TargetObject>
       </RegistryEvent>
     </RuleGroup>
 
@@ -171,10 +217,7 @@
       <WmiEvent onmatch="exclude" />
     </RuleGroup>
 
-    <!-- EID 22 : requetes DNS, domaines tres frequents exclus. Les exclusions larges (.microsoft.com, .office.com,
-         .live.com) ont ete remplacees par des sous-domaines precis : assistants IA grand public ou M365 et
-         stockage personnel (OneDrive perso, webmail) redeviennent visibles avec le processus emetteur (y compris Graph, Teams et OWA : volume DNS a surveiller
-         apres publication). -->
+    <!-- EID 22 : requetes DNS, domaines tres frequents exclus -->
     <RuleGroup name="" groupRelation="or">
       <DnsQuery onmatch="exclude">
         <QueryName condition="end with">.omnitech.security</QueryName>
@@ -205,6 +248,13 @@
         <QueryName condition="end with">.eset.com</QueryName>
         <QueryName condition="end with">.in-addr.arpa</QueryName>
         <QueryName condition="end with">.local</QueryName>
+        <QueryName condition="end with">.msedge.net</QueryName>
+        <QueryName condition="end with">.azureedge.net</QueryName>
+        <QueryName condition="end with">.office.net</QueryName>
+        <QueryName condition="end with">.sharepoint.com</QueryName>
+        <QueryName condition="end with">.msftconnecttest.com</QueryName>
+        <QueryName condition="end with">.googleapis.com</QueryName>
+        <QueryName condition="end with">.gstatic.com</QueryName>
       </DnsQuery>
     </RuleGroup>
 
@@ -215,3 +265,5 @@
 
   </EventFiltering>
 </Sysmon>
+
+
