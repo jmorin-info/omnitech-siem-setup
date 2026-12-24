@@ -16,6 +16,15 @@ def test_the_script_is_loaded_cached_and_hooked_with_one_version_everywhere():
     assert html.index(tag[0]) > html.index("/soc/app-dlp.js?v=")        # after the page that calls it
     hook = [line for line in read("app-dlp.js").splitlines() if "dlpCases" in line]
     assert len(hook) == 1 and "d.case &&" in hook[0] and "mount(bodyEl, d.case)" in hook[0]      # one line, guarded by the server field
+def test_every_front_end_file_touched_by_the_feature_gets_a_new_version_tag_and_a_new_cache():
+    """Review 24/12/2026: app.js and app-dlp.js were changed without a new ?v= and without a new service worker VERSION, so a
+    browser holding the old shell would never see the Qualification section nor the refusal message."""
+    html, sw = read("index.html"), read("sw.js")
+    for name in ("app.js", "app-dlp.js", "app-dlp-cases.js"):
+        tag = re.findall(r'<script src="(/soc/' + re.escape(name) + r'\?v=\d+)"></script>', html)
+        assert len(tag) == 1 and sw.count('"' + tag[0] + '"') == 1, name
+    assert re.search(r"app\.js\?v=2026122410\b", html) and re.search(r"app-dlp\.js\?v=2026122410\b", html)
+    assert 'const VERSION = "soc-v33-2026122323"' not in sw          # the value of the integration base
 def test_the_script_builds_its_dom_without_html_injection_and_with_no_colour_or_inline_style():
     js = read("app-dlp-cases.js")
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js and ".style" not in js and "eval(" not in js
