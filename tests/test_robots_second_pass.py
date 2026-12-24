@@ -146,3 +146,75 @@ def test_fortidhcp_disabled_with_a_trailing_comment_stays_disabled(tmp_path, mon
     runpy.run_path(str(SBIN / "omni-fortidhcp-fetch"), run_name="omni_fortidhcp_second_pass")["main"]()
     assert called == [], "the robot queried the firewall although the site disabled it"
     assert "desactive par la configuration du site" in capsys.readouterr().out
+
+# ------------------------------------------------------------------ omni-vuln-scan: caches
+KEV = {"vulnerabilities": [{"cveID": "CVE-2026-0001", "product": "Examplesoft Gateway", "vulnerabilityName": "x",
+                            "knownRansomwareCampaignUse": "Unknown", "dateAdded": "2026-12-01"}]}
+
+
+def _vuln_functions(tmp_path):
+    """The functions of the scan without its top-level run (which needs OpenSearch and the Internet)."""
+    source = (SBIN / "omni-vuln-scan").read_text(encoding="utf-8")
+    head = source.split("# --- collecte de l'inventaire", 1)[0]
+    assert "def nvd_cvss" in head and "def load_kev" in head
+    head = head.replace('"/var/lib/omni-siem"', repr(str(tmp_path))).replace('"/opt/omni-siem/repository/00-vars.env"', repr(str(tmp_path / "none.env")))
+    namespace = {"__name__": "omni_vuln_second_pass"}
+    exec(compile(head, "omni-vuln-scan", "exec"), namespace)
+    return namespace
+
+
+class CutShort(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, *args):
+        raise ConnectionResetError("connection reset while reading")
+
+
+@pytest.mark.parametrize("answer", ["cut", "error-page", "empty"])
+def test_kev_download_failure_keeps_the_previous_catalogue(tmp_path, monkeypatch, answer):
+    import os
+    import time
+    cache = tmp_path / "kev.json"
+    cache.write_text(json.dumps(KEV), encoding="utf-8")
+    old = time.time() - 8 * 86400
+    os.utime(cache, (old, old))                                           # older than 7 days: a download is attempted
+    bodies = {"cut": CutShort(), "error-page": Response(b"<html>Access denied</html>"), "empty": Response(b'{"vulnerabilities": []}')}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: bodies[answer])
+    ns = _vuln_functions(tmp_path)
+    assert [v["cveID"] for v in ns["load_kev"]()] == ["CVE-2026-0001"]
+    assert json.loads(cache.read_text(encoding="utf-8")) == KEV            # not emptied, not replaced by an error page
+    assert cache.stat().st_mtime < time.time() - 7 * 86400                 # still stale: retried at the next run
+    assert not (tmp_path / "kev.json.tmp").exists() or answer == "cut"
+
+
+def test_kev_download_replaces_the_catalogue_when_complete(tmp_path, monkeypatch):
+    newer = {"vulnerabilities": KEV["vulnerabilities"] + [dict(KEV["vulnerabilities"][0], cveID="CVE-2026-0002")]}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: Response(json.dumps(newer).encode()))
+    ns = _vuln_functions(tmp_path)
+    assert len(ns["load_kev"]()) == 2 and json.loads((tmp_path / "kev.json").read_text(encoding="utf-8")) == newer
+
+
+def test_nvd_failure_is_not_remembered_for_ever(tmp_path, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    state = {"down": True}
+
+    def urlopen(request, timeout=0):
+        if state["down"]:
+            raise urllib.error.HTTPError(request.full_url, 403, "rate limit", {}, None)
+        return Response(json.dumps({"vulnerabilities": [{"cve": {"metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 9.8}}]}}}]}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    ns = _vuln_functions(tmp_path)
+    cache = ns["load_cvss_cache"]()
+    assert ns["nvd_cvss"]("CVE-2026-0001", cache, [5]) is None
+    assert ns["nvd_cvss"]("CVE-2026-0001", cache, [0]) is None             # not asked twice in the same run
+    ns["save_cvss_cache"](cache)
+    state["down"] = False
+    ns = _vuln_functions(tmp_path)                                         # next daily run
+    cache = ns["load_cvss_cache"]()
+    assert ns["nvd_cvss"]("CVE-2026-0001", cache, [5]) == 9.8, "a failed lookup was cached as 'no score' for ever"
+    ns["save_cvss_cache"](cache)
+    assert json.loads((tmp_path / "nvd-cvss.json").read_text(encoding="utf-8")) == {"CVE-2026-0001": 9.8}

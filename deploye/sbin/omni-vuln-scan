@@ -71,14 +71,23 @@ def load_kev():
     p = os.path.join(CACHE, "kev.json")
     fresh = os.path.exists(p) and (time.time() - os.path.getmtime(p)) < 7 * 86400
     if not fresh:
+        # 24/12/2026 : le catalogue n'est remplace qu'une fois recu en entier et relu comme un catalogue.
+        # Avant, le fichier etait vide des l'ouverture : un telechargement coupe (ou une page d'erreur) laissait
+        # un cache vide mais « frais », et la detection KEV restait muette pendant 7 jours (KEV=0, code 0).
         try:
             with urllib.request.urlopen(KEV_URL, timeout=60) as r:
-                open(p, "wb").write(r.read())
+                raw = r.read()
+            if not json.loads(raw).get("vulnerabilities"):
+                raise ValueError("catalogue vide ou de forme inattendue")
+            with open(p + ".tmp", "wb") as f:
+                f.write(raw)
+            os.replace(p + ".tmp", p)
         except Exception as e:
-            print("KEV download KO:", e, file=sys.stderr)
+            print("KEV download KO (catalogue precedent conserve):", e, file=sys.stderr)
     try:
         return json.load(open(p)).get("vulnerabilities", [])
-    except Exception:
+    except Exception as e:
+        print("KEV: catalogue local absent ou illisible, aucune exposition KEV calculee:", e, file=sys.stderr)
         return []
 
 STOP = {"server","and","for","reader","the","suite","manager","client","software",
@@ -120,8 +129,15 @@ def load_cvss_cache():
     p = os.path.join(CACHE, "nvd-cvss.json")
     try: return json.load(open(p))
     except Exception: return {}
+NVD_KO = set()   # CVE dont l'appel NVD a echoue pendant CE passage : a redemander au prochain, donc jamais ecrites dans le cache
 def save_cvss_cache(c):
-    try: json.dump(c, open(os.path.join(CACHE, "nvd-cvss.json"), "w"))
+    # 24/12/2026 : un echec NVD (limite de debit, delai) etait garde pour toujours comme « pas de score » ;
+    # la gravite « critique » (CVSS >= 9) n'etait alors plus jamais calculee pour cette CVE.
+    try:
+        p = os.path.join(CACHE, "nvd-cvss.json")
+        with open(p + ".tmp", "w") as f:
+            json.dump({k: v for k, v in c.items() if k not in NVD_KO}, f)
+        os.replace(p + ".tmp", p)
     except Exception: pass
 def nvd_cvss(cve, cache, budget, deadline=None):
     if cve in cache: return cache[cve]
@@ -139,7 +155,7 @@ def nvd_cvss(cve, cache, budget, deadline=None):
         else:
             cache[cve] = None
     except Exception:
-        cache[cve] = None
+        cache[cve] = None; NVD_KO.add(cve)
     time.sleep(0.6 if NVD_KEY else 6.5)   # respect du rate-limit NVD
     return cache[cve]
 
