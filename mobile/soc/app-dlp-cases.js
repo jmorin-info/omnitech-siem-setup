@@ -60,7 +60,7 @@
     });
   }
   function actions(state) {
-    var c = state.c, bar = el("div", "dlp-case-actions"), st = c.status;
+    var c = state.c, bar = el("div", "dlp-case-actions ui-btn-row"), st = c.status;
     function btn(label, fn, strong) { var b = el("button", "ui-btn ui-btn--sm" + (strong ? " ui-btn--primary" : ""), label); b.type = "button"; b.addEventListener("click", fn); bar.appendChild(b); }
     if (st !== "closed") btn(T("Prendre en charge", "Take it"), function () {
       ask(state, { action: "take", title: T("Prendre ce signal en charge", "Take this signal"), lead: T("Vous devenez responsable du dossier ; il passe « en cours ».", "You become responsible for the case; it moves to “in progress”."),

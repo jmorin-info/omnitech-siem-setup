@@ -1504,7 +1504,8 @@ def triage_fp_add(entity, title_sub, by, tag=""):
     entity = (entity or "").strip()
     if not entity:
         return {"ok": False, "error": "entité requise"}
-    refused = fp_dlp_refusal(tag, title_sub)
+    # 24/12/2026 : refus seulement quand la qualification DLP est activée (sinon il ne resterait aucun moyen de faire taire une alerte DLP)
+    refused = fp_dlp_refusal(tag, title_sub) if DLP_CASES_ENABLED else None
     if refused:
         return refused
     tok = ""

@@ -38,6 +38,7 @@ def call(api, base, path, user="alice", method="GET", body=None, headers=None, o
         except ValueError:
             return error.code, {}
 def test_a_dlp_alert_is_never_muted_by_the_triage_button(api, monkeypatch):
+    monkeypatch.setattr(api, "DLP_CASES_ENABLED", True)
     sent = []
     monkeypatch.setattr(api.urllib.request, "urlopen", lambda *a, **k: sent.append(a) or (_ for _ in ()).throw(OSError("no network in tests")))
     for tag, sub in (("DLP - Upload to a personal cloud storage service", ""), ("", "dlp - transfer"), ("DLP-009", ""), ("dlp_upload", "")):
@@ -49,11 +50,21 @@ def test_a_dlp_alert_is_never_muted_by_the_triage_button(api, monkeypatch):
     api.triage_fp_add("user=carol.test", "", "alice", "Impossible travel")
     assert len(sent) == 1                                                  # a normal alert still reaches the triage service
 def test_the_mute_route_refuses_a_dlp_alert_with_a_readable_message(api, monkeypatch):
+    monkeypatch.setattr(api, "DLP_CASES_ENABLED", True)
     monkeypatch.setattr(api, "SOC_DEFAULT_ROLE", "analyste")
     with serve(api.H) as base:
         code, body = call(api, base, "/m/api/fp", method="POST", body={"entity": "user=carol.test", "tag": "DLP - Transfer to an AI service", "title_sub": ""})
     assert code == 200 and body["ok"] is False and body["code"] == "dlp_use_qualification" and "page DLP" in body["message"]
-def test_the_console_does_not_offer_the_mute_for_a_dlp_alert():
+def test_without_the_qualification_setting_a_dlp_alert_can_still_be_muted(api, monkeypatch):
+    """Review 24/12/2026: with the qualification switched off, refusing the mute left no way at all to silence a noisy DLP alert."""
+    monkeypatch.setattr(api, "DLP_CASES_ENABLED", False)
+    sent = []
+    monkeypatch.setattr(api.urllib.request, "urlopen", lambda *a, **k: sent.append(a) or (_ for _ in ()).throw(OSError("no network in tests")))
+    out = api.triage_fp_add("user=carol.test", "", "alice", "DLP - Upload to a personal cloud storage service")
+    assert out.get("code") != "dlp_use_qualification" and len(sent) == 1
+def test_the_console_leaves_the_dlp_refusal_to_the_server_and_shows_its_message():
     js = (ROOT / "mobile" / "soc" / "app.js").read_text(encoding="utf-8")
     start = js.index("function markFP(i)")
-    assert "dlp" in js[start:start + 900].lower() and "page DLP" in js[start:start + 900]
+    body = js[start:start + 900]
+    assert "page DLP (motif obligatoire) au lieu" not in body          # no local refusal: it would apply even when the setting is off
+    assert "serveur" in body

@@ -468,7 +468,7 @@ async function loadAll(opts){
   const all=[
     // 21/12/2026 : indicateurs en objets distincts (/overview-stats) ; courbe, tactiques et top suivent la portée choisie
     ["/overview-stats","",k=>renderKpis(k),"#kpis"],["/timeseries","?scope="+sc,inScope(ts=>renderTs(ts))],["/by-tactic","?scope="+sc,inScope(tac=>renderTac(tac))],
-    ["/top-detections","?scope="+sc,inScope(det=>renderDet(det))],["/top-sources","",src=>renderSrc(src)],["/case-groups","",inc=>renderCases(inc)],
+    ["/top-detections","?scope="+sc,inScope(det=>renderDet(det))],["/top-sources","",src=>renderSrc(src)],["/case-groups","",inc=>{if(typeof renderCases==="function")renderCases(inc);}],
     ["/attack-matrix","",mtx=>renderMatrix(mtx.matrix)],["/health","",h=>{window.SOC_HEALTH={d:h,at:Date.now()};renderHealth(h);},"health"],["/risk","",r=>renderRisk(r),"risk"]];
   const parts=all.filter(x=>wantRead(x[0],opts)).map(x=>[x[0]+x[1],x[2],x[3],x[0]]);
   const tail=[["/leaks2",l=>renderLeaks(l)],["/kpi-trend",t=>{KTREND_FROM=t.data_from||null;renderKpiTrend(t.trend);}],
@@ -1824,8 +1824,7 @@ function detMore(){loadDetections(true);}
 function detKey(ev,i){if(ev&&ev.target&&ev.target.closest&&ev.target.closest(".dgbtn"))return;   /* le bouton « faux positif » garde ses propres touches */
   if(ev&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();openDet(i);}}
 function markFP(i){var EN=LANG==="en";var x=DETV[i];if(!x||!x.entity){toastInfo(EN?"No entity to mute.":"Pas d'entité.");return;}
-  /* 24/12/2026 : une alerte DLP se qualifie dans la page DLP (motif obligatoire, journal) ; la sourdine éteindrait aussi les alertes suivantes de la personne. */
-  if(/(^|[^a-z0-9])dlp([^a-z0-9]|$)/i.test((x.tag||"")+" "+(x.title||""))){toastInfo(EN?"DLP alert: qualify the signal in the DLP page (a reason is required) instead of muting it.":"Alerte DLP : qualifiez le signal dans la page DLP (motif obligatoire) au lieu de la mettre en sourdine.");return;}
+  /* 24/12/2026 : une alerte DLP n'est refusée que par le serveur, et seulement si la qualification DLP est activée (message du serveur affiché). */
   var who=((x.entity||"")+"").split("\\").pop();var det=nice(x.tag||"")||(EN?"this detection":"cette détection");
   const lead=EN?"Only this detection's mail is muted for 30 days. Critical and kill-chain alerts are never touched.":"Seul le mail de cette détection est mis en sourdine pendant 30 jours. Les alertes critiques et de chaîne d'attaque ne sont jamais touchées.";
   /* 21/12/2026 : même boîte de confirmation que les incidents et l'administration (socAsk) ; confirm() natif seulement si elle est absente. */

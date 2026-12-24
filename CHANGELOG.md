@@ -89,6 +89,7 @@ Seven work streams delivered together: platform, detections, dashboards, SOC con
 compatibility, and repository with documentation.
 
 ### Added
+- DLP mute refusal only when DLP qualification is switched on (DLP_CASES_ENABLED); the console no longer refuses locally. Qualification buttons spaced; first load tolerates a late incidents script.
 - Integration (24 December 2026): quality branches assembled, console cache tags raised, service worker soc-v34.
 - Zerologon marker: a machine-account change without a password change is no longer tagged.
 - oms-xdr narration: default model `qwen3:8b` with the reasoning mode off, bounded answer length, configurable `keep_alive`; `think` is only sent when the site sets it.
