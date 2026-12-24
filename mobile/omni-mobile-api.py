@@ -1486,10 +1486,24 @@ def get_case_detail(cid, days=None):
             "events": events, "events_total": total, "events_max": CASE_DETAIL_MAX_EVENTS, "history": history}
 # --- Boucle faux positifs : l'analyste marque une alerte FP -> le triage eteint le
 #     mail futur pour (entite [+ titre]). Scope + TTL cote service ; JAMAIS un CRITICAL.
+_FP_DLP_WORD = re.compile(r"(?<![a-z0-9])dlp(?![a-z0-9])", re.I)
+def fp_dlp_refusal(tag, title_sub):
+    """24/12/2026 : une alerte DLP ne se met pas en sourdine. La sourdine du triage éteint, 30 jours, les alertes suivantes de la
+    personne pour ce titre, sans motif et sans trace dans le journal DLP. Une alerte DLP se qualifie dans la page DLP
+    (motif obligatoire, journal chaîné). Renvoie la réponse de refus, ou None si l'alerte n'est pas une alerte DLP."""
+    if not (_FP_DLP_WORD.search(str(tag or "")) or _FP_DLP_WORD.search(str(title_sub or ""))):
+        return None
+    return {"ok": False, "code": "dlp_use_qualification",
+            "error": "Alerte DLP : elle ne se met pas en sourdine (cela éteindrait aussi les alertes suivantes de la personne, sans motif ni trace). "
+                     "Qualifiez le signal dans la page DLP : motif obligatoire, enregistré dans le journal.",
+            "message": "Alerte DLP : qualifiez le signal dans la page DLP (motif obligatoire) au lieu de la mettre en sourdine."}
 def triage_fp_add(entity, title_sub, by, tag=""):
     entity = (entity or "").strip()
     if not entity:
         return {"ok": False, "error": "entité requise"}
+    refused = fp_dlp_refusal(tag, title_sub)
+    if refused:
+        return refused
     tok = ""
     try:
         for line in open("/etc/omni-alert-triage.env"):
