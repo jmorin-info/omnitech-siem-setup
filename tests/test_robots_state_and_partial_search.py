@@ -92,11 +92,49 @@ def test_full_run_keeps_the_three_cursors_and_the_message_format(tmp_path, monke
         {"signins": "2026-12-01T09:00:00Z", "audits": "2026-12-01T09:00:00Z", "risks": "2026-12-01T09:00:00Z"}))
     ns["main"]()
     saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
-    assert saved == {"signins": "2026-12-01T10:00:00Z", "audits": "2026-12-01T11:00:00Z", "risks": "2026-12-01T12:00:00Z"}
+    assert {k: saved[k] for k in ("signins", "audits", "risks")} == {
+        "signins": "2026-12-01T10:00:00Z", "audits": "2026-12-01T11:00:00Z", "risks": "2026-12-01T12:00:00Z"}
+    assert saved["signins_ids"] == ["s1"] and saved["audits_ids"] == ["a1"] and saved["risks_ids"] == ["r1"]
     assert [m["_m365_type"] for m in sent] == ["signin", "audit", "risk"]
     assert sent[1]["_user"] == "admin" and sent[1]["_target"] == "grp"
     assert sent[2]["_src_ip"] == "192.0.2.7"
-    assert "createdDateTime%20gt%202026-12-01T09:00:00Z" in calls[0]
+    assert "createdDateTime%20ge%202026-12-01T09:00:00Z" in calls[0]
+def test_burst_of_the_same_second_cut_by_an_error_is_neither_lost_nor_sent_twice(tmp_path, monkeypatch):
+    # five failed sign-ins in the same second (password spraying); the GELF input refuses the third one.
+    # With a `gt` cursor the last three were lost for good; now the next pass sends exactly those three.
+    burst = [_signin(n, "2026-12-01T10:00:07Z") for n in range(1, 6)]
+    for item in burst:
+        item["status"] = {"errorCode": 50126}
+    burst[2]["userPrincipalName"] = "BOOM@example.test"
+    def graph(url, n):
+        assert " ge " in url.replace("%20", " ")
+        return {"value": [dict(i) for i in burst]} if "signIns" in url else {"value": []}
+    first = {"signins": "2026-12-01T09:00:00Z", "audits": "2026-12-01T09:00:00Z", "risks": "2026-12-01T09:00:00Z"}
+    ns, sent1, state_dir, _ = _m365(tmp_path, monkeypatch, graph, state=json.dumps(first))
+    with pytest.raises(urllib.error.HTTPError):
+        ns["main"]()
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert [m["_m365_id"] for m in sent1] == ["s1", "s2"]
+    assert saved["signins"] == "2026-12-01T10:00:07Z" and saved["signins_ids"] == ["s1", "s2"]
+    burst[2]["userPrincipalName"] = "user3@example.test"           # the input accepts it at the next pass
+    second = tmp_path / "second"; second.mkdir()
+    ns, sent2, state_dir, _ = _m365(second, monkeypatch, graph, state=json.dumps(saved))
+    ns["main"]()
+    assert [m["_m365_id"] for m in sent2] == ["s3", "s4", "s5"]
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["signins_ids"] == ["s1", "s2", "s3", "s4", "s5"]
+    third = tmp_path / "third"; third.mkdir()
+    ns, sent3, _, _ = _m365(third, monkeypatch, graph, state=json.dumps(saved))
+    ns["main"]()
+    assert sent3 == []                                              # nothing is sent a third time
+def test_cursor_moving_forward_forgets_the_ids_of_the_previous_second(tmp_path, monkeypatch):
+    def graph(url, n):
+        return {"value": [_signin(1, "2026-12-01T10:00:00Z"), _signin(2, "2026-12-01T10:00:01Z")]} if "signIns" in url else {"value": []}
+    ns, sent, state_dir, _ = _m365(tmp_path, monkeypatch, graph, state=json.dumps(
+        {"signins": "2026-12-01T09:00:00Z", "audits": "2026-12-01T09:00:00Z", "risks": "2026-12-01T09:00:00Z", "signins_ids": ["old", 7]}))
+    ns["main"]()
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert len(sent) == 2 and saved["signins"] == "2026-12-01T10:00:01Z" and saved["signins_ids"] == ["s2"]
 @pytest.mark.parametrize("state", ["not json", "[]", "7", '{"signins": 5, "audits": "2026-12-01T09:00:00Z"}', ""])
 def test_damaged_state_resets_only_what_is_damaged(tmp_path, monkeypatch, state):
     ns, _, _, _ = _m365(tmp_path, monkeypatch, lambda url, n: {"value": []}, state=state)

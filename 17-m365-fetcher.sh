@@ -153,20 +153,33 @@ def collecter(tok, st, cle, url, champ_date, construire):
     """Envoie une famille d'evenements, puis garde son curseur.
     24/12/2026 : le curseur est enregistre apres CHAQUE famille, et aussi quand une famille s'interrompt, jusqu'au
     dernier message reellement envoye (avant : ecrit une seule fois a la fin, donc une erreur dans la deuxieme
-    famille faisait renvoyer la premiere au passage suivant, et gonflait les compteurs de force brute)."""
-    cur = st[cle]; newest = cur; sent = 0
+    famille faisait renvoyer la premiere au passage suivant, et gonflait les compteurs de force brute).
+    24/12/2026 (relecture) : le filtre est `ge` et non `gt`, et l'etat garde les identifiants deja envoyes AU
+    curseur (cle + "_ids") : une rafale d'evenements de la meme seconde, coupee par une erreur, n'est ni perdue
+    (avec `gt`, les suivants de la seconde ne revenaient jamais) ni envoyee deux fois."""
+    cle_ids = cle + "_ids"
+    cur = st[cle]
+    deja = st.get(cle_ids)
+    deja = {i for i in deja if isinstance(i, str)} if isinstance(deja, list) else set()
+    newest = cur; ids_newest = set(deja); sent = 0
     try:
         for item in graph_pages(tok, url.replace("{cur}", cur)):
             ts = item.get(champ_date, cur)
+            ident = item.get("id")
+            if ts == cur and isinstance(ident, str) and ident in deja:
+                continue
             msg = construire(item, ts)
             gelf_send({k: v for k, v in msg.items() if v is not None}); sent += 1
-            newest = max(newest, ts)
+            if ts > newest:
+                newest = ts; ids_newest = set()
+            if ts == newest and isinstance(ident, str):
+                ids_newest.add(ident)
     except Exception as e:
         log(f"INTERROMPU: {cle} apres {sent} message(s) envoye(s), curseur conserve a {newest} ({type(e).__name__}: {e})")
         raise
     finally:
-        if newest != st[cle]:
-            st[cle] = newest; save_state(st)
+        if newest != st[cle] or sorted(ids_newest) != st.get(cle_ids, []):
+            st[cle] = newest; st[cle_ids] = sorted(ids_newest); save_state(st)
     return sent
 
 def signin(s, ts):
@@ -220,11 +233,11 @@ def risk(r, ts):
 def main():
     st = load_state(); tok = token(); sent = 0
     # 1. signIns ; 2. directoryAudits ; 3. riskDetections (403 toleree : licence absente)
-    sent += collecter(tok, st, "signins", f"{GRAPH}/auditLogs/signIns?$filter=createdDateTime gt {{cur}}&$orderby=createdDateTime asc&$top=200",
+    sent += collecter(tok, st, "signins", f"{GRAPH}/auditLogs/signIns?$filter=createdDateTime ge {{cur}}&$orderby=createdDateTime asc&$top=200",
                       "createdDateTime", signin)
-    sent += collecter(tok, st, "audits", f"{GRAPH}/auditLogs/directoryAudits?$filter=activityDateTime gt {{cur}}&$orderby=activityDateTime asc&$top=200",
+    sent += collecter(tok, st, "audits", f"{GRAPH}/auditLogs/directoryAudits?$filter=activityDateTime ge {{cur}}&$orderby=activityDateTime asc&$top=200",
                       "activityDateTime", audit)
-    sent += collecter(tok, st, "risks", f"{GRAPH}/identityProtection/riskDetections?$filter=detectedDateTime gt {{cur}}&$orderby=detectedDateTime asc&$top=200",
+    sent += collecter(tok, st, "risks", f"{GRAPH}/identityProtection/riskDetections?$filter=detectedDateTime ge {{cur}}&$orderby=detectedDateTime asc&$top=200",
                       "detectedDateTime", risk)
     save_state(st)
     log(f"OK - {sent} message(s) envoye(s) (curseurs: {st})")
