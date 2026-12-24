@@ -2155,6 +2155,56 @@ def get_entity_timeline(name, days=14, limit=60, kind="user"):
     return {"items": out, "linked": [_rd(u) for u in linked] if len(linked) > 1 else []}
 
 
+# --- 24/12/2026 : export d'un dossier d'entité en Markdown (inactif par défaut) --------------------------------------
+# SOC_DOSSIER_EXPORT=1 : GET /m/api/entity-dossier?u=<entité>&kind=user|host|ip&days=1..90&lang=fr|en. Même données que la page entité
+# (aucun droit nouveau, rôle lecteur compris), assemblées en un fichier à joindre à un ticket ou à un compte rendu. Chaque export est
+# écrit dans le journal d'audit (qui, quand, quelle entité). Instantané en lecture seule : ce n'est pas une conclusion.
+SOC_DOSSIER_EXPORT = str(_setting("SOC_DOSSIER_EXPORT", "")).strip().lower() in ("1", "true", "yes", "on")
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]<>#|!~])")
+def _md(value, limit=200):
+    """Texte venu des journaux (nom de compte, message) rendu inoffensif dans un fichier Markdown : espaces réduits, longueur bornée,
+    caractères de mise en forme neutralisés (pas de lien, de balise ni de tableau forgés par celui qui a écrit le journal)."""
+    text = " ".join(str(value if value is not None else "").split())
+    if len(text) > limit:
+        text = text[:limit - 1] + "…"
+    return _MD_SPECIAL.sub(r"\\\1", text)
+def entity_dossier_markdown(name, kind, days, who, lang="fr", now=None):
+    fr = lang != "en"
+    def L(a, b):
+        return a if fr else b
+    ent, inv, tl = get_entity(name, 20, 0, kind), get_investigation(name, days, kind), get_entity_timeline(name, days, 60, kind)
+    risk = ent.get("risk") or {}
+    sc = ent.get("scores") or {}
+    stamp = (now or datetime.datetime.now().astimezone()).isoformat(timespec="seconds")
+    title, caveat = L("Dossier de l'entité", "Entity dossier"), L("Échantillon borné et trié par date : il n'établit pas un enchaînement d'attaque.", "Bounded sample sorted by time: it does not establish an attack sequence.")
+    out = [f"# {title} : {_md(ent.get('name') or name, 120)}", "",
+           f"- {L('Type', 'Kind')} : {_md(kind)} · {L('période', 'period')} : {int(days)} {L('jours', 'days')} · {L('généré le', 'generated')} {_md(stamp)} · {L('par', 'by')} {_md(who, 80)}",
+           f"- {L('Instantané en lecture seule du SIEM : ce document décrit des faits observés, pas une conclusion.', 'Read-only snapshot of the SIEM: it lists observed facts, not a conclusion.')}"]
+    if ent.get("linked"):
+        out.append(f"- {L('Comptes rattachés', 'Linked accounts')} : " + ", ".join(_md(u, 80) for u in ent["linked"]))
+    out += ["", f"## {L('Risque', 'Risk')}", "",
+            f"- {L('Score fusionné', 'Fused score')} : {_md(risk.get('score'))} ({_md(risk.get('label'))}) · {L('signal dominant', 'main signal')} : {_md(risk.get('main') or '-')}",
+            f"- ML : {_md((sc.get('ml') or {}).get('score'))} · UEBA : {_md((sc.get('ueba') or {}).get('score'))} · {L('sous surveillance', 'watched')} : {L('oui', 'yes') if ent.get('watched') else L('non', 'no')}",
+            "", f"## {L('Détections (7 derniers jours)', 'Detections (last 7 days)')} : {int(ent.get('total') or 0)}", ""]
+    if ent.get("techniques") or ent.get("tactics"):
+        out.append(f"- {L('Techniques', 'Techniques')} : " + ", ".join(f"{_md(t['k'], 40)} ({int(t['n'])})" for t in ent.get("techniques", [])))
+        out.append(f"- {L('Tactiques', 'Tactics')} : " + ", ".join(f"{_md(t['k'], 40)} ({int(t['n'])})" for t in ent.get("tactics", [])))
+        out.append("")
+    dets = inv.get("detections") or []
+    out += [f"| {L('Détection', 'Detection')} | {L('Occurrences', 'Occurrences')} | Source | {L('Dernière', 'Last')} |", "|---|---|---|---|"]
+    out += [f"| {_md(d.get('tag'), 80)} | {int(d.get('n') or 0)} | {_md(d.get('source'), 40)} | {_md(d.get('last'), 20)} |" for d in dets] or [f"| {L('aucune', 'none')} | | | |"]
+    out += ["", f"## {L('Dernières détections', 'Latest detections')} ({len(ent.get('events') or [])})", "",
+            f"| {L('Heure', 'Time')} | {L('Détection', 'Detection')} | {L('Technique', 'Technique')} | Message |", "|---|---|---|---|"]
+    out += [f"| {_md(e.get('ts'), 30)} | {_md(e.get('tag'), 80)} | {_md(e.get('tech'), 20)} | {_md(e.get('msg'), 160)} |" for e in ent.get("events") or []] or [f"| {L('aucune', 'none')} | | | |"]
+    items = tl.get("items") or []
+    out += ["", f"## {L('Chronologie observée', 'Observed timeline')} ({len(items)})", "",
+            f"*{caveat}*", "",
+            f"| {L('Heure', 'Time')} | {L('Nature', 'Kind')} | {L('Libellé', 'Label')} | {L('Adresse', 'Address')} | {L('Détail', 'Detail')} |", "|---|---|---|---|---|"]
+    out += [f"| {_md(i.get('ts'), 30)} | {_md(i.get('kind'), 20)}{'' if i.get('ok') is None else (' ✓' if i.get('ok') else ' ✗')} | {_md(i.get('label'), 80)} | {_md(i.get('ip'), 60)} | {_md(i.get('detail'), 160)} |" for i in items] or [f"| {L('aucun', 'none')} | | | | |"]
+    sources = inv.get("sources") or []
+    if sources:
+        out += ["", f"## {L('Sources vues', 'Sources seen')}", "", ", ".join(f"{_md(x.get('k'), 40)} ({int(x.get('n') or 0)})" for x in sources)]
+    return _walk_redact("\n".join(out) + "\n")
 def get_entities_browse(days=7):
     """Page Entités : top COMPTES et top MACHINES, classés par SCORE DE RISQUE FUSIONNÉ
     (ML + UEBA + sévérité détections) — point de départ priorisé. Efficient : 2 cartes de
@@ -7086,6 +7136,36 @@ class H(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 _days = 14
             return self._json(get_investigation(qs.get("u", [""])[0], _days, qs.get("kind", ["user"])[0]))
+        if p == "/m/api/entity-dossier" and SOC_DOSSIER_EXPORT:      # 24/12/2026 : export Markdown d'un dossier d'entité (inactif par défaut)
+            import urllib.parse as _up
+            qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            user = self._user()
+            name, kind, lang = qs.get("u", [""])[0].strip(), qs.get("kind", ["user"])[0], qs.get("lang", ["fr"])[0]
+            try:
+                days = max(1, min(90, int(qs.get("days", ["14"])[0])))
+            except (ValueError, TypeError):
+                days = 14
+            if not name or len(name) > 200 or any(ord(c) < 32 for c in name) or kind not in ("user", "host", "ip") or lang not in ("fr", "en"):
+                return self._json({"error": "bad_request", "message": "Paramètre invalide."}, 400)
+            if not _search_rate_ok(user):
+                return self._json({"error": "rate_limited", "message": "Trop d'exports en peu de temps : patientez une minute."}, 429)
+            text = entity_dossier_markdown(name, kind, days, user, lang)
+            try:
+                audit_append(user, "export", "entity_dossier", target=f"{kind}:{_RD_REV.get(name, name)}", result=f"{days} j, {len(text)} octets",
+                             ip=admin_client_ip(self))
+            except OSError:
+                return self._json({"error": "journal_unavailable", "message": "Export impossible : le journal d'audit ne répond pas."}, 503)
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "_", _RD_REV.get(name, name))[:60].strip("._") or "entite"
+            body = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="dossier-{slug}-{time.strftime("%Y%m%d")}.md"')
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if p == "/m/api/entity-timeline":
             import urllib.parse as _up
             qs = _up.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
