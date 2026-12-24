@@ -268,3 +268,61 @@ def test_ti_feeds_exits_0_when_every_source_answers_even_with_no_result(tmp_path
     assert _ti_run(tmp_path, monkeypatch, strict="1", urlhaus={"query_status": "no_results"},
                    threatfox={"query_status": "no_result", "data": []}) == 0
     assert "en panne" not in capsys.readouterr().out
+
+# ------------------------------------------------------------------ omni-integrity: missing or shortened register
+@pytest.fixture
+def integrity(tmp_path):
+    key = tmp_path / "integrity.key"
+    key.write_text("test-integrity-key\n", encoding="utf-8")
+    text = (SBIN / "omni-integrity").read_text(encoding="utf-8")
+    text = text.replace("/etc/graylog/omni-integrity.key", str(key))
+    text = text.replace("/var/lib/omni-integrity/chain.jsonl", str(tmp_path / "chain" / "chain.jsonl"))
+    script = tmp_path / "x-omni-integrity"
+    script.write_text(text, encoding="utf-8")
+    module = runpy.run_path(str(script), run_name="omni_integrity_second_pass")
+    events = []
+    module["gelf"].__globals__["gelf"] = lambda fields: events.append(dict(fields))
+    module["append_link"].__globals__["indices"] = lambda: [{"index": "omni-test_0", "uuid": "u", "docs": 10, "bytes": 100}]
+    return module, tmp_path / "chain" / "chain.jsonl", events
+
+
+def _integrity_states(events):
+    return [e["integrity_state"] for e in events if e.get("event_action") == "verification"]
+
+
+@pytest.mark.parametrize("damage", ["deleted", "emptied", "last-link-removed", "all-but-first-removed"])
+def test_register_deleted_or_shortened_is_a_compromised_chain(integrity, capsys, damage):
+    module, chain, events = integrity
+    for day in ("2026-12-22", "2026-12-23", "2026-12-24"):
+        module["append_link"](day + "T00:00:00+00:00")
+    assert module["verify"]() == 0                                         # intact: three links
+    lines = chain.read_text(encoding="utf-8").splitlines(keepends=True)
+    if damage == "deleted":
+        chain.unlink()
+    else:
+        chain.write_text("".join({"emptied": [], "last-link-removed": lines[:2], "all-but-first-removed": lines[:1]}[damage]), encoding="utf-8")
+    capsys.readouterr()
+    assert module["verify"]() == 2, "a register that was deleted or cut verified as OK"
+    assert _integrity_states(events) == ["ok", "compromis"]
+    out = capsys.readouterr().out
+    assert ("registre ABSENT" if damage in ("deleted", "emptied") else "registre RACCOURCI") in out and "maillon #3" in out
+
+
+def test_register_never_written_is_still_reported_ok_and_says_it_is_empty(integrity, capsys):
+    module, chain, events = integrity
+    assert module["verify"]() == 0 and _integrity_states(events) == ["ok"]   # fresh installation: unchanged
+    assert "chaine OK (0 maillons) - registre vide" in capsys.readouterr().out
+
+
+def test_register_without_witness_or_with_a_damaged_one_verifies_as_before(integrity, capsys):
+    module, chain, events = integrity
+    module["append_link"]("2026-12-23T00:00:00+00:00")
+    module["append_link"]("2026-12-24T00:00:00+00:00")
+    witness = chain.with_name(chain.name + ".head")
+    assert json.loads(witness.read_text(encoding="utf-8"))["seq"] == 2
+    witness.write_text("not json", encoding="utf-8")
+    assert module["verify"]() == 0                                         # an unreadable witness raises no false alarm
+    witness.unlink()                                                       # register written by the previous version
+    assert module["verify"]() == 0 and _integrity_states(events) == ["ok", "ok"]
+    module["append_link"]("2026-12-25T00:00:00+00:00")                      # the next link writes it again
+    assert json.loads(witness.read_text(encoding="utf-8"))["seq"] == 3
