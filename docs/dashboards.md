@@ -13,6 +13,7 @@
 - [Overview](#overview)
 - [How it works](#how-it-works)
 - [Reading paths](#reading-paths)
+- [Consolidated set](#consolidated-set)
 - [Catalog reference](#catalog-reference)
 - [Configuration](#configuration)
 - [Colors](#colors)
@@ -35,12 +36,13 @@ by treating dashboards as code:
   site enables. It never widens a widget to every stream to "make it work".
 - **One control** (`soc-check`) runs the published view tab by tab, as the web interface does, and reports errors, empty widgets and slow tabs.
 
-The catalog ships two dashboards, both titled `OMNI - SOC`:
+The catalog ships two historic dashboards, both titled `OMNI - SOC`, and a consolidated set of seven optional ones (see [Consolidated set](#consolidated-set)):
 
 | Key | Published | For |
 |---|---|---|
 | `soc` | By default | Small and mid-size sites: 16 tabs, each kept only when its sources are enabled. |
 | `soc-complet` | Only when the site binds it (`opt_in`) | Sites with many sources: 31 tabs, including tabs dedicated to specific integrations. Three tabs are shared with `soc` through `include`. |
+| `v2-*` | Only when the site lists them in `site.publish_dashboards` (`opt_in`) | The consolidated set: one dashboard per subject, every tab of `soc-complet` kept once. |
 
 Integration modules (for example WatchGuard or Bitdefender) publish their own views from `integrations/<module>/manifest.json` with the
 `dashboards` command. They follow the same rules (plan first, backup, visible copy, restore by ID).
@@ -117,6 +119,40 @@ the number means and where to dig: another tab, a console page such as `/soc/#p=
 > [!TIP]
 > Graylog tab titles have no description field. The dashboard description (shown in the view list) carries the reading guide.
 
+## Consolidated set
+Several dashboards had grown around the same data: the same count of failed sign-ins, of silent hosts or of blocked addresses sat in three or four of them, each with its own window. The consolidated set answers each question in one place. Seven opt-in catalog dashboards replace them; every tab of `soc-complet` appears once, merged or moved, never dropped.
+| Key | Title | Subject |
+|---|---|---|
+| `v2-ensemble` | `OMNI · Vue d'ensemble` | Executive figures, what to handle now, investigation, hunting, noise of the alerts |
+| `v2-identites` | `OMNI · Identités` | Active Directory, privileged accounts, Microsoft 365, unified identities, account life cycle |
+| `v2-reseau` | `OMNI · Réseau et accès distant` | Firewall, VPN and exposure, per-site view, flows, switches, WAF, FortiClient EMS |
+| `v2-postes` | `OMNI · Postes et serveurs` | Endpoint activity, hunting, start-up and crashes, memory, workstation network |
+| `v2-dlp` | `OMNI · DLP` | Data-leak detection (observation only): signals, people and files, flows, AI assistant |
+| `v2-collecte` | `OMNI · Santé de la collecte` | Collection coverage, silent hosts, robots, inputs and senders, SIEM health |
+| `v2-infra` | `OMNI · Infrastructure et cloud` | Vulnerabilities, backups, certificates, vSphere, Linux servers, antivirus and NPS |
+Rules the set follows, all checked by `tests/test_dashboards_consolidated.py`:
+- the first tab of each dashboard is a `Direction ·` tab with the few figures that matter, and those figures are removed from the detail tabs;
+- a widget appears once in the set (same type, field, query, window and sources); the few figures that existed in several places were kept where they are read first;
+- a dashboard has at most nine tabs and twenty widgets per tab;
+- every tab says how to filter it: typing `user:<account>` or `host:<machine>` in the search bar of a tab filters all its widgets, and a click on a table value opens the Graylog action menu;
+- a count that is normally zero carries `may_be_empty` with the reason, so `soc-check` reports `expected-empty` instead of a failure.
+The widgets that had no definition in the repository (workstation performance and network stability, analytics, triage, multi-site, DLP) are now catalog widgets: they pass the same offline contract, and their fields are declared.
+### Activate the set
+Nothing changes in Graylog until the site opts in. Both historic dashboards stay available the whole time: an old view is never deleted, only renamed `<title> (ancien)` once its replacement exists.
+1. Preview. Add to `site` in `/etc/omni-siem/integrations.json`, then run the plan (GET requests only):
+   ```json
+   {"site": {"publish_dashboards": ["v2-ensemble", "v2-identites", "v2-reseau", "v2-postes", "v2-dlp", "v2-collecte"],
+             "retired_dashboards": []}}
+   ```
+   ```bash
+   python3 tools/omni-integrations.py soc-dashboards --api <GRAYLOG_API_URL> --ca <CA_FILE> --username admin --token-env GRAYLOG_ADMIN_PASS
+   ```
+   The plan lists the dashboards to create and `renames`: each old view that a published dashboard `replaces`, with its new title.
+2. Publish with a new backup directory, then check tab by tab (`soc-check`) as in [Operating it](#operating-it).
+3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. Without it, `soc` keeps being published under its own title.
+4. Roll back with `restore-dashboards socle --backup-dir <dir> --apply`: renamed views get their title back and the created dashboards are deleted.
+> [!WARNING]
+> The older generators (`82-graylog-analytics-dashboard.sh`, `84-dashboards-triage-site.sh`, `tools/dashboards/creer-dashboards-*.py` and the module `dashboards` command of the DLP module) create a view under the old title. Do not run them after the activation: they would bring the old title back next to the renamed one.
 ## Catalog reference
 
 ### Dashboard keys
@@ -125,7 +161,8 @@ the number means and where to dig: another tab, a console page such as `/soc/#p=
 |---|---|---|
 | `key` | Yes | Stable identifier, used by `site.dashboards` bindings. |
 | `title` | Yes | View title in Graylog. |
-| `opt_in` | No | `true`: published only when the site binds the key. |
+| `opt_in` | No | `true`: published only when the site binds the key (`site.dashboards`) or lists it in `site.publish_dashboards`. |
+| `replaces` | No | Titles of views that this dashboard supersedes; they are renamed `<title> (ancien)` when it is published. |
 | `summary`, `description` | No | Short summary for listings; reading guide shown with the view. |
 | `pages` | Yes | Ordered tabs. |
 
@@ -168,6 +205,8 @@ Dashboards read the site section of `/etc/omni-siem/integrations.json`.
 |---|---|---|
 | `site.sources` | absent | Sources the site collects (`windows_security`, `sysmon`, `fortigate`, `m365`, …, see `integrations/sources.json`). |
 | `site.features` | absent | SOC features deployed on the site (`detections`, `threat_intel`, `xdr`, `ueba`, `kev`, …). |
+| `site.publish_dashboards` | `[]` | Keys of optional (`opt_in`) dashboards to create without binding an existing view; a view of the same title is replaced in place. |
+| `site.retired_dashboards` | `[]` | Keys of catalog dashboards the site no longer publishes; their view is kept and renamed `<title> (ancien)`. Cannot be bound or published. |
 | `site.dashboards` | `{}` | Binding of a catalog key to an existing view ID, for example `{"soc-complet": "<VIEW_ID>"}`; the view is then replaced in place. |
 | `integrations.<module>` | absent | Enabling a module also enables its source for the socle (for example a firewall module enables its firewall widgets). |
 

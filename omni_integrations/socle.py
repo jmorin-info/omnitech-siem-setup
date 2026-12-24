@@ -217,7 +217,8 @@ def load_site_profile(path, capabilities=None):
     every = set(capabilities["sources"]) | set(capabilities["features"])
     if site is None:
         return {"legacy": True, "enabled": every, "sources": sorted(capabilities["sources"]),
-                "features": sorted(capabilities["features"]), "dashboards": {}, "inputs": {}, "location": None}
+                "features": sorted(capabilities["features"]), "dashboards": {}, "inputs": {}, "location": None,
+                "publish": [], "retired": []}
     if not isinstance(site, dict):
         raise ValueError("site must be an object")
     sources, features = site.get("sources", []), site.get("features", [])
@@ -228,6 +229,13 @@ def load_site_profile(path, capabilities=None):
     bindings = site.get("dashboards", {})
     if not isinstance(bindings, dict) or any(not OBJECT_ID.fullmatch(str(v)) for v in bindings.values()):
         raise ValueError("site.dashboards must map socle keys to Graylog view IDs")
+    # 24/12/2026 (demande jmorin) : publier un tableau optionnel sans lier de vue existante, et mettre de côté les anciens.
+    lists = {name: site.get(name, []) for name in ("publish_dashboards", "retired_dashboards")}
+    for name, value in lists.items():
+        if not isinstance(value, list) or any(not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", key) for key in value):
+            raise ValueError("site.%s must list socle dashboard keys" % name)
+    if set(lists["retired_dashboards"]) & (set(lists["publish_dashboards"]) | set(bindings)):
+        raise ValueError("site.retired_dashboards cannot list a dashboard that the site publishes or binds")
     inputs = site.get("inputs", {})
     if not isinstance(inputs, dict) or any(not OBJECT_ID.fullmatch(str(k)) or not isinstance(v, str) or len(v) > 80
                                            for k, v in inputs.items()):
@@ -247,7 +255,7 @@ def load_site_profile(path, capabilities=None):
             enabled.add(key)
     return {"legacy": False, "enabled": enabled, "sources": sorted(enabled & set(capabilities["sources"])),
             "features": sorted(enabled & set(capabilities["features"])), "dashboards": bindings, "inputs": inputs,
-            "location": location}
+            "location": location, "publish": list(lists["publish_dashboards"]), "retired": list(lists["retired_dashboards"])}
 
 
 def select_pages(spec, enabled):
@@ -413,21 +421,25 @@ def _streams_by_title(client):
 
 
 def plan_socle(client, profile):
-    """GET only: socle dashboards to create, or to replace in place when the site binds a view."""
+    """GET only: socle dashboards to create, to replace in place when the site binds a view, and views to set aside."""
     capabilities, socle = load_capabilities(), load_socle()
     response = client.call("GET", "/views?per_page=1000")
     views = {item["id"]: item for item in response.get("views", response.get("elements", []))}
-    unknown = set(profile["dashboards"]) - {spec["key"] for spec in socle["dashboards"]}
+    specs = {spec["key"]: spec for spec in socle["dashboards"]}
+    unknown = (set(profile["dashboards"]) | set(profile.get("publish", [])) | set(profile.get("retired", []))) - set(specs)
     if unknown:
         raise ValueError("Unknown socle dashboard keys in site configuration: " + ", ".join(sorted(unknown)))
     stream_ids = _streams_by_title(client)
     items = []
+    publish, retired = set(profile.get("publish", [])), set(profile.get("retired", []))
     bound_titles = {spec["title"] for spec in socle["dashboards"] if spec["key"] in profile["dashboards"]}
     for spec in socle["dashboards"]:
         target = profile["dashboards"].get(spec["key"])
-        # Dashboard optionnel : publié seulement s'il est lié par le site ; un autre dashboard de même
-        # titre déjà lié (variante choisie par le site) n'est jamais publié en double.
-        if not target and (spec.get("opt_in") or spec["title"] in bound_titles):
+        if spec["key"] in retired:
+            continue
+        # Dashboard optionnel : publié seulement s'il est lié ou demandé par le site (site.publish_dashboards) ;
+        # un autre dashboard de même titre déjà lié (variante choisie par le site) n'est jamais publié en double.
+        if not target and ((spec.get("opt_in") and spec["key"] not in publish) or spec["title"] in bound_titles):
             continue
         if target and target not in views:
             raise ValueError("View bound in the site configuration not found: " + target)
@@ -448,9 +460,26 @@ def plan_socle(client, profile):
                       "widgets": len(built["widgets"]), "omitted": len(dropped),
                       "vanishing": [" / ".join(map(str, v)) for v in vanishing]})
     return {"catalog": "socle", "revision": socle["revision"], "legacy_site": profile["legacy"],
-            "sources": profile["sources"], "features": profile["features"], "dashboards": items}
-
-
+            "sources": profile["sources"], "features": profile["features"], "dashboards": items,
+            "renames": _plan_renames(views, specs, items, retired)}
+def _plan_renames(views, specs, items, retired):
+    """Views kept visible under « <title> (ancien) » : retired socle dashboards and the old views a published one replaces."""
+    published = {item["view_id"] for item in items if item["view_id"]}
+    titles = {view.get("title") for view in views.values()}
+    wanted = [(specs[key]["title"], "retired: " + key) for key in sorted(retired)]
+    wanted += [(old, "replaced by " + item["key"]) for item in items for old in specs[item["key"]].get("replaces", [])]
+    renames, seen = [], set()
+    for title, reason in wanted:
+        same = [view_id for view_id, view in views.items() if view.get("title") == title and view.get("type") == "DASHBOARD"]
+        if len(same) > 1:
+            raise ValueError("Several views are titled " + title)
+        if not same or same[0] in published or same[0] in seen:
+            continue
+        seen.add(same[0])
+        new_title = title + " (ancien)"
+        renames.append({"view_id": same[0], "title": title, "new_title": new_title, "reason": reason,
+                        "action": "exists" if new_title in titles else "rename"})
+    return renames
 def deploy_socle(client, profile, *, apply=False, backup_dir=None, keep_copy=False):
     plan = plan_socle(client, profile)
     if not apply:
@@ -497,6 +526,20 @@ def deploy_socle(client, profile, *, apply=False, backup_dir=None, keep_copy=Fal
         else:
             created = client.call("POST", "/views", {"entity": view})
             state["items"].append({"key": item["key"], "view_id": created["id"], "action": "created", "search_id": search_id})
+        save()
+    # The old views are renamed last, once their replacement exists; each one is saved first (restore-dashboards puts it back).
+    for rename in plan["renames"]:
+        if rename["action"] != "rename":
+            continue
+        original = client.call("GET", "/views/" + rename["view_id"])
+        search = client.call("GET", "/views/search/" + original["search_id"])
+        (backup / ("view-" + rename["view_id"] + ".json")).write_text(
+            json.dumps({"view": original, "search": search}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        entity = {key: value for key, value in original.items() if key != "favorite"}
+        client.call("PUT", "/views/" + rename["view_id"], {"entity": dict(entity, title=rename["new_title"])})
+        state["items"].append({"key": rename["reason"], "view_id": rename["view_id"], "action": "updated",
+                               "search_id": original["search_id"], "backup": "view-" + rename["view_id"] + ".json",
+                               "renamed_to": rename["new_title"]})
         save()
     return state
 
