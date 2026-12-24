@@ -6435,7 +6435,14 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
     if state != "ready":
         return _dlp_empty(state)
     rows, total = _dlp_scan_signals(days)
-    cases = _dlp_cases_or_error() if DLP_CASES_ENABLED else None
+    cases, cases_error = None, False
+    if DLP_CASES_ENABLED:
+        try:
+            cases = dlp_cases_read()
+        except OSError:
+            # 24/12/2026 : registre des qualifications hors d'atteinte (droits, disque). Avant : 503 sur toute la page DLP.
+            # Les signaux restent consultables, sans champ case_* ni filtre d'état, avec un indicateur d'erreur.
+            cases_error = True
     if cases is not None:        # 24/12/2026 : état de qualification de chaque signal (registre dlp-cases.json)
         for r in rows:
             c = cases.get(str(r.get("dlp_correlation_id") or ""))
@@ -6482,6 +6489,8 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
         pool = [r for r in rows if keep(r, True, True)]
         out["case_counts"] = {k: sum(1 for r in pool if r["case_status"] == k) for k in ("new", "in_progress", "reopened", "closed")}
         out["case_register_reset"] = dlp_cases_register_reset()
+    if cases_error:
+        out["case_register_error"] = True
     return out
 def _dlp_threshold_observed(unit, src):
     if unit in ("files", "links", "shares", "operations", "chains", "members", "launches"):
@@ -6561,8 +6570,11 @@ def get_dlp_signal(event_id):
            "members": {"how": how, "total": total, "returned": len(members), "events": members}, "context": ctx}
     if DLP_CASES_ENABLED:        # 24/12/2026 : dossier de qualification de l'enchaînement
         cid = str(src.get("dlp_correlation_id") or "")
-        out["case"] = dict(dlp_case_view(_dlp_cases_or_error().get(cid), src), enabled=True, id=cid, verdicts=list(DLP_CASE_VERDICTS),
-                           register_reset=dlp_cases_register_reset())
+        try:
+            out["case"] = dict(dlp_case_view(dlp_cases_read().get(cid), src), enabled=True, id=cid, verdicts=list(DLP_CASE_VERDICTS),
+                               register_reset=dlp_cases_register_reset())
+        except OSError:              # registre hors d'atteinte : la fiche reste lisible, sans la section de qualification
+            out["case_register_error"] = True
     return out
 def get_dlp_people(days, sort="priority", page=1, size=25):
     """Classement par personne (identité résolue) ; adresses, postes et comptes d'application sont rangés à part."""
@@ -6681,12 +6693,14 @@ def dlp_named_view(name, q1, days):
         who = q1("who", "")[:128]
         if any(ord(c) < 32 for c in who):
             raise DlpError(400, "bad_request", "Paramètre invalide.")
-        case = q1("case", "")
+        # 24/12/2026 : le paramètre case n'existe que si la qualification est activée ; sinon il est ignoré comme tout paramètre
+        # inconnu (avant : une valeur hors liste répondait 400 même sans la fonction, ce qui révélait sa présence dans le code).
+        case = q1("case", "") if DLP_CASES_ENABLED else ""
         if case not in _DLP_CASE_FILTERS:
             raise DlpError(400, "bad_request", "Paramètre invalide.")
-        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who, case if DLP_CASES_ENABLED else "")
+        data = get_dlp_signals(days, priority, rule, min_class, q1("attributed", ""), page, size, who, case)
         target = f"{days}j priorité={priority} règle={rule or '-'} sensibilité>={min_class or '-'} personne={who or '-'} page={data.get('page', 1)}"
-        if case and DLP_CASES_ENABLED:
+        if case:
             target += f" dossier={case}"
     elif name == "signal":
         ident = q1("id", "")
@@ -6828,7 +6842,9 @@ def _dlp_case_apply(c, act, value, who, motif, now, sig):
         c["status"] = value
     elif act == "verdict":
         c["verdict"] = value
-        if c.get("status") == "closed":
+        if c.get("status") == "closed" and value == "undetermined":
+            c["status"] = "in_progress"          # 24/12/2026 : « à suivre » ne ferme pas ; posé sur un dossier clos, il le remet en cours
+        elif c.get("status") == "closed":
             c["closed_at"] = snapshot            # jugé de nouveau : la comparaison repart de la version vue maintenant
         elif c.get("status", "new") == "new":
             c["status"] = "in_progress"
