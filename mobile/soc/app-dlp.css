@@ -69,6 +69,9 @@
 #p-dlp .dlp-signals .dlp-c-file { min-width: 10ch; max-width: 26ch; }
 #p-dlp .dlp-signals .dlp-c-dest { min-width: 14ch; overflow-wrap: anywhere; }
 #p-dlp .dlp-signals .dlp-c-conf { white-space: normal; text-align: left; min-width: 9ch; }
+/* 24/12/2026 : colonne « Dossier » de la liste des signaux, deux affichages (présente seulement quand le site a activé la qualification) */
+#p-dlp .dlp-case-cell { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+#p-dlp .dlp-c-case { min-width: 10ch; }
 /* relecture du 21/12/2026 : onglets et période sur une ligne, repères par jour, pied de page d'heure */
 #p-dlp .dlp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-3); }
 #p-dlp .dlp-bar .dlp-tabs { margin: 0; flex: 0 1 auto; }
@@ -181,3 +184,5 @@ html:not([data-ui="classic"]) #p-dlp .dlp-form--row .ui-btn { justify-self: star
 /* intégration (22/12/2026) : « pas de période de comparaison » peut passer à la ligne dans une colonne étroite */
 html:not([data-ui="classic"]) .dlp-trend--none { white-space: normal; font-weight: var(--fw-regular); }
 html:not([data-ui="classic"]) .dlp-stat .dlp-trendslot:has(.dlp-trend--none) { display: block; }
+/* 24/12/2026 : colonne « Dossier » de la liste épurée (les règles communes aux deux affichages sont plus haut, avec la liste des signaux) */
+html:not([data-ui="classic"]) .dlp-lines-table .dlp-c-case { width: 1%; }

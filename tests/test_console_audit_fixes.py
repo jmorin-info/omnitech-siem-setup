@@ -111,7 +111,9 @@ def test_palette_detection_search_waits_for_a_typing_pause():
               'console.log(JSON.stringify({shown,before,calls,delays:waiting.map(x=>x.ms)}));')
     result = execute(script)
     assert result["shown"][-1] == "base:demo", "the palette itself is still drawn at every key"
-    assert result["before"] == 0 and result["calls"] == ["demo"] and result["delays"] == [250]
+    # 24 December 2026: an entry shorter than two characters (here "d", and the empty entry of a reopened palette) clears the
+    # detection box at once; it sends nothing (palDetSearch returns before any request under two characters).
+    assert result["before"] == 1 and result["calls"] == ["d", "demo"] and result["delays"] == [250]
 
 
 @needs_node

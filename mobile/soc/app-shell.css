@@ -184,3 +184,9 @@ header .upd, #updPill { flex: none; white-space: nowrap; min-width: max-content;
 .ov-stat { position: relative; }
 .ov-stat .ui-tip { position: static; }
 .ov-stat .ui-tip::after { left: 0; right: 0; transform: none; width: auto; max-width: none; bottom: calc(100% + 4px); }
+/* 24/12/2026 : deux cibles faisaient moins de 24 px de haut (fil d'Ariane de l'en-tête : 20 px ; puces d'entité de la liste des incidents : 21 px).
+   La zone cliquable est portée à 24 px par un pseudo-élément, sans changer la taille du texte ni la mise en page. Mesuré au navigateur :
+   effectif pour le fil d'Ariane (deux affichages) et pour les puces en affichage classique ; en affichage épuré la ligne d'incident coupe
+   ce qui dépasse, la puce y reste à 21 px (l'agrandir changerait la hauteur des lignes). */
+.pro-crumb, .echip { position: relative; }
+.pro-crumb::after, .echip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 24px; transform: translateY(-50%); }

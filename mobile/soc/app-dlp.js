@@ -20,7 +20,7 @@
      inv.last : consultation affichée (type, sujet, motif) ; le motif n'est jamais prérempli, il ne sert qu'aux pages et filtres du même résultat. */
   var S = { view: "overview", days: 7, status: null, statusAt: 0, seq: 0, redraw: null, layers: [],
     inv: { kind: "account", subject: "", tab: "all", result: null, last: null, seq: 0, timer: 0, cat: "", cls: "", offset: 0, days: 90 },
-    nv: { signals: { days: 7, priority: "all", rule: "", min_class: "", attributed: "", page: 1 },
+    nv: { signals: { days: 7, priority: "all", rule: "", min_class: "", attributed: "", page: 1, "case": "" },
       people: { days: 7, sort: "priority", page: 1 }, files: { days: 7, min_class: "", sort: "class", page: 1, noise: "" } },
     nres: {} };
   function T(fr, en) { return document.documentElement.lang === "en" ? en : fr; }
@@ -1186,6 +1186,14 @@
     wrap.appendChild(lab); wrap.appendChild(sel);
     return wrap;
   }
+  /* 24/12/2026 (vague 2) : qualification dans la liste des signaux (fonctions dans app-dlp-cases.js). Rien ne s'affiche tant que la réponse du
+     serveur ne porte pas « case_counts », c'est-à-dire tant que le site n'a pas activé la qualification : ni colonne, ni filtre, ni bandeau. */
+  function casesOn(res) { return !!(window.dlpCases && typeof window.dlpCases.listOn === "function" && window.dlpCases.listOn(res)); }
+  function caseFilter(res, pick) {
+    var w = segment(T("Dossier", "Case"), window.dlpCases.filterOptions(res), S.nv.signals["case"] || "", pick);
+    w.id = "dlpCaseFilter"; S.casePick = pick;
+    return w;
+  }
   var CLASS_OPTIONS = function () { return [["", T("Toutes", "All")], ["INTERNE", T("Interne et plus", "Internal and up")], ["CONFIDENTIEL", T("Confidentiel et plus", "Confidential and up")], ["STRICTEMENT_CONFIDENTIEL", T("Strictement confidentiel", "Strictly confidential")]]; };
   /* épuré : période et priorité sur la ligne ; les filtres secondaires derrière « Filtres » (ouvert quand l'un d'eux est actif) */
   function resetNamed(view, again) { renderNamedResult(clearBody(), view); if (again !== false) refreshNamed(view); }
@@ -1200,6 +1208,7 @@
       bar.appendChild(segment(T("Priorité", "Priority"), [["all", T("Toutes", "All")], ["a_regarder", T("À regarder", "Worth a look") + " (" + num(cn.a_regarder || 0) + ")"],
         ["normale", T("Normale", "Normal") + " (" + num(cn.normale || 0) + ")"], ["information", T("Information", "Information") + " (" + num(cn.information || 0) + ")"]], f.priority,
         function (v) { f.priority = v; f.page = 1; resetNamed(view); }));
+      if (casesOn(res)) bar.appendChild(caseFilter(res, function (v) { f["case"] = v; f.page = 1; resetNamed(view); }));
       active = (f.rule ? 1 : 0) + (f.min_class ? 1 : 0) + (f.attributed ? 1 : 0);
       extra = fold(T("Filtres", "Filters"), active ? plural(active, T("actif", "active"), T("actifs", "active")) : "", active > 0, function (h) {
         var row = el("div", "dlp-toolbar");
@@ -1237,6 +1246,7 @@
       bar.appendChild(segment(T("Priorité", "Priority"), [["all", T("Toutes", "All")], ["a_regarder", T("À regarder", "Worth a look") + " (" + num(cn.a_regarder || 0) + ")"],
         ["normale", T("Normale", "Normal") + " (" + num(cn.normale || 0) + ")"], ["information", T("Information", "Information") + " (" + num(cn.information || 0) + ")"]], f.priority,
         function (v) { f.priority = v; f.page = 1; renderNamedResult(clearBody(), view); refreshNamed(view); }));
+      if (casesOn(res)) bar.appendChild(caseFilter(res, function (v) { f["case"] = v; f.page = 1; renderNamedResult(clearBody(), view); refreshNamed(view); }));
       var rules = [["", T("Toutes les règles", "All rules")]].concat((res.by_rule || []).map(function (r) { return [r.k, ruleTitle(r.k) + " (" + num(r.n) + ")"]; }));
       bar.appendChild(selectFilter(T("Règle", "Rule"), "dlpFRule", rules, f.rule, function (v) { f.rule = v; f.page = 1; refreshNamed(view); }));
       bar.appendChild(selectFilter(T("Sensibilité", "Sensitivity"), "dlpFClass", CLASS_OPTIONS(), f.min_class, function (v) { f.min_class = v; f.page = 1; refreshNamed(view); }));
@@ -1272,6 +1282,7 @@
     out.textContent = "";
     var res = S.nres[view] || {};
     if (res.state && res.state !== "ready") { out.appendChild(emptyCard(res.state)); return; }
+    if (view === "signals" && casesOn(res)) { var reset = window.dlpCases.listBanner(res); if (reset) out.appendChild(reset); }
     if (ep()) {
       if (view === "signals") renderSignalsEp(out, res);
       else if (view === "people") renderPeopleEp(out, res);
@@ -1351,12 +1362,12 @@
   }
   function resetFilters(view) {
     var f = S.nv[view];
-    if (view === "signals") { f.priority = "all"; f.rule = ""; f.min_class = ""; f.attributed = ""; } else { f.min_class = ""; if (view === "files") f.noise = ""; }
+    if (view === "signals") { f.priority = "all"; f.rule = ""; f.min_class = ""; f.attributed = ""; f["case"] = ""; } else { f.min_class = ""; if (view === "files") f.noise = ""; }
     f.page = 1; resetNamed(view);
   }
   function filtersActive(view) {
     var f = S.nv[view];
-    return view === "signals" ? (f.priority !== "all" || !!f.rule || !!f.min_class || !!f.attributed) : (view === "files" ? (!!f.min_class || !!f.noise) : !!f.min_class);
+    return view === "signals" ? (f.priority !== "all" || !!f.rule || !!f.min_class || !!f.attributed || !!f["case"]) : (view === "files" ? (!!f.min_class || !!f.noise) : !!f.min_class);
   }
   function emptyList(out, view, title) {
     out.appendChild(emptyState(title, "", filtersActive(view) ? function () { resetFilters(view); } : null, T("Réinitialiser les filtres", "Reset filters")));
@@ -1367,11 +1378,12 @@
         "Sorted by priority, then known file or sensitivity, then date (most recent first): an older signal can come before a more recent one of lower priority."), res.__at));
     var rows = res.rows || [];
     if (!rows.length) { emptyList(out, "signals", T("Aucun signal pour ces filtres", "No signal for these filters")); return; }
-    var t = table([T("Gravité", "Severity"), T("Règle", "Rule"), T("Qui", "Who"), T("Quoi", "What"), T("Vers", "To"), T("Quand", "When")],
+    var on = casesOn(res);   /* colonne « Dossier » : seulement quand le site a activé la qualification */
+    var t = table([T("Gravité", "Severity"), T("Règle", "Rule"), T("Qui", "Who"), T("Quoi", "What"), T("Vers", "To"), T("Quand", "When")].concat(on ? [T("Dossier", "Case")] : []),
       rows.map(function (r) {
         var rt = ell(ruleTitle(r.dlp_rule_id), (r.dlp_rule_id || "") + " : " + ruleExplain(r.dlp_rule_id)), what = whatText(r), dest = destText(r);
-        return [prioPill(r.priority), rt, whoCell(r), what ? ell(what, (r.file && r.file.path ? r.file.path + " · " : "") + what) : "–", dest ? ell(dest, dest) : "–", shortTimeEl(r.timestamp)];
-      }), "", { cls: ["dlp-c-sev", "dlp-c-rule", "dlp-c-who", "dlp-c-what", "dlp-c-dest", "ui-cell-time"], open: function (i, row) { openSignal(rows[i].dlp_event_id, row); } });
+        return [prioPill(r.priority), rt, whoCell(r), what ? ell(what, (r.file && r.file.path ? r.file.path + " · " : "") + what) : "–", dest ? ell(dest, dest) : "–", shortTimeEl(r.timestamp)].concat(on ? [window.dlpCases.stateCell(r)] : []);
+      }), "", { cls: ["dlp-c-sev", "dlp-c-rule", "dlp-c-who", "dlp-c-what", "dlp-c-dest", "ui-cell-time"].concat(on ? ["dlp-c-case"] : []), open: function (i, row) { openSignal(rows[i].dlp_event_id, row); } });
     t.classList.add("dlp-lines-table");
     out.appendChild(t);
     if (res.pages > 1) out.appendChild(pager(res, "signals"));
@@ -1427,11 +1439,12 @@
       "Sort order: calculated priority first (Worth a look, then Normal, then Information), then signals with a known file or sensitivity, then date, most recent first. An older signal can therefore appear before a more recent one of lower priority.")));
     var rows = res.rows || [];
     // sept colonnes : priorité et heure ensemble, règle (titre puis code), puis les colonnes secondaires étroites ; la destination reste visible à 1440 px
-    var t = table([T("Priorité et heure", "Priority and time"), T("Règle", "Rule"), T("Personne", "Person"), T("Fichier", "File"), T("Sensibilité", "Sensitivity"), T("Destination ou destinataire", "Destination or recipient"), T("Confiance", "Confidence")],
+    var on = casesOn(res);   /* colonne « Dossier » : seulement quand le site a activé la qualification */
+    var t = table([T("Priorité et heure", "Priority and time"), T("Règle", "Rule"), T("Personne", "Person"), T("Fichier", "File"), T("Sensibilité", "Sensitivity"), T("Destination ou destinataire", "Destination or recipient"), T("Confiance", "Confidence")].concat(on ? [T("Dossier", "Case")] : []),
       rows.map(function (r) {
         var dest = r.dlp_target_account ? r.dlp_target_account + (r.dlp_target_type ? " (" + L(TARGET, r.dlp_target_type) + ")" : "") : (r.dlp_destination || (r.dlp_service_id || "–"));
-        return [whenCell(r), ruleCell(r.dlp_rule_id), personCell(r), fileCell(r.file, r.host), sensCell(r.dlp_file_classification, r.dlp_classification_basis), dest, bandText(r.confidence_band, r.dlp_confidence)];
-      }), T("Aucun signal pour ces filtres.", "No signal for these filters."), { cls: ["ui-cell-time", "dlp-c-rule", "dlp-c-who", "dlp-c-file", "", "dlp-c-dest", "dlp-c-conf"], open: function (i, row) { openSignal(rows[i].dlp_event_id, row); } });
+        return [whenCell(r), ruleCell(r.dlp_rule_id), personCell(r), fileCell(r.file, r.host), sensCell(r.dlp_file_classification, r.dlp_classification_basis), dest, bandText(r.confidence_band, r.dlp_confidence)].concat(on ? [window.dlpCases.stateCell(r)] : []);
+      }), T("Aucun signal pour ces filtres.", "No signal for these filters."), { cls: ["ui-cell-time", "dlp-c-rule", "dlp-c-who", "dlp-c-file", "", "dlp-c-dest", "dlp-c-conf"].concat(on ? ["dlp-c-case"] : []), open: function (i, row) { openSignal(rows[i].dlp_event_id, row); } });
     t.classList.add("dlp-signals");
     out.appendChild(t);
     if (res.pages > 1) out.appendChild(pager(res, "signals"));
@@ -1881,6 +1894,10 @@
       h.appendChild(table([T("Expire le", "Expires"), T("Jours restants", "Days left"), T("Raison", "Reason"), T("Responsable", "Owner")],
         exc.map(function (e) { return [e.expires, e.days_left === null ? "–" : e.days_left, e.reason, e.owner || "–"]; }), T("Aucune exception.", "No exception."), { cls: ["", "ui-cell-num", "ui-cell-wrap", ""] }));
     }).box);
+    /* 24/12/2026 : qualifications par règle (app-dlp-cases.js) ; /status n'annonce « cases_enabled » que si le site a activé la fonction */
+    if (st.cases_enabled && window.dlpCases && typeof window.dlpCases.settings === "function") {
+      b.appendChild(fold(T("Qualification", "Qualification"), "", false, function (h) { window.dlpCases.settings(h, { table: table, isAdmin: !!st.is_admin }); }).box);
+    }
     if (st.is_admin) {
       b.appendChild(fold(T("Journal des consultations nominatives", "Named lookup journal"), "", false, function (h) {
         api("/consultations?limit=100").then(function (r) {
@@ -1927,6 +1944,11 @@
     c5.appendChild(table([T("Expire le", "Expires"), T("Jours restants", "Days left"), T("Raison", "Reason"), T("Responsable", "Owner")],
       (d.exceptions || []).map(function (e) { return [e.expires, e.days_left === null ? "–" : e.days_left, e.reason, e.owner || "–"]; }), T("Aucune exception.", "No exception."), { cls: ["", "ui-cell-num", "ui-cell-wrap", ""] }));
     b.appendChild(c5);
+    if (st.cases_enabled && window.dlpCases && typeof window.dlpCases.settings === "function") {
+      var cq = card(T("Qualification", "Qualification"));
+      b.appendChild(cq);
+      window.dlpCases.settings(cq, { table: table, isAdmin: !!st.is_admin });
+    }
     if (st.is_admin) {
       var c6 = card(T("Journal des consultations nominatives", "Named lookup journal"));
       b.appendChild(c6);
@@ -1971,6 +1993,22 @@
     shell();
     if (S.view === "investigate") renderInvestigate();
     else if (S.redraw) { var b = body(); if (b) { b.textContent = ""; S.redraw(); } }
+  });
+  /* 24/12/2026 : une qualification enregistrée dans la fiche met à jour, sur place, la ligne de la liste ouverte et les nombres du filtre.
+     La liste n'est pas redemandée au serveur (une consultation nominative exigerait un nouveau motif) ; la ligne reste à sa place jusqu'à
+     la prochaine consultation, la fiche ouverte et le retour du focus ne sont pas perturbés. */
+  document.addEventListener("dlp-case-changed", function (ev) {
+    var res = S.nres.signals, d = ev && ev.detail, out = document.getElementById("dlpNamedOut");
+    if (!res || !casesOn(res) || !window.dlpCases.applyChange(res, d)) return;
+    if (!out || S.view !== "signals") return;
+    var row = (res.rows || []).filter(function (r) { return String(r.dlp_correlation_id || "") === String(d.id); })[0];
+    [].forEach.call(out.querySelectorAll(".dlp-case-cell"), function (n) {
+      if (n.getAttribute("data-case-id") !== String(d.id)) return;
+      var fresh = window.dlpCases.stateCell(row);
+      n.textContent = ""; while (fresh.firstChild) n.appendChild(fresh.firstChild);
+    });
+    var old = document.getElementById("dlpCaseFilter");
+    if (old && old.parentNode && S.casePick) old.parentNode.replaceChild(caseFilter(res, S.casePick), old);
   });
   /* « Affichage classique » activé ou retiré : la page se redessine dans l'autre affichage, sans nouvelle consultation nominative */
   document.addEventListener("soc:ui", function () {

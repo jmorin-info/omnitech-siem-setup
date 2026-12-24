@@ -720,6 +720,8 @@ function entHead(top) {
   el.innerHTML = (prev ? '<button type="button" class="ui-btn ui-btn--sm" data-cs-act="back" aria-label="' + esc(T("Retour à ", "Back to ") + (pg ? titleOf(pg) : String(prev.label || prev.full || ""))) + '">' + esc(T("← Retour", "← Back")) + '</button>' : "") +
     '<div class="cs-head__main"><div class="cs-lbl">' + esc(T("Dossier 360° · entité", "360° dossier · entity")) + '</div><h2 class="ui-drawer__title">' + esc(top.label || top.full || "") + '</h2></div>' +
     '<div class="cs-head__btns">' + (epureUi() ? "" : glA) +
+    /* 24/12/2026 : export Markdown du dossier, seulement si le site l'a activé (le serveur l'annonce dans /m/api/site) */
+    (window.socFeature && window.socFeature("entity_dossier_export") && typeof window.socDownload === "function" ? '<button type="button" class="ui-btn ui-btn--sm" data-cs-act="export-ent" title="' + esc(T("Télécharge le dossier en Markdown (14 jours) ; l'export est écrit dans le journal d'audit", "Downloads the dossier as Markdown (14 days); the export is written to the audit journal")) + '">' + esc(T("Exporter", "Export")) + '</button>' : "") +
     '<button type="button" class="ui-btn ui-btn--sm" data-cs-act="copy-ent">' + esc(T("Copier le lien", "Copy link")) + '</button>' +
     '<button type="button" class="ui-btn ui-btn--sm" data-cs-act="close" aria-label="' + esc(T("Fermer le détail (Échap)", "Close the detail (Esc)")) + '">' + esc(T("Fermer", "Close")) + '</button></div>';
   return el;
@@ -757,6 +759,18 @@ function chromeEnt() {
 /* ---------- actions du tiroir (délégation) ---------- */
 function openGroupByKey(k) { var g = byKey(k); if (g) showCase(g, "push"); }
 function copyLink(btn, url) { try { copyTxt(btn, url); } catch (e) { /* presse-papiers indisponible */ } }
+/* 24/12/2026 : export Markdown du dossier d'entité ouvert (GET /m/api/entity-dossier, inactif sans SOC_DOSSIER_EXPORT). Même données que le
+   dossier affiché ; le serveur journalise l'export. Le type (compte, poste, adresse) est celui du dossier ouvert. */
+function exportEnt(btn, top) {
+  if (btn.disabled) return;
+  var kind = "user"; try { if (typeof ENT_CUR !== "undefined" && ENT_CUR && ENT_CUR.full === top.full && ENT_CUR.kind) kind = ENT_CUR.kind; } catch (e) { /* type inconnu : compte */ }
+  btn.disabled = true; btn.setAttribute("aria-busy", "true");
+  var done = function () { btn.disabled = false; btn.removeAttribute("aria-busy"); };
+  window.socDownload("/m/api/entity-dossier?u=" + encodeURIComponent(top.full || top.label) + "&kind=" + encodeURIComponent(kind) + "&days=14&lang=" + (EN() ? "en" : "fr"), null, "dossier.md").then(function (r) {
+    done();
+    try { if (r.ok) toastOk(T("Dossier exporté : ", "Dossier exported: ") + r.name); else toastWarn(T("Export impossible : ", "Export failed: ") + (r.message || "")); } catch (x) { /* toasts */ }
+  }, function (e) { done(); if (e === "auth") return; try { toastNet(); } catch (x) { /* toasts */ } });
+}
 function onDrawerClick(e) {
   var b = e.target && e.target.closest ? e.target.closest("[data-cs-act]") : null; if (!b) return;
   var a = b.getAttribute("data-cs-act");
@@ -768,6 +782,7 @@ function onDrawerClick(e) {
   if (a === "open-group") return openGroupByKey(b.getAttribute("data-key"));
   if (a === "copy-link") { var gg = byKey(OPEN_KEY); if (gg) copyLink(b, location.origin + "/soc/#p=incidents&case=" + encodeURIComponent(gg.id)); return; }
   if (a === "copy-ent") { var t = STACK[STACK.length - 1]; if (t && t.t === "ent") copyLink(b, location.origin + "/soc/#e=" + encodeURIComponent(t.full || t.label)); return; }
+  if (a === "export-ent") { var tx = STACK[STACK.length - 1]; if (tx && tx.t === "ent") exportEnt(b, tx); return; }
   if (a === "respond-ent") { var te = STACK[STACK.length - 1]; if (te && te.t === "ent" && window.socRespond) window.socRespond(respondCtx([te.full || te.label], "", T("Entité ", "Entity ") + (te.label || te.full || ""))); return; }
   if (a === "copy-ev") { var ev = DETAIL.data && DETAIL.data.events && DETAIL.data.events[+b.getAttribute("data-i")]; if (ev) copyLink(b, ev.msg || ""); return; }
   if (a === "refresh-detail" || a === "retry-detail") { var cg = byKey(OPEN_KEY); if (cg) loadDetail(cg, true); return; }
@@ -877,6 +892,8 @@ window.renderPal = function (q) {
     });
   }, 220);
 };
+/* 24/12/2026 : palette fermée = recherche d'entités en attente annulée (elle partait encore 220 ms après la fermeture). */
+(function () { var close = window.closePal; if (typeof close !== "function") return; window.closePal = function () { clearTimeout(PAL_T); PALTOK++; return close.apply(this, arguments); }; })();
 window.socOpenCaseKey = function (i) { var g = GROUPS[+i]; if (!g) return; if (curPage() !== "incidents") goNav("incidents"); showCase(g, "fresh"); };
 function selPal(i) {
   var items = [].slice.call(document.querySelectorAll("#palList .pi")); if (!items.length) return;

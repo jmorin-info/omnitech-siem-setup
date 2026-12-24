@@ -113,10 +113,14 @@ function setLang(l){LANG=l;socLsSet("soc_lang",l);document.documentElement.lang=
 function login(e){e.preventDefault();if(login.busy)return;login.busy=1;const EN=LANG==="en",er=$("#lerr"),fb=e.target&&e.target.querySelector?e.target.querySelector("button"):null;if(fb)fb.disabled=true;if(er)er.textContent="";
   fetch(API+"/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({username:u.value,password:p.value})})
-   .then(r=>{if(r.ok)return start();
+   .then(r=>{if(r.ok)return socPurgeOffline().then(start,start);
     er.textContent=r.status===429?(EN?"Too many attempts. Wait a few minutes before trying again.":"Trop de tentatives. Attendez quelques minutes avant de réessayer."):r.status>=500?(EN?"The service is unavailable. Try again shortly.":"Service momentanément indisponible. Réessayez dans un instant."):(EN?"Invalid credentials":"Identifiants invalides");})
    .catch(()=>{er.textContent=EN?"Network error":"Erreur réseau";}).finally(()=>{login.busy=0;if(fb)fb.disabled=false;});}
-function logout(){fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload(),()=>{
+/* 24/12/2026 : session. À la connexion réussie, les lectures gardées pour l'écran hors ligne (cache « soc-data-v1 » du service worker,
+   commun à tous les comptes du navigateur) sont effacées AVANT les premières lectures du nouveau compte ; à la déconnexion, le texte de
+   recherche des incidents n'est plus laissé au compte suivant. */
+function socPurgeOffline(){try{return window.caches?caches.delete("soc-data-v1").then(()=>true,()=>false):Promise.resolve(false);}catch(e){return Promise.resolve(false);}}
+function logout(){try{localStorage.removeItem("soc.inc.q");}catch(e){}fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload(),()=>{
   toastWarn(LANG==="en"?"Sign-out could not be confirmed: the session may still be open. On a shared computer, close the browser.":"Déconnexion non confirmée : la session peut rester ouverte. Sur un poste partagé, fermez le navigateur.",{ttl:6000});setTimeout(()=>location.reload(),6000);});}
 function start(){$("#login").style.display="none";$("#app").style.display="grid";
   document.documentElement.lang=LANG;applyI18n();updateLangBtn();
@@ -474,7 +478,11 @@ async function loadAll(opts){
   const tail=[["/leaks2",l=>renderLeaks(l)],["/kpi-trend",t=>{KTREND_FROM=t.data_from||null;renderKpiTrend(t.trend);}],
     ["/geo",g=>renderGeo(g)],["/attack-graph",a=>renderSentinelPosture(a)]].filter(x=>wantRead(x[0],opts));
   const needTodo=!!window.loadTodo&&(!page||page==="overview"),needGlobe=!navOnly&&!!$("#p-globe")&&$("#p-globe").classList.contains("on");
-  if(page&&!parts.length&&!tail.length&&!(navOnly?false:needTodo)&&!needGlobe)return;
+  if(page&&!parts.length&&!tail.length&&!(navOnly?false:needTodo)&&!needGlobe){
+    /* 24/12/2026 : retour sur l'Accueil alors que toutes ses lectures sont fraîches : la bande « À traiter » est quand même redessinée
+       à partir des lectures déjà en mémoire (les incidents ont pu changer pendant la visite d'une autre page). */
+    if(navOnly&&needTodo)loadTodo();
+    return;}
   // Actualisation automatique : silencieuse (aucune icône qui tourne toutes les minutes).
   QUIET_RELOAD=!!(opts&&opts.quiet)&&!document.body.classList.contains("firstload");
   RELOADING=true;if(!QUIET_RELOAD)setSpin(true);tickUpd();
@@ -1843,6 +1851,16 @@ function markFPGo(x,det,who){var EN=LANG==="en";
     if(x2.ok&&x2.d.ok!==false){toastOk((EN?"Recorded · ":"Enregistré · ")+det+" / "+who,{title:FPT});}
     else{toastErr((EN?"Not recorded: ":"Non enregistré : ")+(x2.d.message||socErrText(x2.status,x2.d.error)),{title:FPT});}
   }).catch(function(e){if(e==="auth")return;toastErr(EN?"Not recorded: the server could not be reached. Try again.":"Non enregistré : le serveur est injoignable. Réessayez.",{title:FPT});}).finally(function(){markFP.busy=0;});}
+/* 24/12/2026 : téléchargement d'un export produit par le serveur (dossier d'entité en Markdown, registre des qualifications en CSV).
+   Rend {ok, name} ou {ok:false, status, message} ; le nom du fichier est celui que le serveur annonce. */
+function socDownload(url,headers,fallback){
+  return fetch(url,{credentials:"same-origin",headers:headers||{}}).then(r=>{
+    if(r.status===401){location.reload();throw "auth";}
+    if(!r.ok)return r.json().catch(()=>({})).then(d=>({ok:false,status:r.status,message:(d&&d.message)||socErrText(r.status,d&&d.error)}));
+    const m=/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition")||"");
+    return r.blob().then(b=>{const a=document.createElement("a"),u=URL.createObjectURL(b);a.href=u;a.download=(m&&m[1])||fallback||"export";
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>{try{URL.revokeObjectURL(u);}catch(e){}},10000);return {ok:true,name:a.download};});});}
+window.socDownload=socDownload;
 function exportDetections(){const E=LANG==="en",rows=DETV;
   if(!rows.length){toastInfo(E?"No detection to export for this filter.":"Aucune détection à exporter pour ce filtre.");return;}
   const cols=["ts","sev","score","tag","tech","tactic","source","entity","msg","count","first_ts"];
@@ -1950,7 +1968,14 @@ function palDetGo(){const q=PALDETQ;closePal();if(window.socGo)window.socGo("det
 window.addEventListener("load",()=>{const base=window.renderPal;if(typeof base!=="function")return;
   /* 23/12/2026 : la recherche de détections de la palette attend une pause de frappe (250 ms) au lieu de partir à chaque touche. */
   let palDetTimer=0;
-  window.renderPal=function(q){const r=base.apply(this,arguments);clearTimeout(palDetTimer);palDetTimer=setTimeout(()=>{try{palDetSearch(q);}catch(e){}},250);return r;};});// deep-link depuis un mail : #e=<entite> -> ouvre directement le dossier 360
+  /* 24/12/2026 : saisie vide ou d'un seul caractère (donc aussi la réouverture de la palette) : les détections de la recherche précédente
+     sont retirées tout de suite, sans attendre les 250 ms. */
+  window.renderPal=function(q){const r=base.apply(this,arguments);clearTimeout(palDetTimer);
+    if(String(q||"").trim().length<2){try{palDetSearch(q);}catch(e){}return r;}
+    palDetTimer=setTimeout(()=>{try{palDetSearch(q);}catch(e){}},250);return r;};
+  /* 24/12/2026 : fermer la palette arrête la recherche en attente et ignore la réponse en vol (avant, la requête partait palette fermée). */
+  const baseClose=window.closePal;
+  if(typeof baseClose==="function")window.closePal=function(){clearTimeout(palDetTimer);palDetTok++;return baseClose.apply(this,arguments);};});// deep-link depuis un mail : #e=<entite> -> ouvre directement le dossier 360
 function deepLink(){var h=location.hash||"";var m=h.match(/[#&]e=([^&]+)/);if(!m)return;try{var ent=decodeURIComponent(m[1]);if(ent)openEntity(ent,((ent||"")+"").split("\\").pop());}catch(e){}}
 var LEAK_CATS=[
   {id:"extortion",ic:ic("flame"),lab:"Extorsion ransomware",lab_en:"Ransomware extortion",sub:"sites de fuite (RansomLook)",sub_en:"leak sites (RansomLook)",kpi:"red",sev:"critical",vc:"red"},

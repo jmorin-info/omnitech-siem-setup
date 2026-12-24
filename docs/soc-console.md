@@ -404,8 +404,8 @@ Settings are read from `/etc/default/omni-mobile` (path overridable with `MOBILE
 | `SOC_SOAR_URL` / `SOC_SOAR_ENV` | `http://127.0.0.1:8088` / `/etc/omni-soar/soar.env` | SOAR API and settings file. |
 | `SOC_SITE_CONFIG` | `/etc/omni-siem/integrations.json` | Site profile: visible pages, sources, features. |
 | `MOBILE_CASES_FILE` | `/var/lib/omni-mobile/cases.json` | Incident decisions, notes and history. |
-| `SOC_DOSSIER_EXPORT` | *(off)* | `GET /m/api/entity-dossier?u=<entity>&kind=user\|host\|ip&days=1..90&lang=fr\|en` returns the entity dossier (risk, detections, timeline, sources) as a Markdown attachment to join to a ticket. Same data as the entity page, any signed-in role, rate-limited like the search, every export written to the audit journal (`export` / `entity_dossier`). Text taken from the logs is escaped in the file. |
-| `DLP_CASES_ENABLED` / `MOBILE_DLP_CASES_FILE` | *(off)* / `dlp-cases.json` next to the incident file | Qualification of DLP signals (see the DLP administration guide). |
+| `SOC_DOSSIER_EXPORT` | *(off)* | `GET /m/api/entity-dossier?u=<entity>&kind=user\|host\|ip&days=1..90&lang=fr\|en` returns the entity dossier (risk, detections, timeline, sources) as a Markdown attachment to join to a ticket. Same data as the entity page, any signed-in role, rate-limited like the search, every export written to the audit journal (`export` / `entity_dossier`). Text taken from the logs is escaped in the file. With it the entity dossier of the console shows an *Export* button; the server announces it as `console_features` in `GET /m/api/site`. |
+| `DLP_CASES_ENABLED` / `MOBILE_DLP_CASES_FILE` | *(off)* / `dlp-cases.json` next to the incident file | Qualification of DLP signals (see the DLP administration guide). With it the signal list shows a *Case* column and filter and the Settings view a *Qualification* card. |
 | `MOBILE_WATCH_FILE` | `/var/lib/omni-mobile/watchlist.json` | Entity watchlist. |
 | `MOBILE_SUBS_FILE` | `/var/lib/omni-mobile/subscriptions.json` | Push subscriptions. |
 | `MOBILE_REVOKED_FILE` | `revoked-sessions.json` next to the subscriptions file | Revoked session signatures (pruned at expiry). |

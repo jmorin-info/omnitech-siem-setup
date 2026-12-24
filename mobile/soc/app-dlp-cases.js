@@ -53,7 +53,7 @@
           if (r.status >= 400 || r.data.ok === false) return { ok: false, error: r.data.message || r.data.error || T("Refusé par le serveur.", "Refused by the server.") };
           state.c = Object.assign({ id: state.c.id, verdicts: state.c.verdicts, enabled: true }, r.data.case || {});
           state.redraw();
-          try { document.dispatchEvent(new CustomEvent("dlp-case-changed", { detail: { id: state.c.id, status: state.c.status, verdict: state.c.verdict } })); } catch (e) { /* évènement facultatif */ }
+          try { document.dispatchEvent(new CustomEvent("dlp-case-changed", { detail: { id: state.c.id, status: state.c.status, verdict: state.c.verdict, assignee: state.c.assignee } })); } catch (e) { /* évènement facultatif */ }
           return { ok: true, message: T("Enregistré dans le journal.", "Recorded in the journal.") };
         }, function (e) { if (e === "auth") throw e; return { ok: false, error: T("Le serveur est injoignable. Réessayez.", "The server could not be reached. Try again.") }; });
       }
@@ -115,5 +115,109 @@
     draw(body, state);
     container.appendChild(sec);
   }
-  window.dlpCases = { mount: mount };
+  /* ---------- 24/12/2026 (vague 2) : état dans la liste des signaux, carte des réglages, export du registre ----------
+     Rien de ce qui suit ne s'affiche tant que le serveur n'annonce pas la fonction : la liste porte « case_counts » et /status porte
+     « cases_enabled » seulement quand le site a posé DLP_CASES_ENABLED. */
+  var SHORT = { "new": ["Non traité", "Not handled"], in_progress: ["En cours", "In progress"], closed: ["Clos", "Closed"], reopened: ["Rouvert", "Reopened"] };
+  function listOn(res) { return !!(res && res.case_counts && typeof res.case_counts === "object"); }
+  function verdictText(v) { return v && VERDICT[v] ? T(VERDICT[v][0], VERDICT[v][1]) : ""; }
+  /* cellule « Dossier » d'une ligne : l'état en pastille, le verdict à côté ; le détail (qui a pris en charge) est en info-bulle */
+  function stateCell(r) {
+    var k = STATUS[r.case_status] ? r.case_status : "new", box = el("span", "dlp-case-cell"), v = verdictText(r.case_verdict);
+    var pill = el("span", "ui-pill " + STATUS[k][2], T(SHORT[k][0], SHORT[k][1]));
+    pill.title = T(STATUS[k][0], STATUS[k][1]) + (v ? " · " + v : "") + (r.case_assignee ? " · " + T("pris en charge par ", "taken by ") + r.case_assignee : "");
+    box.setAttribute("data-case-id", String(r.dlp_correlation_id || ""));
+    box.appendChild(pill);
+    if (v) box.appendChild(el("span", "ui-muted dlp-small", v));
+    return box;
+  }
+  /* choix du filtre « Dossier » ; les nombres viennent du serveur (signaux de la période, hors filtre d'état) */
+  function filterOptions(res) {
+    var c = (res && res.case_counts) || {}, n = function (k) { return Number(c[k] || 0); };
+    return [["", T("Tous", "All")], ["todo", T("À traiter", "To handle") + " (" + (n("new") + n("in_progress") + n("reopened")) + ")"],
+      ["in_progress", T("En cours", "In progress") + " (" + n("in_progress") + ")"], ["closed", T("Clos", "Closed") + " (" + n("closed") + ")"]];
+  }
+  function listBanner(res) {
+    if (!listOn(res) || !res.case_register_reset) return null;
+    var p = el("p", "ui-note ui-note--warn dlp-note", T("Le registre des qualifications était endommagé et a été mis de côté : des signaux déjà jugés peuvent s'afficher « Non traité ». Prévenez un administrateur avant de requalifier.",
+      "The qualification register was damaged and set aside: signals already judged may show as “Not handled”. Tell an administrator before qualifying again."));
+    p.setAttribute("role", "status");
+    return p;
+  }
+  /* Après une action dans la fiche : la ligne déjà affichée est mise à jour sur place. La liste n'est pas redemandée au serveur, car une
+     consultation nominative exige un nouveau motif ; les nombres du filtre sont ajustés, ils seront recalculés à la prochaine consultation. */
+  function applyChange(res, d) {
+    if (!listOn(res) || !d || !d.id) return false;
+    var hit = false;
+    (res.rows || []).forEach(function (r) {
+      if (String(r.dlp_correlation_id || "") !== String(d.id)) return;
+      var before = STATUS[r.case_status] ? r.case_status : "new", after = STATUS[d.status] ? d.status : before;
+      if (before !== after) { res.case_counts[before] = Math.max(0, Number(res.case_counts[before] || 0) - 1); res.case_counts[after] = Number(res.case_counts[after] || 0) + 1; }
+      r.case_status = after; r.case_verdict = d.verdict || "";
+      if (d.assignee !== undefined) r.case_assignee = d.assignee || "";
+      hit = true;
+    });
+    return hit;
+  }
+  function pct(v) { return v === null || v === undefined ? "–" : Math.round(v * 100) + " %"; }
+  /* Export CSV du registre (administrateurs) : motif demandé par la boîte commune, envoyé en en-tête, export journalisé par le serveur */
+  function exportRegister() {
+    if (typeof window.socAsk !== "function" || typeof window.socDownload !== "function") return;
+    window.socAsk({
+      title: T("Exporter le registre des qualifications", "Export the qualification register"), level: null,
+      lead: T("Une ligne par enchaînement : règle, état, verdict, dates, dernière action et son motif. Le registre ne contient ni nom de personne ni nom de fichier ; le motif est le texte saisi par l'analyste.",
+        "One row per chain: rule, state, verdict, dates, last action and its reason. The register holds no person name and no file name; the reason is the analyst's own text."),
+      effects: [T("L'export est écrit dans le journal des consultations. Aucun effet sur les dossiers.", "The export is written to the consultation journal. No effect on the cases.")],
+      motif: { id: "dlpCaseExportMotif", label: T("Motif (10 caractères minimum, journalisé)", "Reason (10 characters minimum, logged)"), required: true, min: 10 },
+      okLabel: T("Exporter (CSV)", "Export (CSV)"), tone: "neutral",
+      run: function (v) {
+        return window.socDownload(API + "s/export", { "X-DLP-Motif": encodeURIComponent(String((v && v.motif) || "").trim()) }, "dlp-qualifications.csv").then(function (r) {
+          return r.ok ? { ok: true, message: T("Registre exporté : ", "Register exported: ") + r.name } : { ok: false, error: r.message || T("Refusé par le serveur.", "Refused by the server.") };
+        }, function (e) { if (e === "auth") throw e; return { ok: false, error: T("Le serveur est injoignable. Réessayez.", "The server could not be reached. Try again.") }; });
+      }
+    });
+  }
+  /* Carte « Qualification » des réglages : dossiers par règle et par verdict, part de faux positifs, propositions d'exception (jamais créées).
+     host = corps de la carte ; kit = { table, isAdmin } fournis par la page DLP. Aucun nom de personne ni de fichier. */
+  function settings(host, kit) {
+    kit = kit || {};
+    var wait = el("p", "ui-muted dlp-small", T("Chargement des qualifications…", "Loading the qualifications…"));
+    host.appendChild(wait);
+    function fail(msg) { wait.textContent = msg || T("Les qualifications ne sont pas disponibles pour le moment.", "The qualifications are not available right now."); }
+    return fetch(API + "s", { credentials: "same-origin", headers: { Accept: "application/json" } }).then(function (r) {
+      if (r.status === 401) { location.reload(); throw "auth"; }
+      return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; });
+    }).then(function (r) {
+      var d = r.data;
+      if (r.status >= 400 || d.available === false || !d.enabled) { fail(d.message); return; }
+      host.removeChild(wait);
+      var by = d.by_status || {};
+      host.appendChild(el("p", "", T("Dossiers ouverts par une action d'analyste : ", "Cases opened by an analyst action: ") + Number(d.total || 0) + " (" +
+        T("en cours ", "in progress ") + Number(by.in_progress || 0) + T(", clos ", ", closed ") + Number(by.closed || 0) + ")."));
+      (d.proposals || []).forEach(function (p) {
+        host.appendChild(el("p", "ui-note ui-note--info dlp-note", T("Proposition à étudier (rien n'est créé) : ", "Proposal to review (nothing is created): ") + (p.title || p.rule) + " (" + p.rule + ") — " +
+          p.false_positive + T(" faux positifs sur ", " false positives out of ") + p.qualified + T(" dossiers qualifiés. Une exception se décide et s'écrit sur le serveur, avec motif, responsable et échéance.",
+            " qualified cases. An exception is decided and written on the server, with reason, owner and expiry.")));
+      });
+      var head = [T("Règle", "Rule"), T("Dossiers", "Cases"), T("Clos", "Closed")].concat(Object.keys(VERDICT).map(verdictText)).concat([T("Part de faux positifs", "False-positive share")]);
+      var rows = (d.rules || []).map(function (x) {
+        var v = x.verdicts || {};
+        return [(x.title || x.id) + " (" + x.id + ")", Number(x.cases || 0), Number(x.closed || 0)].concat(Object.keys(VERDICT).map(function (k) { return Number(v[k] || 0); })).concat([pct(x.false_positive_share)]);
+      });
+      if (typeof kit.table === "function") {
+        host.appendChild(kit.table(head, rows, T("Aucun signal n'a encore été qualifié.", "No signal has been qualified yet."),
+          { cls: ["ui-cell-wrap"].concat(head.slice(1).map(function () { return "ui-cell-num"; })) }));
+      }
+      var th = d.proposal_threshold || {};
+      host.appendChild(el("p", "ui-muted dlp-small", T("Une proposition d'exception apparaît à partir de ", "An exception proposal appears from ") + Number(th.false_positive_min || 0) +
+        T(" faux positifs et ", " false positives and ") + pct(th.share_min) + T(" des dossiers qualifiés d'une règle. La qualification n'agit ni sur la personne ni sur les règles.",
+          " of a rule's qualified cases. Qualifying acts neither on the person nor on the rules.")));
+      if (kit.isAdmin && typeof window.socDownload === "function") {
+        var bar = el("div", "ui-btn-row"), b = el("button", "ui-btn ui-btn--sm", T("Exporter le registre (CSV)…", "Export the register (CSV)…"));
+        b.type = "button"; b.addEventListener("click", exportRegister);
+        bar.appendChild(b); host.appendChild(bar);
+      }
+    }).catch(function (e) { if (e === "auth") return; fail(); });
+  }
+  window.dlpCases = { mount: mount, listOn: listOn, stateCell: stateCell, filterOptions: filterOptions, listBanner: listBanner, applyChange: applyChange, settings: settings };
 })();

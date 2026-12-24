@@ -231,7 +231,9 @@ function swInit(){if(!("serviceWorker" in navigator))return;HAD_CTRL=!!navigator
     else if(HAD_CTRL)showUpd(null);});
   navigator.serviceWorker.addEventListener("message",function(e){var d=e.data||{};if(d.type==="open"&&d.url)openUrl(d.url);if(d.type==="version")SWV=d.version||"";});}
 document.addEventListener("visibilitychange",function(){if(document.hidden)return;
-  try{if(appOn()&&!RELOADING&&Date.now()-UPD_AT>45000)refreshNow();}catch(e){}
+  /* 24/12/2026 : au retour sur l'onglet, seules les lectures de la page affichée sont refaites, sans icône qui tourne (avant : les 14 lectures
+     de toutes les pages). Les lectures des autres pages sont refaites à leur ouverture, comme pour le cycle automatique. */
+  try{if(appOn()&&!RELOADING&&Date.now()-UPD_AT>45000){if(typeof socCurPage==="function")loadAll({quiet:true,page:socCurPage()});else refreshNow();}}catch(e){}
   if(SWREG&&Date.now()-LASTSWCHK>1800000){LASTSWCHK=Date.now();SWREG.update().catch(function(){});}});
 
 /* ---------- installation de l'application ---------- */
