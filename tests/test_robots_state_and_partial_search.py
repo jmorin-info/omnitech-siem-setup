@@ -177,3 +177,30 @@ def test_one_unsent_alert_does_not_hide_the_next_ones(tmp_path, monkeypatch, cap
     assert ns["main"]() == 1
     assert [a["_silent_source"] for a in alerts if isinstance(a, dict)] == ["beta"]
     assert "alerte non envoyee pour alpha" in capsys.readouterr().err
+# ------------------------------------------------------------------ omni-m365-activity
+class Listing(io.BytesIO):
+    headers = {}
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+def test_activity_cursor_does_not_advance_when_the_blob_list_could_not_be_read(tmp_path, monkeypatch):
+    env = tmp_path / "omni-m365"
+    env.write_text("M365_TENANT_ID=t\nM365_CLIENT_ID=c\nM365_CLIENT_SECRET=s\nM365_INTERNAL_DOMAINS=example.test\n", encoding="utf-8")
+    monkeypatch.setenv("OMNI_M365_ENV", str(env))
+    monkeypatch.setenv("OMNI_M365_STATE", str(tmp_path / "state"))
+    def urlopen(request, timeout=0):
+        url = request.full_url
+        if "oauth2" in url:
+            return Listing(json.dumps({"access_token": "x"}).encode())
+        if "subscriptions/list" in url:
+            return Listing(json.dumps([{"contentType": c, "status": "enabled"} for c in ("Audit.Exchange", "Audit.SharePoint", "Audit.General")]).encode())
+        if "contentType=Audit.Exchange" in url:
+            raise urllib.error.HTTPError(url, 500, "server error", {}, None)
+        return Listing(b"[]")
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    ns = runpy.run_path(str(SBIN / "omni-m365-activity"), run_name="omni_activity_quality")
+    ns["main"]()
+    state = json.loads((tmp_path / "state" / "activity-state.json").read_text(encoding="utf-8"))
+    assert "Audit.Exchange" not in state, "the window of a family whose list failed is read again at the next pass"
+    assert "Audit.SharePoint" in state and "Audit.General" in state
