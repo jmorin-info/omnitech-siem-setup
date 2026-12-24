@@ -475,3 +475,19 @@ def test_nvd_entries_frozen_by_the_previous_version_are_asked_again_once(tmp_pat
     cache = ns["load_cvss_cache"]()
     assert [ns["nvd_cvss"](c, cache, [5]) for c in ("CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003")] == [9.1, None, 7.5]
     assert asked == []
+
+# ------------------------------------------------------------------ omni-alert-triage: context given to the judge
+@pytest.mark.parametrize("address,expected", [("172.67.10.20", "(externe)"), ("172.16.5.4", "(interne)"), ("172.31.255.1", "(interne)"),
+                                               ("172.32.0.1", "(externe)"), ("10.1.2.3", "(interne)"), ("192.168.1.1", "(interne)"),
+                                               ("8.8.8.8", "(externe)")])
+def test_judge_context_tells_internal_from_external_addresses(address, expected):
+    # only 172.16.0.0/12 is private: a public 172.x address was announced to the judge as internal
+    import ipaddress
+    import re
+    source = (ROOT / "triage" / "omni-alert-triage").read_text(encoding="utf-8")
+    parts = [source[source.index("def is_public_ip("):source.index("def quick_block_link(")],
+             source[source.index("def _redact("):source.index("def llm_relevant(")]]
+    namespace = {"re": re, "json": json, "ipaddress": ipaddress}
+    exec("\n".join(parts), namespace)
+    entity = namespace["redact_ctx"]({"entite": "src_ip=" + address, "titre": "t"})["entite"]
+    assert entity == "src_ip=x.x.x.x " + expected                          # the value itself is still masked
