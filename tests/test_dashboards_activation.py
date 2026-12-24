@@ -48,6 +48,7 @@ class Graylog:
         return [(method, path) for method, path, _ in self.calls if method != "GET"]
 
 
+ALL_NEW = ["v2-ensemble", "v2-identites", "v2-reseau", "v2-postes", "v2-dlp", "v2-collecte", "v2-infra"]
 OLD = [{"id": "a" * 24, "title": "OMNI - SOC"}, {"id": "b" * 24, "title": "OMNI - DLP"}, {"id": "c" * 24, "title": "OMNI - Identités et AD"},
        {"id": "d" * 24, "title": "OMNI - Santé du SIEM"}]
 
@@ -72,10 +73,10 @@ def test_unknown_activation_keys_are_refused(tmp_path):
 
 
 def test_activation_plan_creates_the_new_dashboards_and_keeps_every_old_one_visible(tmp_path):
-    prof = profile(tmp_path, {"publish_dashboards": ["v2-dlp", "v2-identites", "v2-collecte"], "retired_dashboards": ["soc", "soc-complet"]})
+    prof = profile(tmp_path, {"publish_dashboards": ALL_NEW, "retired_dashboards": ["soc", "soc-complet"]})
     api = Graylog(OLD)
     plan = socle.plan_socle(api, prof)
-    assert [(item["key"], item["action"]) for item in plan["dashboards"]] == [("v2-identites", "create"), ("v2-dlp", "create"), ("v2-collecte", "create")]
+    assert [(item["key"], item["action"]) for item in plan["dashboards"]] == [(key, "create") for key in ALL_NEW]
     renames = {item["title"]: item["new_title"] for item in plan["renames"]}
     assert renames == {"OMNI - SOC": "OMNI - SOC (ancien)", "OMNI - DLP": "OMNI - DLP (ancien)",
                        "OMNI - Identités et AD": "OMNI - Identités et AD (ancien)", "OMNI - Santé du SIEM": "OMNI - Santé du SIEM (ancien)"}
@@ -95,8 +96,8 @@ def test_an_existing_ancien_title_is_reported_not_overwritten(tmp_path):
 
 def test_a_second_run_after_activation_changes_nothing_but_the_new_dashboards(tmp_path):
     api = Graylog([{"id": "f" * 24, "title": "OMNI · DLP"}, {"id": "b" * 24, "title": "OMNI - DLP (ancien)"}])
-    plan = socle.plan_socle(api, profile(tmp_path, {"publish_dashboards": ["v2-dlp"], "retired_dashboards": ["soc", "soc-complet"]}))
-    assert [(item["key"], item["action"]) for item in plan["dashboards"]] == [("v2-dlp", "update")] and plan["renames"] == []
+    plan = socle.plan_socle(api, profile(tmp_path, {"publish_dashboards": ALL_NEW, "retired_dashboards": ["soc", "soc-complet"]}))
+    assert ("v2-dlp", "update") in [(item["key"], item["action"]) for item in plan["dashboards"]] and plan["renames"] == []
 
 
 def test_two_views_with_the_same_old_title_stop_the_plan(tmp_path):
@@ -106,7 +107,7 @@ def test_two_views_with_the_same_old_title_stop_the_plan(tmp_path):
 
 
 def test_apply_renames_after_the_creation_saves_each_view_and_restore_puts_it_back(tmp_path):
-    prof = profile(tmp_path, {"publish_dashboards": ["v2-dlp"], "retired_dashboards": ["soc", "soc-complet"]})
+    prof = profile(tmp_path, {"publish_dashboards": ALL_NEW, "retired_dashboards": ["soc", "soc-complet"]})
     api = Graylog(OLD)
     backup = tmp_path / "avant"
     state = socle.deploy_socle(api, prof, apply=True, backup_dir=backup)
@@ -119,7 +120,7 @@ def test_apply_renames_after_the_creation_saves_each_view_and_restore_puts_it_ba
     assert puts["/views/" + "b" * 24]["entity"]["title"] == "OMNI - DLP (ancien)"
     assert "favorite" not in puts["/views/" + "a" * 24]["entity"]
     assert (backup / ("view-" + "a" * 24 + ".json")).exists() and (backup / "state.json").exists()
-    assert sorted(item.get("renamed_to") for item in state["items"] if item.get("renamed_to")) == ["OMNI - DLP (ancien)", "OMNI - SOC (ancien)"]
+    assert {"OMNI - DLP (ancien)", "OMNI - SOC (ancien)"} <= {item.get("renamed_to") for item in state["items"]}
     # Roll back: the renamed views get their saved title again, the created one is deleted.
     undo = Graylog(OLD)
     client_module.restore_dashboards(undo, backup, apply=True)
@@ -145,3 +146,16 @@ def test_an_unrequested_dashboard_with_no_tab_is_left_out_of_the_plan(tmp_path, 
     api = Graylog(OLD)
     plan = socle.plan_socle(api, profile(tmp_path))
     assert plan["dashboards"] == [] and plan["renames"] == [] and api.writes() == []
+def test_retiring_a_dashboard_whose_tabs_have_no_published_replacement_is_refused(tmp_path):
+    # 24/12/2026 review: the tabs of the complete dashboard that only exist in v2-infra would be left in the frozen old view.
+    api = Graylog(OLD)
+    without_infra = [key for key in ALL_NEW if key != "v2-infra"]
+    with pytest.raises(ValueError, match="soc-complet.*v2-infra"):
+        socle.plan_socle(api, profile(tmp_path, {"publish_dashboards": without_infra, "retired_dashboards": ["soc-complet"]}))
+    with pytest.raises(ValueError, match="retired_dashboards"):
+        socle.plan_socle(api, profile(tmp_path, {"retired_dashboards": ["soc"]}))
+    assert api.writes() == []
+    # Retiring nothing never needs a replacement, and v2-infra published makes the same retirement acceptable.
+    socle.plan_socle(api, profile(tmp_path, {"publish_dashboards": ["v2-dlp"]}))
+    plan = socle.plan_socle(api, profile(tmp_path, {"publish_dashboards": ALL_NEW, "retired_dashboards": ["soc-complet"]}))
+    assert "v2-infra" in [item["key"] for item in plan["dashboards"]]

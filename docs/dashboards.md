@@ -141,8 +141,8 @@ The widgets that had no definition in the repository (workstation performance an
 Nothing changes in Graylog until the site opts in. Both historic dashboards stay available the whole time: an old view is never deleted, only renamed `<title> (ancien)` once its replacement exists.
 1. Preview. Add to `site` in `/etc/omni-siem/integrations.json`, then run the plan (GET requests only):
    ```json
-   {"site": {"publish_dashboards": ["v2-ensemble", "v2-identites", "v2-reseau", "v2-postes", "v2-dlp", "v2-collecte"],
-             "retired_dashboards": []}}
+   {"site": {"publish_dashboards": ["v2-ensemble", "v2-identites", "v2-reseau", "v2-postes", "v2-dlp", "v2-collecte", "v2-infra"],
+             "modules": ["dlp"], "retired_dashboards": []}}
    ```
    ```bash
    python3 tools/omni-integrations.py soc-dashboards --api <GRAYLOG_API_URL> --ca <CA_FILE> --username admin --token-env GRAYLOG_ADMIN_PASS
@@ -150,7 +150,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
    The plan lists the dashboards to create and `renames`: each old view that a published dashboard `replaces`, with its new title.
    `v2-dlp` needs the DLP source, which a site enables with `"modules": ["dlp"]` (or the `dlp` integration) in `site`, never through `site.sources`; a published dashboard that has no tab for the site stops the plan with the sources it needs.
 2. Publish with a new backup directory, then check tab by tab (`soc-check`) as in [Operating it](#operating-it).
-3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. Without it, `soc` keeps being published under its own title. `tools/verify-installation.py` (check `graylog:soc-dashboard`) then accepts any published catalog dashboard other than the DLP one, because `OMNI - SOC` becomes `OMNI - SOC (ancien)`.
+3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. The vulnerability, backup, certificate, vSphere, Linux, antivirus and NPS tabs exist only in `v2-infra`, so a dashboard that declares `covers` can be retired only when every dashboard that covers it is published: the plan refuses otherwise. Without it, `soc` keeps being published under its own title. `tools/verify-installation.py` (check `graylog:soc-dashboard`) then accepts any published catalog dashboard other than the DLP one, because `OMNI - SOC` becomes `OMNI - SOC (ancien)`.
 4. Roll back with `restore-dashboards socle --backup-dir <dir> --apply`: renamed views get their title back and the created dashboards are deleted.
 > [!WARNING]
 > The older generators (`82-graylog-analytics-dashboard.sh`, `84-dashboards-triage-site.sh`, `tools/dashboards/creer-dashboards-*.py`, and any script kept outside the repository that publishes one of the replaced views by title) create a view under the old title. Do not run them after the activation: they would bring the old title back next to the renamed one.
@@ -163,6 +163,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
 | `key` | Yes | Stable identifier, used by `site.dashboards` bindings. |
 | `title` | Yes | View title in Graylog. |
 | `opt_in` | No | `true`: published only when the site binds the key (`site.dashboards`) or lists it in `site.publish_dashboards`. |
+| `covers` | No | Keys of catalog dashboards whose tabs this one carries; such a dashboard can only be retired (`site.retired_dashboards`) when every dashboard that covers it is published or bound. |
 | `replaces` | No | Titles of views that this dashboard supersedes; they are renamed `<title> (ancien)` when it is published. |
 | `summary`, `description` | No | Short summary for listings; reading guide shown with the view. |
 | `pages` | Yes | Ordered tabs. |

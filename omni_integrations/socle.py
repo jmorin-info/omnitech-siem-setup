@@ -432,6 +432,13 @@ def plan_socle(client, profile):
     stream_ids = _streams_by_title(client)
     items = []
     publish, retired = set(profile.get("publish", [])), set(profile.get("retired", []))
+    # 24/12/2026 (demande jmorin) : on ne met pas de côté un tableau dont les onglets n'ont pas de remplaçant publié.
+    kept = publish | set(profile["dashboards"])
+    for key in sorted(retired):
+        uncovered = sorted(spec["key"] for spec in socle["dashboards"] if key in spec.get("covers", []) and spec["key"] not in kept)
+        if uncovered:
+            raise ValueError("site.retired_dashboards lists %s but some of its tabs only exist in %s: add them to site.publish_dashboards"
+                             % (key, ", ".join(uncovered)))
     bound_titles = {spec["title"] for spec in socle["dashboards"] if spec["key"] in profile["dashboards"]}
     for spec in socle["dashboards"]:
         target = profile["dashboards"].get(spec["key"])

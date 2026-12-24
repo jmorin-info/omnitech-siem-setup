@@ -912,6 +912,7 @@
       "title": "OMNI · Vue d'ensemble",
       "opt_in": true,
       "replaces": ["OMNI - Vue SOC direction", "OMNI - Analytics", "OMNI - Triage & Multi-site"],
+      "covers": ["soc", "soc-complet"],
       "summary": "Direction, détections et incidents à traiter, investigation, chasse (ATT&CK, comportements, menaces), bruit des alertes",
       "description": "Point d'entrée du SOC : les chiffres de la direction, puis ce qui est à traiter maintenant, puis la chasse. Un onglet répond à une question et son préfixe dit à qui il s'adresse. Filtrer : saisir une requête dans la barre de recherche d'un onglet (par exemple user:<compte> ou host:<machine>) filtre tous ses widgets ; cliquer sur une valeur d'un tableau ouvre le menu d'actions de Graylog (rechercher, exclure, ajouter au filtre). Cet ensemble remplace des tableaux plus anciens : voir docs/dashboards.md.",
       "pages": [
@@ -1033,6 +1034,7 @@
       "title": "OMNI · Identités",
       "opt_in": true,
       "replaces": ["OMNI - Identités et AD"],
+      "covers": ["soc", "soc-complet"],
       "summary": "Comptes : Active Directory, comptes à privilèges, Microsoft 365, identités unifiées, cycle de vie",
       "description": "Tout ce qui concerne les comptes, du plus général au plus fin : chiffres clés, authentification AD, comptes d'administration, Microsoft 365, puis la vue par personne (identités unifiées). Filtrer : saisir une requête dans la barre de recherche d'un onglet (par exemple user:<compte> ou host:<machine>) filtre tous ses widgets ; cliquer sur une valeur d'un tableau ouvre le menu d'actions de Graylog (rechercher, exclure, ajouter au filtre). Cet ensemble remplace des tableaux plus anciens : voir docs/dashboards.md.",
       "pages": [
@@ -1134,6 +1136,7 @@
       "title": "OMNI · Réseau et accès distant",
       "opt_in": true,
       "replaces": ["OMNI - Réseau FortiGate VPN"],
+      "covers": ["soc", "soc-complet"],
       "summary": "Pare-feu, VPN et exposition, vue par site, flux, commutateurs, WAF et FortiClient EMS",
       "description": "Le trafic, ses refus et les accès distants : chiffres clés, pare-feu, VPN et exposition à Internet, vue par site, cartographie des flux, puis les équipements d'accès (commutateurs, WAF, FortiClient EMS). Filtrer : saisir une requête dans la barre de recherche d'un onglet (par exemple user:<compte> ou host:<machine>) filtre tous ses widgets ; cliquer sur une valeur d'un tableau ouvre le menu d'actions de Graylog (rechercher, exclure, ajouter au filtre). Cet ensemble remplace des tableaux plus anciens : voir docs/dashboards.md.",
       "pages": [
@@ -1234,6 +1237,7 @@
       "title": "OMNI · Postes et serveurs",
       "opt_in": true,
       "replaces": ["OMNI - Performance postes", "OMNI - Stabilité réseau des postes"],
+      "covers": ["soc", "soc-complet"],
       "summary": "Parc Windows : activité, chasse, démarrage et plantages, mémoire, réseau des postes",
       "description": "L'état du parc de postes et de serveurs Windows : chiffres clés, activité des processus (Sysmon), pistes de chasse, puis la qualité de service (démarrage, plantages, mémoire, coupures réseau et Wi-Fi). Filtrer : saisir une requête dans la barre de recherche d'un onglet (par exemple user:<compte> ou host:<machine>) filtre tous ses widgets ; cliquer sur une valeur d'un tableau ouvre le menu d'actions de Graylog (rechercher, exclure, ajouter au filtre). Cet ensemble remplace des tableaux plus anciens : voir docs/dashboards.md.",
       "pages": [
@@ -1433,6 +1437,7 @@
       "title": "OMNI · Santé de la collecte",
       "opt_in": true,
       "replaces": ["OMNI - Santé du SIEM"],
+      "covers": ["soc", "soc-complet"],
       "summary": "Couverture de la collecte, hôtes muets, robots d'analyse, entrées et émetteurs, santé du SIEM",
       "description": "Est-ce que tout remonte ? Couverture du parc, machines sans nouvelle, robots d'analyse, volume par entrée et par source, et santé du SIEM lui-même. À lire d'abord quand un autre tableau paraît vide : le plus souvent la source ne remonte plus. Filtrer : saisir une requête dans la barre de recherche d'un onglet (par exemple user:<compte> ou host:<machine>) filtre tous ses widgets ; cliquer sur une valeur d'un tableau ouvre le menu d'actions de Graylog (rechercher, exclure, ajouter au filtre). Cet ensemble remplace des tableaux plus anciens : voir docs/dashboards.md.",
       "pages": [
@@ -1490,6 +1495,7 @@
       "title": "OMNI · Infrastructure et cloud",
       "opt_in": true,
       "replaces": [],
+      "covers": ["soc", "soc-complet"],
       "summary": "Vulnérabilités, sauvegardes, certificats, vSphere, serveurs Linux, antivirus et accès réseau (NPS)",
       "description": "L'infrastructure qui ne rentre pas dans les autres tableaux : vulnérabilités et correctifs, sauvegardes, certificats, vSphere, serveurs Linux, antivirus ESET et accès réseau NPS. Optionnel : à publier si l'ancien « OMNI - SOC » doit pouvoir être mis de côté sans perdre ces onglets. Filtrer : saisir une requête dans la barre de recherche d'un onglet (par exemple user:<compte> ou host:<machine>) filtre tous ses widgets ; cliquer sur une valeur d'un tableau ouvre le menu d'actions de Graylog (rechercher, exclure, ajouter au filtre). Cet ensemble remplace des tableaux plus anciens : voir docs/dashboards.md.",
       "pages": [
