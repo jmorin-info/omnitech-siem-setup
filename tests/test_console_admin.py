@@ -713,6 +713,7 @@ def test_admin_front_shares_confirmation_and_drawer():
 
 def test_admin_stylesheet_exists_and_uses_tokens_only():
     css = (ROOT / "mobile" / "soc" / "app-admin.css").read_text(encoding="utf-8")
-    assert ".adm-modal" in css and ".ix-card" in css
     import re
+    rules = re.sub(r"/\*.*?\*/", "", css, flags=re.S)      # a comment naming a class is not a rule
+    assert re.search(r"\.adm-modal\s*\{", rules) and re.search(r"\.ix-card\s*\{", rules)
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css), "no hard-coded colour in app-admin.css"

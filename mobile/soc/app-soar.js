@@ -13,7 +13,6 @@ window.glSearch=function(q,sec){return "/search?q="+encodeURIComponent(q||"*")+"
 window.caseQuery=function(x){const t=String((x&&x.entities)||"").split(/[,;\s]+/).map(v=>v.replace(/^[a-z_]+:/i,"").replace(/"/g,"")).filter(v=>v&&v.length>2).slice(0,4);
   return t.length?t.map(v=>'"'+v+'"').join(" OR "):String((x&&(x.rule||x.title))||"*");};
 let SOARD={};
-window.loadSoar=function(){j("/soar").then(renderSoar).catch(e=>{if(e==="auth")location.reload();else toastNet();});};
 window.renderSoar=function(d){SOARD=d||{};const a=SOARD.active||[],ex=SOARD.exclusions||{},st=ex.dynamic_stats||{};
   $("#skpis").innerHTML=[
     [a.length?"amb":"grn",T("IP bloquées","Blocked IPs"),a.length,T("Bordeaux + Ivry","all site firewalls")],
@@ -37,7 +36,6 @@ window.socUnblock=function(i){const x=(SOARD.active||[])[i];if(!x)return;const e
     .then(r=>{if(r.status===401)throw"auth";return r.json();})
     .then(r=>{if(r.ok){toastOk(r.message||T("Demande enregistrée","Request recorded"));loadSoar();setTimeout(loadSoar,15000);}else toastErr(r.error||T("Refusé","Refused"));})
     .catch(e=>{if(e==="auth")location.reload();else toastNet();});};
-window.loadOps=function(){j("/siem-ops").then(renderOps).catch(()=>toastNet());};
 /* libellés anglais des points d'exploitation (le serveur les rend en français) */
 const OPSL={maj:"Automatic updates",reboot:"Reboot pending",snap:"Index snapshot (daily)",snaptest:"Restore test (weekly)",backup:"Configuration backup (daily)",failed:"Failed services",cert:"Console certificate"};
 const opsEn=v=>String(v||"").replace(/pas encore exécutée/,"not run yet").replace(/^oui$/,"yes").replace(/^non$/,"no").replace(/^aucune?$/,"none").replace(/^(\d+) unités?$/,"$1 unit(s)").replace(/Go libres sur/g,"GB free of").replace(/(\d) Go\b/g,"$1 GB").replace(/(\d) Mo\b/g,"$1 MB").replace(/il y a (\d+) h/g,"$1 h ago").replace(/il y a (\d+) j/g,"$1 d ago").replace(/prochaine :/g,"next:").replace(/\(périodique\)/g,"(periodic)").replace(/^(\d+) j$/,"$1 d").replace(/RESULTAT :/,"RESULT:");
@@ -54,8 +52,12 @@ document.addEventListener("soc:ui",function(){try{if($("#todo")&&$("#todo").firs
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
   const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
   /* 23/12/2026 : la lecture /health que l'actualisation vient de faire est réutilisée (une lecture par cycle au lieu de deux). */
-  const hs=window.SOC_HEALTH,hp=hs&&hs.d&&Date.now()-hs.at<10000?Promise.resolve(hs.d):j("/health").catch(()=>null);
-  Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),hp,cg]).then(([o,s,h,c])=>{
+  /* 24/12/2026 : l'exploitation, les blocages et la santé ne changent pas à la minute : leur dernière lecture est réutilisée 5 min (2 min pour les blocages)
+     (avant, chaque actualisation de la vue d'ensemble les relisait). Les pages Santé, Blocages et Exploitation rafraîchissent ce cache. */
+  const TC=window.SOC_TODO_CACHE=window.SOC_TODO_CACHE||{},FRESH=300000,FRESH_SOAR=120000;
+  const slow=(k,url)=>{const c=TC[k];if(c&&Date.now()-c.at<(k==="soar"?FRESH_SOAR:FRESH))return Promise.resolve(c.d);return j(url).then(d=>{TC[k]={d:d,at:Date.now()};return d;}).catch(()=>null);};
+  const hs=window.SOC_HEALTH,hp=hs&&hs.d&&Date.now()-hs.at<FRESH?Promise.resolve(hs.d):j("/health").then(d=>{window.SOC_HEALTH={d:d,at:Date.now()};return d;}).catch(()=>null);
+  Promise.all([slow("ops","/siem-ops"),slow("soar","/soar"),hp,cg]).then(([o,s,h,c])=>{
   const L=[];const gs=((c&&c.groups)||[]).filter(g=>g.open);
   /* 22/12/2026 (console épurée, lot E2) : singulier / pluriel corrects, ancienneté du plus vieux élément (épuré seulement), chaque ligne ouvre la page déjà filtrée */
   const EP=!(window.socUi&&window.socUi.classic&&window.socUi.classic());

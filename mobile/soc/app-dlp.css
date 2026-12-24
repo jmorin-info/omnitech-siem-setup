@@ -1,5 +1,5 @@
 /* Page DLP de la console SOC : jetons et composants communs (app-tokens.css) uniquement, aucune couleur en dur (clair, sombre, contrastes personnalisés). */
-#p-dlp .dlp-banner { margin: 0 0 var(--sp-3); }
+
 #p-dlp .dlp-note { margin: var(--sp-2) 0; line-height: var(--lh-body); }
 #p-dlp .dlp-small { margin: var(--sp-1) 0; font-size: var(--fs-xs); line-height: var(--lh-body); overflow-wrap: anywhere; }
 #p-dlp .dlp-tabs { display: flex; flex-wrap: wrap; max-width: 100%; margin: 0 0 var(--sp-3); }

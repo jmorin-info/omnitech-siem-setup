@@ -387,7 +387,7 @@
     ms.push({ label: T("Types de journaux actifs", "Active log types"), value: nbr(srcTotal), sub: T("sur 24 h", "over 24 h") });
     masters(host, ms);
 
-    section(host, T("Plateforme", "Platform"), plat, { inlineMax: 4, id: "platform" });
+    section(host, T("Cluster et robots", "Cluster and robots"), plat, { inlineMax: 4, id: "platform" });
     section(host, T("Intégrations attendues", "Expected integrations"), integ, { okLabel: function (n) { return plural(n, "intégration à jour", "intégrations à jour", "integration up to date", "integrations up to date"); }, id: "integrations" });
     /* hôtes silencieux */
     var ds = node("section", "pf-sec"); ds.setAttribute("data-pf-id", "dark");

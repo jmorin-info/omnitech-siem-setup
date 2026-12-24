@@ -195,10 +195,10 @@ window.socLoadGuard=loadGuard;
 setInterval(function(){if(!document.hidden)loadGuard();},LOAD_SCAN_MS);
 var SOAR_OK=false,OPS_OK=false;
 window.loadSoar=function(){var a=q1("#sactive"),k=q1("#skpis");if(a&&!SOAR_OK){if(k)k.innerHTML=skel(4,"skkpi");a.innerHTML=skel(3,"skrow");}
-  j("/soar").then(function(d){SOAR_OK=true;renderSoar(d);}).catch(function(e){if(e==="auth"){location.reload();return;}
+  j("/soar").then(function(d){SOAR_OK=true;(window.SOC_TODO_CACHE=window.SOC_TODO_CACHE||{}).soar={d:d,at:Date.now()};renderSoar(d);}).catch(function(e){if(e==="auth"){location.reload();return;}
     if(!SOAR_OK){if(k)k.innerHTML="";if(a)a.innerHTML=errBox(T("SOAR indisponible","SOAR unavailable"),"loadSoar()");}else toastNet();});};
 window.loadOps=function(){var it=q1("#oitems"),st=q1("#ostatus");if(it&&!OPS_OK){if(st)st.innerHTML=skel(1,"skrow");it.innerHTML=skel(6,"skkpi");}
-  j("/siem-ops").then(function(d){OPS_OK=true;renderOps(d);}).catch(function(e){if(e==="auth"){location.reload();return;}
+  j("/siem-ops").then(function(d){OPS_OK=true;(window.SOC_TODO_CACHE=window.SOC_TODO_CACHE||{}).ops={d:d,at:Date.now()};renderOps(d);}).catch(function(e){if(e==="auth"){location.reload();return;}
     if(!OPS_OK){if(st)st.innerHTML="";if(it)it.innerHTML='<div class="card" style="grid-column:1/-1">'+errBox(T("Exploitation indisponible","Operations unavailable"),"loadOps()")+'</div>';}else toastNet();});};
 
 /* ---------- thème : système / clair / sombre ---------- */

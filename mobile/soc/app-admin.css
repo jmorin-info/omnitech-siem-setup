@@ -57,7 +57,6 @@
 .adm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .adm-toolbar input.search { flex: 1 1 260px; min-width: 0; margin: 0; }
 .adm-toolbar select { flex: 0 0 auto; width: auto; min-width: 180px; margin: 0; }
-.adm-chipline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .adm-link { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .adm-link:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 
@@ -82,7 +81,6 @@
 .ix-card { padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-left: 4px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface-raised); }
 .ix-card--high { border-left-color: var(--sev-high); }
 .ix-card--crit { border-left-color: var(--sev-critical); }
-.ix-card--ok { border-left-color: var(--ok); }
 .ix-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .ix-title { flex: 1 1 260px; min-width: 0; font: var(--fw-semi) var(--fs-md)/var(--lh-tight) var(--font-sans); overflow-wrap: anywhere; }
 .ix-when { margin-left: auto; color: var(--text-2); font-size: var(--fs-xs); }

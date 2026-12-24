@@ -3,7 +3,7 @@
   "use strict";
   var state = { pages: [], selected: "", me: null, config: null, catalog: null, draft: null, serial: 0, preview: null, integrations: [], moduleStatus: {} };
   var root = document.getElementById("modulesRoot");
-  /* 23/12/2026 : libellés FR / EN de la page (l'éditeur d'administration reste en français) */
+  /* 23/12/2026 : libellés FR / EN de la page ; 24/12/2026 : l'éditeur d'administration suit aussi la langue */
   function T(fr, en) { return document.documentElement.lang === "en" ? en : fr; }
   if (!root) return;
   function node(tag, cls, value) {
@@ -75,8 +75,8 @@
       }
     } else {
       var buckets = data.buckets || [], max = Math.max.apply(null, [1].concat(buckets.map(function (b) { return b.count; })));
-      if(data.availability==="field_absent")message(card,"Le champ du widget est absent des messages sélectionnés.",true);
-      else if (!buckets.length) message(card, "Aucune donnée pour ce widget.");
+      if(data.availability==="field_absent")message(card,T("Le champ du widget est absent des messages sélectionnés.", "The widget field is absent from the selected messages."),true);
+      else if (!buckets.length) message(card, T("Aucune donnée pour ce widget.", "No data for this widget."));
       /* 22/12/2026 (intégration) : affichage épuré = courbe (évolution) ou barres (répartition) du module commun ; le classique garde les jauges */
       var drawn = false;
       if (buckets.length && data.availability !== "field_absent" && window.socChart && window.socChart.enabled()) {
@@ -165,7 +165,7 @@
     return {id: "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: title || "Nouveau widget", type: type || "count", field: field || "", size: 10};
   }
   function newPage(preset) {
-    if (state.draft.pages.length >= 20) { window.alert("Vingt pages maximum."); return; }
+    if (state.draft.pages.length >= 20) { window.alert(T("Vingt pages maximum.", "Twenty pages at most.")); return; }
     var template = (state.catalog.integrations || []).filter(function (t) { return t.id === preset; })[0];
     var name = template ? template.name : preset === "vuln" ? "Vulnérabilités du développement" : "Nouvelle page";
     var known = state.moduleStatus[preset] && state.moduleStatus[preset].resources || {};
@@ -185,28 +185,28 @@
   }
   function renderEditor(id) {
     root.replaceChildren(); var toolbar = node("div", "modules-toolbar");
-    toolbar.appendChild(button("Retour aux pages publiées", load));
-    [["custom","Créer une page"]].concat((state.catalog.integrations||[]).map(function(t){return [t.id,"Préréglage "+t.name];})).concat([["vuln","Vulnérabilités"]]).forEach(function (p) {
+    toolbar.appendChild(button(T("Retour aux pages publiées", "Back to published pages"), load));
+    [["custom",T("Créer une page", "Create a page")]].concat((state.catalog.integrations||[]).map(function(t){return [t.id,T("Préréglage ", "Preset ")+t.name];})).concat([["vuln",T("Vulnérabilités", "Vulnerabilities")]]).forEach(function (p) {
       toolbar.appendChild(button(p[1], function () { newPage(p[0]); }));
     }); root.appendChild(toolbar);
-    root.appendChild(node("h2", "", "Pages et widgets de cet environnement"));
-    message(root, "Les réglages restent sur ce serveur. Ils ne modifient pas les dashboards Graylog. Chaque page doit sélectionner au moins un stream et le rôle autorisé à consulter ses données.");
-    (state.catalog.errors || []).forEach(function (e) { message(root, typeof e === "string" ? e : e.error || "Catalogue partiellement indisponible", true); });
+    root.appendChild(node("h2", "", T("Pages et widgets de cet environnement", "Pages and widgets of this environment")));
+    message(root, T("Les réglages restent sur ce serveur. Ils ne modifient pas les dashboards Graylog. Chaque page doit sélectionner au moins un stream et le rôle autorisé à consulter ses données.", "Settings stay on this server. They do not change the Graylog dashboards. Each page must select at least one stream and the role allowed to read its data."));
+    (state.catalog.errors || []).forEach(function (e) { message(root, typeof e === "string" ? e : e.error || T("Catalogue partiellement indisponible", "Catalogue partly unavailable"), true); });
     var layout = node("div", "modules-editor"), list = node("div", "modules-page-list"), form = node("div");
     state.draft.pages.forEach(function (p) { list.appendChild(button(p.title, function () { renderEditor(p.id); }, p.id === id ? "pro-action pro-action-primary" : "pro-action")); });
     layout.appendChild(list); layout.appendChild(form); root.appendChild(layout);
     var p = state.draft.pages.filter(function (v) { return v.id === id; })[0] || state.draft.pages[0];
     if (p) {
       var fields = node("div", "modules-fields");
-      input(fields,"Titre",p.title,function (v) { p.title = v; });
+      input(fields,T("Titre", "Title"),p.title,function (v) { p.title = v; });
       input(fields,"Description",p.description,function (v) { p.description = v; });
-      choice(fields,"Publication",String(p.enabled),[["true","Publiée"],["false","Masquée"]],function (v) { p.enabled = v === "true"; });
-      choice(fields,"Rôle minimum",p.min_role,[["administrateur","Administrateur SOC"],["analyste","Analyste"],["lecteur","Lecteur"]],function (v) { p.min_role = v; });
-      input(fields,"Période en jours (1 à 30)",p.days,function (v) { p.days = Number(v); },"number");
-      input(fields,"Sources normalisées, séparées par des virgules",p.event_sources.join(", "),function (v) { p.event_sources = csv(v); });
-      input(fields,"Identifiants d'intégration",p.integration_ids.join(", "),function (v) { p.integration_ids = csv(v); });
-      input(fields,"Filtre Graylog/Lucene supplémentaire",p.query,function (v) { p.query = v; });
-      var dashboardField = node("fieldset", "modules-streams"); dashboardField.appendChild(node("legend", "", "Dashboards Graylog natifs associés"));
+      choice(fields,"Publication",String(p.enabled),[["true",T("Publiée", "Published")],["false",T("Masquée", "Hidden")]],function (v) { p.enabled = v === "true"; });
+      choice(fields,T("Rôle minimum", "Minimum role"),p.min_role,[["administrateur",T("Administrateur SOC", "SOC administrator")],["analyste",T("Analyste", "Analyst")],["lecteur",T("Lecteur", "Reader")]],function (v) { p.min_role = v; });
+      input(fields,T("Période en jours (1 à 30)", "Period in days (1 to 30)"),p.days,function (v) { p.days = Number(v); },"number");
+      input(fields,T("Sources normalisées, séparées par des virgules", "Normalized sources, comma-separated"),p.event_sources.join(", "),function (v) { p.event_sources = csv(v); });
+      input(fields,T("Identifiants d'intégration", "Integration identifiers"),p.integration_ids.join(", "),function (v) { p.integration_ids = csv(v); });
+      input(fields,T("Filtre Graylog/Lucene supplémentaire", "Additional Graylog/Lucene filter"),p.query,function (v) { p.query = v; });
+      var dashboardField = node("fieldset", "modules-streams"); dashboardField.appendChild(node("legend", "", T("Dashboards Graylog natifs associés", "Associated native Graylog dashboards")));
       var dashboardIds = p.graylog_dashboard_ids || (p.graylog_dashboard_id ? [p.graylog_dashboard_id] : []);
       (state.catalog.dashboards || []).forEach(function (d) {
         var label = node("label"), check = node("input"); check.type = "checkbox"; check.checked = dashboardIds.indexOf(d.id) >= 0;
@@ -218,7 +218,7 @@
         label.appendChild(check); label.appendChild(document.createTextNode(" " + d.title + " (" + d.widgets + " widgets)")); dashboardField.appendChild(label);
       });
       fields.appendChild(dashboardField);
-      form.appendChild(fields); var streams = node("fieldset", "modules-streams"); streams.appendChild(node("legend","","Streams inclus dans la page"));
+      form.appendChild(fields); var streams = node("fieldset", "modules-streams"); streams.appendChild(node("legend","",T("Streams inclus dans la page", "Streams included in the page")));
       (state.catalog.streams || []).forEach(function (s) {
         var label = node("label"), check = node("input"); check.type = "checkbox"; check.checked = p.stream_ids.indexOf(s.id) >= 0;
         check.addEventListener("change",function () { p.stream_ids = p.stream_ids.filter(function (v) { return v !== s.id; }); if(check.checked)p.stream_ids.push(s.id); state.preview=null; });
@@ -231,51 +231,51 @@
         var extended=function(){state.draft.schema_version=2;state.preview=null;};
 
         var box = node("fieldset","modules-widget-editor"); box.appendChild(node("legend","","Widget "+(index+1)));
-        input(box,"Titre",w.title,function(v){w.title=v;});
-        choice(box,"Affichage",w.type,[["count","Compteur"],["timeseries","Évolution temporelle"],["terms","Répartition par champ"],["messages","Journaux"]],function(v){w.type=v;renderEditor(p.id);});
-        if(w.type==="terms") {var field=input(box,"Champ agrégable",w.field,function(v){w.field=v;});field.setAttribute("list","modulesFields");}
-        if(w.type==="terms"||w.type==="messages")input(box,"Nombre de lignes",w.size,function(v){w.size=Number(v);},"number");
+        input(box,T("Titre", "Title"),w.title,function(v){w.title=v;});
+        choice(box,T("Affichage", "Display"),w.type,[["count",T("Compteur", "Counter")],["timeseries",T("Évolution temporelle", "Time series")],["terms",T("Répartition par champ", "Breakdown by field")],["messages",T("Journaux", "Logs")]],function(v){w.type=v;renderEditor(p.id);});
+        if(w.type==="terms") {var field=input(box,T("Champ agrégable", "Aggregable field"),w.field,function(v){w.field=v;});field.setAttribute("list","modulesFields");}
+        if(w.type==="terms"||w.type==="messages")input(box,T("Nombre de lignes", "Number of rows"),w.size,function(v){w.size=Number(v);},"number");
         var filters=node("div","modules-widget-filters");
         (w.filter||[]).forEach(function(clause,number){
-          input(filters,"Champ du filtre",clause.field,function(v){clause.field=v;extended();});
-          input(filters,"Valeurs exactes, séparées par des virgules",clause.values.join(", "),function(v){clause.values=csv(v);extended();});
-          filters.appendChild(button("Retirer ce filtre",function(){w.filter.splice(number,1);extended();renderEditor(p.id);}));
+          input(filters,T("Champ du filtre", "Filter field"),clause.field,function(v){clause.field=v;extended();});
+          input(filters,T("Valeurs exactes, séparées par des virgules", "Exact values, comma-separated"),clause.values.join(", "),function(v){clause.values=csv(v);extended();});
+          filters.appendChild(button(T("Retirer ce filtre", "Remove this filter"),function(){w.filter.splice(number,1);extended();renderEditor(p.id);}));
         });
-        filters.appendChild(button("Ajouter un filtre de widget",function(){if((w.filter||[]).length<8){w.filter=w.filter||[];w.filter.push({field:"event_action",values:[]});extended();renderEditor(p.id);}}));box.appendChild(filters);
-        if(w.type==="messages")input(box,"Colonnes (noms de champs séparés par des virgules)",(w.columns||["timestamp","source","message"]).join(", "),function(v){w.columns=csv(v);extended();});
-        box.appendChild(button("Monter",function(){if(index){p.widgets.splice(index,1);p.widgets.splice(index-1,0,w);state.preview=null;renderEditor(p.id);}}));
-        box.appendChild(button("Retirer ce widget",function(){p.widgets.splice(index,1);state.preview=null;renderEditor(p.id);}));form.appendChild(box);
+        filters.appendChild(button(T("Ajouter un filtre de widget", "Add a widget filter"),function(){if((w.filter||[]).length<8){w.filter=w.filter||[];w.filter.push({field:"event_action",values:[]});extended();renderEditor(p.id);}}));box.appendChild(filters);
+        if(w.type==="messages")input(box,T("Colonnes (noms de champs séparés par des virgules)", "Columns (field names, comma-separated)"),(w.columns||["timestamp","source","message"]).join(", "),function(v){w.columns=csv(v);extended();});
+        box.appendChild(button(T("Monter", "Move up"),function(){if(index){p.widgets.splice(index,1);p.widgets.splice(index-1,0,w);state.preview=null;renderEditor(p.id);}}));
+        box.appendChild(button(T("Retirer ce widget", "Remove this widget"),function(){p.widgets.splice(index,1);state.preview=null;renderEditor(p.id);}));form.appendChild(box);
       });
-      form.appendChild(button("Ajouter un widget",function(){if(p.widgets.length<12){p.widgets.push(widget());state.preview=null;renderEditor(p.id);}}));
-      form.appendChild(button("Supprimer cette page",function(){var drop=function(){state.draft.pages=state.draft.pages.filter(function(x){return x.id!==p.id;});state.preview=null;renderEditor();};
+      form.appendChild(button(T("Ajouter un widget", "Add a widget"),function(){if(p.widgets.length<12){p.widgets.push(widget());state.preview=null;renderEditor(p.id);}}));
+      form.appendChild(button(T("Supprimer cette page", "Delete this page"),function(){var drop=function(){state.draft.pages=state.draft.pages.filter(function(x){return x.id!==p.id;});state.preview=null;renderEditor();};
         /* 21/12/2026 : confirmation commune (socAsk) ; confirm() natif seulement si elle est absente */
-        if(typeof window.socAsk==="function"){window.socAsk({title:"Supprimer la page « "+p.title+" » ?",lead:"La page est retirée du brouillon de configuration ; rien n'est publié avant l'enregistrement.",effects:["La page disparaît du menu une fois la configuration enregistrée."],okLabel:"Supprimer la page",tone:"danger",run:function(){return Promise.resolve({ok:true});}}).then(function(yes){if(yes)drop();});return;}
-        if(window.confirm("Retirer la page « "+p.title+" » de la configuration ?"))drop();}));
-    } else message(form,"Créer une page ou choisir un préréglage pour commencer.");
-    var save = node("section","card modules-save"); var motif=input(save,"Motif du changement","",function(){state.preview=null;});
-    var feedback=node("div"); var publishButton=button("Publier ces réglages",function(){submit(false);});publishButton.disabled=true;
+        if(typeof window.socAsk==="function"){window.socAsk({title:T("Supprimer la page « ", "Delete the page “")+p.title+T(" » ?", "”?"),lead:T("La page est retirée du brouillon de configuration ; rien n'est publié avant l'enregistrement.", "The page is removed from the configuration draft; nothing is published until you save."),effects:[T("La page disparaît du menu une fois la configuration enregistrée.", "The page leaves the menu once the configuration is saved.")],okLabel:T("Supprimer la page", "Delete the page"),tone:"danger",run:function(){return Promise.resolve({ok:true});}}).then(function(yes){if(yes)drop();});return;}
+        if(window.confirm(T("Retirer la page « ", "Remove the page “")+p.title+T(" » de la configuration ?", "” from the configuration?")))drop();}));
+    } else message(form,T("Créer une page ou choisir un préréglage pour commencer.", "Create a page or choose a preset to start."));
+    var save = node("section","card modules-save"); var motif=input(save,T("Motif du changement", "Reason for the change"),"",function(){state.preview=null;});
+    var feedback=node("div"); var publishButton=button(T("Publier ces réglages", "Publish these settings"),function(){submit(false);});publishButton.disabled=true;
     function submit(simulate) {
       feedback.replaceChildren(); publishButton.disabled=true;
-      if(!simulate&&state.preview!==JSON.stringify(state.draft)){message(feedback,"Relancer la simulation après modification.",true);return;}
+      if(!simulate&&state.preview!==JSON.stringify(state.draft)){message(feedback,T("Relancer la simulation après modification.", "Run the simulation again after any change."),true);return;}
       api("/admin/modules",{params:state.draft,simulate:simulate,motif:motif.value}).then(function(result){
-        if(simulate){state.preview=JSON.stringify(state.draft);message(feedback,"Simulation terminée. Vérifier les pages, leurs streams et leurs rôles avant de publier.");
-          if(result.preview&&result.preview.schema_migration)message(feedback,"Migration explicite du format des pages vers le schéma 2 ; une sauvegarde du schéma 1 sera conservée avant publication.");
+        if(simulate){state.preview=JSON.stringify(state.draft);message(feedback,T("Simulation terminée. Vérifier les pages, leurs streams et leurs rôles avant de publier.", "Simulation done. Check the pages, their streams and their roles before publishing."));
+          if(result.preview&&result.preview.schema_migration)message(feedback,T("Migration explicite du format des pages vers le schéma 2 ; une sauvegarde du schéma 1 sera conservée avant publication.", "Explicit migration of the page format to schema 2; a backup of schema 1 is kept before publication."));
           var pre=node("pre","modules-preview",JSON.stringify(result.preview,null,2));feedback.appendChild(pre);publishButton.disabled=!state.me.writes_allowed;
         } else {
-          message(feedback,result.simulation ? "Mode simulation : aucun réglage n'a été modifié." : result.pending ? "Demande transmise pour validation dans Administration." : "Réglages enregistrés.");
+          message(feedback,result.simulation ? T("Mode simulation : aucun réglage n'a été modifié.", "Simulation mode: no setting was changed.") : result.pending ? T("Demande transmise pour validation dans Administration.", "Request sent for approval in Administration.") : T("Réglages enregistrés.", "Settings saved."));
           if(Number.isInteger(result.revision))state.draft.revision=result.revision;
           state.preview=null;state.config=null;
         }
       }).catch(function(e){message(feedback,e.message,true);});
     }
-    save.appendChild(button("Simuler le changement",function(){submit(true);}));save.appendChild(publishButton);save.appendChild(feedback);root.appendChild(save);
-    if(!state.me.writes_allowed)message(save,"Votre réseau n'autorise pas les écritures d'administration.",true);
-    if(state.me.dry_run)message(save,"Le mode simulation global est actif : une publication ne modifiera pas les réglages.");
+    save.appendChild(button(T("Simuler le changement", "Simulate the change"),function(){submit(true);}));save.appendChild(publishButton);save.appendChild(feedback);root.appendChild(save);
+    if(!state.me.writes_allowed)message(save,T("Votre réseau n'autorise pas les écritures d'administration.", "Your network is not allowed to write administration settings."),true);
+    if(state.me.dry_run)message(save,T("Le mode simulation global est actif : une publication ne modifiera pas les réglages.", "Global simulation mode is on: a publication will not change the settings."));
   }
   function openEditor(preset) {
-    root.replaceChildren();message(root,"Lecture des streams, dashboards et champs disponibles…");
+    root.replaceChildren();message(root,T("Lecture des streams, dashboards et champs disponibles…", "Reading the available streams, dashboards and fields…"));
     api("/admin/modules").then(function(result){state.config=result.config;state.catalog=result.catalog||{};state.draft=copy(state.config);state.preview=null;if(typeof preset==="string")newPage(preset);else renderEditor();})
-      .catch(function(e){root.replaceChildren();message(root,e.message,true);root.appendChild(button("Retour",load));});
+      .catch(function(e){root.replaceChildren();message(root,e.message,true);root.appendChild(button(T("Retour", "Back"),load));});
   }
   function renderIntegrations() {
     var epure=!classic(),area=node(epure?"details":"section","modules-integration-catalog");
