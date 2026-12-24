@@ -9,8 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SOC = ROOT / "mobile/soc"
 
 
+def without_comments(text):
+    """Script text minus block comments and whole-line or trailing '//' comments: a name only a comment mentions is not produced."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"(?m)(^|\s)//[^\n]*$", r"\1", text)
+
+
 def code():
-    parts = [p.read_text(encoding="utf-8") for p in SOC.glob("*.js") if ".min." not in p.name]
+    parts = [without_comments(p.read_text(encoding="utf-8")) for p in SOC.glob("*.js") if ".min." not in p.name]
     parts.append((SOC / "index.html").read_text(encoding="utf-8"))
     parts.append((ROOT / "mobile/omni-mobile-api.py").read_text(encoding="utf-8"))
     return "".join(parts)
@@ -62,3 +68,51 @@ def test_style_sheets_stay_balanced_and_without_empty_rules():
         assert css.count("{") == css.count("}"), sheet.name
         assert not re.search(r"[^{};@\s][^{};]*\{\s*\}", css), "empty rule in " + sheet.name
 
+
+# --- 24 December 2026, after review: the opposite direction (a class the scripts do emit must keep its rule) ---
+
+def sheet_text():
+    return "".join(re.sub(r"/\*.*?\*/", "", p.read_text(encoding="utf-8"), flags=re.S) for p in sorted(SOC.glob("*.css")))
+
+
+def has_rule(name, css):
+    return re.search(r"\." + re.escape(name) + r"(?![\w-])", css) is not None
+
+
+# Classes written as literals by the scripts whose rules were once dropped by mistake (the first pruning skipped
+# "app-admin.js" because its name contains "min.js"). Each one must keep a rule in some sheet.
+MUST_KEEP = (
+    "adm-modal", "adm-modal__head", "adm-modal__title", "adm-modal__body", "adm-modal__foot", "adm-askscrim",
+    "adm-ask-field", "adm-ask-check", "adm-ask-err", "adm-diff",
+    "adm-row", "adm-main", "adm-actions", "adm-toolbar", "adm-section-note", "adm-contrast", "adm-sample", "adm-ratio",
+    "adm-color", "adm-color--bad", "adm-colors", "adm-logo-box", "adm-form", "adm-help",
+)
+
+
+def test_classes_emitted_by_the_scripts_keep_their_rule():
+    css = sheet_text()
+    assert [n for n in MUST_KEEP if not has_rule(n, css)] == []
+
+
+# Hooks the scripts emit on purpose with no rule of their own.
+UNSTYLED_HOOKS = {"adm-navlabel", "ix-err", "ix-navlabel"}
+
+
+def test_every_admin_and_interaction_class_written_by_a_script_has_a_rule():
+    css = sheet_text()
+    missing = set()
+    for name in ("app-admin.js", "app-interactions.js"):
+        js = without_comments((SOC / name).read_text(encoding="utf-8"))
+        for lit in re.findall(r'class=\\?"([^"\\<>+]*)\\?"', js):
+            for cls in lit.split():
+                if re.fullmatch(r"(?:adm|ix)-[\w-]+", cls) and not has_rule(cls, css):
+                    missing.add(cls)
+    assert sorted(missing - UNSTYLED_HOOKS) == []
+
+
+def test_confirmation_box_is_positioned_over_the_page():
+    css = sheet_text()
+    box = re.search(r"(?<![\w-])\.adm-modal\s*\{([^}]*)\}", css)
+    assert box and re.search(r"position:\s*fixed", box.group(1)), ".adm-modal must be fixed (window.socAsk renders it in the body)"
+    scrim = re.search(r"(?<![\w-])\.adm-askscrim\s*\{([^}]*)\}", css)
+    assert scrim and "z-index" in scrim.group(1)

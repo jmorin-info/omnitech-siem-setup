@@ -166,9 +166,25 @@ body.compact #nav a {padding:7px 12px;min-height:34px;}
 .adm-tab:focus-visible{outline:2px solid var(--pro-accent);outline-offset:2px}
 .adm-count{display:inline-block;min-width:18px;border-radius:9px;background:var(--sev-high);color:var(--on-sev-solid);font-size:var(--fs-xs);font-weight:700;padding:0 5px;margin-left:4px}
 .adm-card{margin-bottom:14px}
+.adm-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 0;border-bottom:1px solid var(--bd)}
+.adm-row:last-child{border-bottom:0}
+.adm-main{flex:1 1 320px;min-width:0;overflow-wrap:anywhere}
 .adm-meta{color:var(--mut);font-size:12px;margin-top:3px;line-height:1.5}
+.adm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.adm-actions input,.adm-actions select{width:auto;min-width:160px;margin:0}
+.adm-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end}
 .adm-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut)}
-.adm-field input,.adm-field select,.adm-field textarea{width:100%;margin:0;font:inherit;font-size:14px}/* Administration > Apparence */
+.adm-field input,.adm-field select,.adm-field textarea{width:100%;margin:0;font:inherit;font-size:14px}
+.adm-help{font-size:12px;margin-top:10px}
+.adm-key{font-size:var(--fs-xs);color:var(--dim)}
+@media (max-width:760px){.adm-actions{width:100%}.adm-actions input,.adm-actions select{flex:1 1 100%;min-width:0}.adm-form{grid-template-columns:1fr}}
+/* Administration > Apparence */
+.adm-colors{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 16px}
+.adm-color{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--mut);padding:5px 0}
+.adm-color input[type=color]{width:46px;height:32px;padding:2px;margin:0;flex:0 0 auto;cursor:pointer}
+.adm-color .mono{color:var(--fg);font-size:12px}
+.adm-logo-box{width:64px;height:64px;border:1px solid var(--bd);border-radius:10px;background:var(--card2);display:grid;place-items:center;overflow:hidden;color:var(--mut);font-size:var(--fs-xs);text-align:center}
+.adm-logo-box img{max-width:100%;max-height:100%;object-fit:contain;display:block}
 
 /* Chemins d'attaque (jumeau oms-graph v2) */
 .twbar {display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px;}

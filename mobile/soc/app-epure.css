@@ -311,8 +311,17 @@ html:not([data-ui="classic"]) .ui-drawer__section > h3 { color: var(--text-3); f
 html:not([data-ui="classic"]) .ui-drawer .ui-btn--icon { background: var(--fill-1); border: 0; border-radius: var(--r-pill); }
 html:not([data-ui="classic"]) .ui-drawer .ui-btn--icon:hover { background: var(--fill-2); }
 html:not([data-ui="classic"]) .ui-kv dt { color: var(--text-3); font-weight: 500; }
+html:not([data-ui="classic"]) .adm-askscrim { background: color-mix(in srgb, #05070c 42%, transparent); }
+html:not([data-ui="classic"]) .adm-modal { border: 0; box-shadow: var(--sh-3); animation: ep-rise 200ms var(--ease); }
+html:not([data-ui="classic"]) .adm-modal__head { border-bottom: 0; padding: var(--sp-5) var(--sp-5) var(--sp-2); }
+html:not([data-ui="classic"]) .adm-modal__title { font-size: var(--fs-xl); font-weight: var(--fw-title); letter-spacing: var(--ls-title); }
+html:not([data-ui="classic"]) .adm-modal__body { padding: var(--sp-2) var(--sp-5) var(--sp-4); }
+html:not([data-ui="classic"]) .adm-modal__foot { border-top: 0; background: transparent; padding: var(--sp-2) var(--sp-5) calc(var(--sp-5) + env(safe-area-inset-bottom)); }
+html:not([data-ui="classic"]) .adm-diff > div { border: 0; background: var(--fill-1); }
+html:not([data-ui="classic"]) .adm-diff span { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--text-3); }
 @media (max-width: 640px) {
   html:not([data-ui="classic"]) .ui-drawer, html:not([data-ui="classic"]) .ui-drawer--wide, html:not([data-ui="classic"]) .ui-drawer--nested { border-radius: 0; }
+  html:not([data-ui="classic"]) .adm-modal { animation: ep-fade var(--dur) var(--ease); }
   html:not([data-ui="classic"]) .ep-tab { min-height: 40px; }
 }
 /* ---------- 13. Lot E1 : états vides (un mot, une action, aucun bandeau) ---------- */
@@ -581,4 +590,4 @@ html:not([data-ui="classic"]) .globe-legend{ color: #d5dbe6; }
 .acct-act__text { display: flex; flex-direction: column; min-width: 0; }
 .acct-act__text small { color: var(--text-3); font-size: var(--fs-xs); }
 .ep-tabs[hidden], .ep-head[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) { .acct, .ui-scrim{ animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .acct, .ui-scrim, .adm-modal { animation: none !important; } }

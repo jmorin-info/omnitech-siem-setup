@@ -199,12 +199,21 @@ html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tabs { border-
 html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tab { border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); white-space: nowrap; }
 html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tab:hover { background: var(--fill-1); color: var(--text); }
 html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-tab[aria-selected=true] { background: var(--fill-2); color: var(--text); }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-row {
+  display: flex; align-items: center; gap: var(--sp-4, 16px); padding: 12px 0; background: transparent; border: 0; border-bottom: var(--hairline); border-radius: 0;
+}
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-main { flex: 1 1 auto; min-width: 0; }
 html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-meta {
   margin-top: 2px; color: var(--text-3); font-size: var(--fs-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-actions { flex: none; display: flex; flex-wrap: wrap; gap: var(--sp-2, 8px); justify-content: flex-end; }
 html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-field input, html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-field select, html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-field textarea { background: var(--fill-1); border: 0; }
 html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-note { background: transparent; border: 0; border-left: 2px solid var(--sev-high); border-radius: 0; padding: 2px 0 2px 12px; }
 html:not([data-ui="classic"]) #p-admin .e5-head, html:not([data-ui="classic"]) #p-interactions .e5-head { margin-bottom: var(--sp-3, 12px); }
+@media (max-width: 640px) {
+  html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-row { flex-direction: column; align-items: stretch; gap: var(--sp-2, 8px); }
+  html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .adm-actions { justify-content: flex-start; }
+}
 html:not([data-ui="classic"]) #kpiRoot .ui-table-caption { display: none; }
 html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-pill:is(.ui-pill--ok, .ui-pill--info, .ui-pill--idle), html:not([data-ui="classic"]) :is(#p-admin, #p-interactions) .ui-pill:not([class*="--"]) {
   background: var(--fill-1); border-color: transparent; color: var(--text-2);
