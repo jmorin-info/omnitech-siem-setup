@@ -18,10 +18,13 @@ from .client import _keep_visible_copy, _new_object_id, execute_tab, view_titles
 
 SOURCES_FILE = CATALOG / "sources.json"
 SOCLE_FILE = CATALOG / "socle" / "dashboards.json"
+MIGRATION_FILE = CATALOG / "socle" / "dashboards-v2-migration.json"
 EVENTS_STREAM = "000000000000000000000002"   # Graylog "All events" stream (fixed identifier)
+SYSTEM_STREAM = "000000000000000000000003"   # Graylog "All system events" stream (fixed identifier)
 SOCLE_TYPES = WIDGET_TYPES - {"map"}
 SERIES = re.compile(r"(count)\(\)|(card|latest|max|min|avg|sum)\(([A-Za-z_][A-Za-z0-9_.]*)\)")
-SCOPES = {"sources", "all", "events"}
+SCOPES = {"sources", "all", "events", "system"}
+FATES = {"carried", "merged", "retired"}
 VISUALIZATIONS = {"numeric", "table", "bar", "line", "area", "pie", "heatmap", "scatter", "map"}
 OBJECT_ID = re.compile(r"[a-f0-9]{24}")
 IDENT = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -195,11 +198,104 @@ def check_socle(capabilities, socle):
     return problems
 
 
+# ----------------------------------------------------------------- migration table (historic widgets -> consolidated set)
+def load_migration(path=MIGRATION_FILE):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if data.get("schema_version") != 1 or not isinstance(data.get("rows"), list):
+        raise ValueError("Unsupported dashboards migration table")
+    return data
+
+
+def _measure(page, widget):
+    """What a widget measures, whatever its title: used to prove that a widget was carried over unchanged."""
+    query = re.sub(r"[()\s]+", "", widget.get("query", "")).lower()
+    series = [] if widget["type"] == "messages" else sorted(widget.get("series", ["count()"]))
+    return (widget["type"] == "messages", widget["type"] == "timeline", "" if query == "*" else query, widget.get("field"), widget.get("field2"),
+            widget.get("split"), bool(widget.get("split_time")), series, effective_range(page, widget))
+
+
+def check_migration(socle, migration):
+    """Offline proof that nothing is lost: every widget of the historic dashboards has one row saying where it went.
+
+    A row is carried (same measure, one target), merged (targets and a note) or retired (a note saying why). Rows of the
+    catalog dashboards are checked against the catalog; rows of the views that only exist in Graylog are checked against
+    the widget count recorded when the views were read (plan_socle compares them with the live views, GET only)."""
+    specs = {spec["key"]: spec for spec in socle["dashboards"]}
+    new = {(spec["key"], page["title"], widget["title"]): (page, widget)
+           for spec in socle["dashboards"] if "replaces" in spec for page in spec["pages"] for widget in page["widgets"]}
+    problems, seen, holders = [], {}, {}
+    for row in migration["rows"]:
+        where = " / ".join(str(row.get(k)) for k in ("from", "tab", "widget"))
+        identity = (row.get("from"), row.get("tab"), row.get("widget"), row.get("occurrence", 1))
+        if identity in seen:
+            problems.append(where + ": listed twice")
+        seen[identity] = row
+        fate, targets = row.get("fate"), [(t.get("dashboard"), t.get("tab"), t.get("widget")) for t in row.get("to", [])]
+        if fate not in FATES:
+            problems.append(where + ": unknown fate " + str(fate))
+            continue
+        for target in targets:
+            if target not in new:
+                problems.append(where + ": target not in the consolidated set: " + " / ".join(map(str, target)))
+        targets = [t for t in targets if t in new]
+        if fate == "retired" and (row.get("to") or not row.get("note")):
+            problems.append(where + ": a retired widget has no target and says why")
+        if fate == "merged" and (not targets or not row.get("note")):
+            problems.append(where + ": a merged widget names its targets and says how to read them")
+        if fate == "carried" and len(row.get("to", [])) != 1:
+            problems.append(where + ": a carried widget has exactly one target")
+        if row.get("window") == "tab" and any(new[t][1].get("range") for t in targets):
+            problems.append(where + ": window=tab needs targets that follow the time selector of their tab")
+        holders.setdefault(row.get("from"), set()).update(t[0] for t in targets)
+        if fate == "carried" and targets and row.get("from") in migration.get("catalog", []):
+            source = specs.get(row["from"], {"pages": []})
+            found = [(p, w) for p in source["pages"] if p["title"] == row["tab"] for w in p["widgets"] if w["title"] == row["widget"]]
+            if found and _measure(*found[0]) != _measure(*new[targets[0]]):
+                problems.append(where + ": carried but the target measures something else")
+    for key in migration.get("catalog", []):
+        if key not in specs:
+            problems.append(key + ": unknown catalog dashboard")
+            continue
+        widgets = {(page["title"], widget["title"]) for page in specs[key]["pages"] for widget in page["widgets"]}
+        listed = {(tab, widget) for source, tab, widget, _ in seen if source == key}
+        problems += ["%s / %s / %s: historic widget without a row" % ((key,) + item) for item in sorted(widgets - listed)]
+        problems += ["%s / %s / %s: row for a widget that no longer exists" % ((key,) + item) for item in sorted(listed - widgets)]
+        # covers: the dashboards that hold the widgets of a historic dashboard, declared only when nothing of it was retired.
+        declared = {spec["key"] for spec in socle["dashboards"] if key in spec.get("covers", [])}
+        retired = [row for row in migration["rows"] if row.get("from") == key and row.get("fate") == "retired"]
+        if declared and retired:
+            problems.append("%s: declared as covered while %d of its widgets are retired" % (key, len(retired)))
+        if declared and declared != holders.get(key, set()):
+            problems.append("%s: covers says %s, the table says %s" % (key, sorted(declared), sorted(holders.get(key, set()))))
+        if not declared and not retired:
+            problems.append(key + ": fully carried but no dashboard declares that it covers it")
+    replaced = {old: spec["key"] for spec in socle["dashboards"] for old in spec.get("replaces", [])}
+    for title, view in migration.get("views", {}).items():
+        count = sum(1 for source, _, _, _ in seen if source == title)
+        if count != view.get("widgets"):
+            problems.append("%s: %d rows for %s widgets" % (title, count, view.get("widgets")))
+        if replaced.get(title) != view.get("replaced_by"):
+            problems.append(title + ": replaced_by does not match the catalog")
+    problems += [title + ": replaced view without rows" for title in sorted(set(replaced) - set(migration.get("views", {})))]
+    known = set(migration.get("catalog", [])) | set(migration.get("views", {}))
+    problems += [str(source) + ": rows from an undeclared source" for source in sorted({str(i[0]) for i in seen} - known)]
+    return problems
+
+
+def migrated_widgets(migration, socle, title):
+    """(tab, widget) pairs the table knows for a Graylog view title (its own rows, or those of the catalog dashboards so titled)."""
+    sources = {title} | {spec["key"] for spec in socle["dashboards"] if spec["title"] == title}
+    return {(row["tab"], row["widget"]) for row in migration["rows"] if row["from"] in sources}
+
+
 def validate_socle():
     capabilities, socle = load_capabilities(), load_socle()
     problems = check_socle(capabilities, socle)
     if problems:
         raise ValueError("socle dashboards: " + "; ".join(" / ".join(item) for item in problems))
+    lost = check_migration(socle, load_migration())
+    if lost:
+        raise ValueError("dashboards migration table: " + "; ".join(lost[:20]) + (" (+%d)" % (len(lost) - 20) if len(lost) > 20 else ""))
     widgets = sum(len(page["widgets"]) for spec in socle["dashboards"] for page in spec["pages"])
     return {"id": "socle", "revision": socle["revision"], "dashboards": len(socle["dashboards"]), "widgets": widgets,
             "sources": len(capabilities["sources"]), "features": len(capabilities["features"]),
@@ -290,6 +386,8 @@ def resolve_scope(capabilities, page, widget, enabled, stream_ids):
         return [], ""
     if scope == "events":
         return [EVENTS_STREAM], ""
+    if scope == "system":
+        return [SYSTEM_STREAM], ""
     titles = widget.get("stream_titles", page.get("stream_titles"))
     if titles:
         # Page reprise d'un dashboard historique : ses streams, limités à ceux qui existent sur le site.
@@ -435,10 +533,17 @@ def plan_socle(client, profile):
     # 24/12/2026 (demande jmorin) : on ne met pas de côté un tableau dont les onglets n'ont pas de remplaçant publié.
     kept = publish | set(profile["dashboards"])
     for key in sorted(retired):
-        uncovered = sorted(spec["key"] for spec in socle["dashboards"] if key in spec.get("covers", []) and spec["key"] not in kept)
+        covering = [spec["key"] for spec in socle["dashboards"] if key in spec.get("covers", [])]
+        uncovered = sorted(set(covering) - kept)
         if uncovered:
             raise ValueError("site.retired_dashboards lists %s but some of its tabs only exist in %s: add them to site.publish_dashboards"
                              % (key, ", ".join(uncovered)))
+        # A dashboard that nothing covers may only be listed to keep it unpublished (its same-titled variant is the one on screen).
+        twin = any(other["title"] == specs[key]["title"] and other["key"] in retired and other["key"] != key
+                   and any(other["key"] in spec.get("covers", []) for spec in socle["dashboards"]) for other in socle["dashboards"])
+        if not covering and (not twin or _is_displayed(client, views, socle, specs[key], profile["enabled"])):
+            raise ValueError("site.retired_dashboards lists %s but no published dashboard replaces its tabs%s: keep it"
+                             % (key, ", and it is the dashboard displayed on this site" if twin else ""))
     bound_titles = {spec["title"] for spec in socle["dashboards"] if spec["key"] in profile["dashboards"]}
     for spec in socle["dashboards"]:
         target = profile["dashboards"].get(spec["key"])
@@ -475,9 +580,49 @@ def plan_socle(client, profile):
                       "pages": [s["titles"]["tab"]["title"] for s in built["view"]["state"].values()],
                       "widgets": len(built["widgets"]), "omitted": len(dropped),
                       "vanishing": [" / ".join(map(str, v)) for v in vanishing]})
+    renames = _plan_renames(views, specs, items, retired)
     return {"catalog": "socle", "revision": socle["revision"], "legacy_site": profile["legacy"],
             "sources": profile["sources"], "features": profile["features"], "dashboards": items,
-            "renames": _plan_renames(views, specs, items, retired)}
+            "renames": renames, "unmapped_widgets": _unmapped_widgets(client, socle, renames)}
+
+
+def _tab_titles(view):
+    return {state.get("titles", {}).get("tab", {}).get("title") for state in (view.get("state") or {}).values()} - {None}
+
+
+def _is_displayed(client, views, socle, spec, enabled):
+    """GET only: does the view titled like this dashboard show its tabs, rather than those of a same-titled variant?"""
+    same = [view_id for view_id, view in views.items() if view.get("title") == spec["title"] and view.get("type") == "DASHBOARD"]
+    if len(same) != 1:
+        return False
+    shown = _tab_titles(client.call("GET", "/views/" + same[0]))
+    if not shown:
+        return False
+
+    def likeness(candidate):
+        tabs = {page["title"] for page in select_pages(candidate, enabled)}
+        return len(tabs & shown) / len(tabs | shown)
+    variants = [candidate for candidate in socle["dashboards"] if candidate["title"] == spec["title"]]
+    return likeness(spec) > 0 and likeness(spec) == max(likeness(candidate) for candidate in variants)
+
+
+def _unmapped_widgets(client, socle, renames):
+    """GET only: widgets of the views about to be set aside that the migration table does not know (added by hand since)."""
+    if not renames:
+        return []
+    migration, unknown = load_migration(), []
+    for rename in renames:
+        known = migrated_widgets(migration, socle, rename["title"])
+        view = client.call("GET", "/views/" + rename["view_id"])
+        for state in (view.get("state") or {}).values():
+            tab = state.get("titles", {}).get("tab", {}).get("title")
+            for widget in state.get("widgets", []):
+                title = state.get("titles", {}).get("widget", {}).get(widget.get("id"))
+                if (tab, title) not in known:
+                    unknown.append({"view": rename["title"], "tab": tab, "widget": title})
+    return unknown
+
+
 def _plan_renames(views, specs, items, retired):
     """Views kept visible under « <title> (ancien) » : retired socle dashboards and the old views a published one replaces."""
     published = {item["view_id"] for item in items if item["view_id"]}
@@ -566,7 +711,9 @@ def check_socle_site(client, profile, *, wait_seconds=120):
     capabilities, socle = load_capabilities(), load_socle()
     stream_ids = _streams_by_title(client)
     specs = {spec["key"]: spec for spec in socle["dashboards"]}
-    report, failures = [], 0
+    report, failures, absent = [], 0, 0
+    # Names of every indexed field (one GET): an empty widget whose field was never indexed is not "empty as expected".
+    indexed = set(client.call("GET", "/system/fields").get("fields") or [])
     for item in plan["dashboards"]:
         if not item["view_id"]:
             report.append({"dashboard": item["title"], "status": "not-deployed"})
@@ -603,14 +750,19 @@ def check_socle_site(client, profile, *, wait_seconds=120):
                 status = "ok"
             else:
                 status = "expected-empty" if widget.get("may_be_empty") else "empty"
+            missing = sorted(widget_used_fields(widget) - indexed) if indexed and status in ("empty", "expected-empty") else []
             entry = {"dashboard": item["title"], "page": page, "widget": widget["title"], "status": status, "total": total}
+            if missing:
+                # Distinct from an empty result: the source (or the collection step that writes the field) is not there.
+                entry.update(status="field-absent", missing_fields=missing)
+                absent += 1
             if status == "expected-empty":
                 entry["reason"] = widget["may_be_empty"]
             if status in ("error", "empty"):
                 failures += 1
             report.append(entry)
     return {"catalog": "socle", "sources": profile["sources"], "features": profile["features"],
-            "failures": failures, "widgets": report}
+            "failures": failures, "field_absent": absent, "widgets": report}
 
 
 def discover_sources(client, *, days=7):
