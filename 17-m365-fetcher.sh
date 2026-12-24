@@ -232,17 +232,35 @@ def risk(r, ts):
         "_m365_id": r.get("id"),
     }
 
+# 1. signIns ; 2. directoryAudits ; 3. riskDetections (403 toleree : licence absente)
+FAMILLES = (
+    ("signins", f"{GRAPH}/auditLogs/signIns?$filter=createdDateTime ge {{cur}}&$orderby=createdDateTime asc&$top=200",
+     "createdDateTime", signin),
+    ("audits", f"{GRAPH}/auditLogs/directoryAudits?$filter=activityDateTime ge {{cur}}&$orderby=activityDateTime asc&$top=200",
+     "activityDateTime", audit),
+    ("risks", f"{GRAPH}/identityProtection/riskDetections?$filter=detectedDateTime ge {{cur}}&$orderby=detectedDateTime asc&$top=200",
+     "detectedDateTime", risk),
+)
+
 def main():
-    st = load_state(); tok = token(); sent = 0
-    # 1. signIns ; 2. directoryAudits ; 3. riskDetections (403 toleree : licence absente)
-    sent += collecter(tok, st, "signins", f"{GRAPH}/auditLogs/signIns?$filter=createdDateTime ge {{cur}}&$orderby=createdDateTime asc&$top=200",
-                      "createdDateTime", signin)
-    sent += collecter(tok, st, "audits", f"{GRAPH}/auditLogs/directoryAudits?$filter=activityDateTime ge {{cur}}&$orderby=activityDateTime asc&$top=200",
-                      "activityDateTime", audit)
-    sent += collecter(tok, st, "risks", f"{GRAPH}/identityProtection/riskDetections?$filter=detectedDateTime ge {{cur}}&$orderby=detectedDateTime asc&$top=200",
-                      "detectedDateTime", risk)
+    """24/12/2026 (deuxieme passe) : une famille que Graph refuse (reponse HTTP d'erreur, par exemple 504 sur les
+    connexions pendant 3 h le 17/12) n'empeche plus de collecter les suivantes ; le passage se termine quand meme
+    en erreur (code 1), avec la premiere erreur rencontree. Une panne de transport (DNS, reseau, entree GELF
+    fermee) touche toutes les familles : on s'arrete tout de suite, comme avant, sans tripler les attentes."""
+    st = load_state(); tok = token(); sent = 0; echecs = []
+    for cle, url, champ_date, construire in FAMILLES:
+        try:
+            sent += collecter(tok, st, cle, url, champ_date, construire)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or (e.url and e.url.startswith(ENV["GELF_URL"])):
+                raise      # limitation de debit (commune a tout le locataire) ou entree GELF qui refuse : inutile d'insister
+            echecs.append((cle, e))
     save_state(st)
-    log(f"OK - {sent} message(s) envoye(s) (curseurs: {st})")
+    curseurs = {cle: st[cle] for cle in PHASES}                        # sans les listes d'identifiants deja envoyes
+    if echecs:
+        log(f"PARTIEL - {sent} message(s) envoye(s), famille(s) en erreur : {', '.join(cle for cle, _ in echecs)} (curseurs: {curseurs})")
+        raise echecs[0][1]
+    log(f"OK - {sent} message(s) envoye(s) (curseurs: {curseurs})")
 
 if __name__ == "__main__":
     try:

@@ -29,3 +29,80 @@ def test_every_robot_ends_with_a_newline():
     robots = sorted(p for p in list(SBIN.iterdir()) + list((ROOT / "triage").glob("omni-*")) if p.is_file())
     missing = [p.name for p in robots if not p.read_bytes().endswith(b"\n")]
     assert not missing, f"no final newline: {missing}"
+
+# ------------------------------------------------------------------ omni-m365-fetch: one family down
+def _m365(tmp_path, monkeypatch, graph, state):
+    env = tmp_path / "omni-m365"
+    env.write_text("M365_CLIENT_ID=c\nM365_CLIENT_SECRET=s\nM365_TENANT_ID=t\nGELF_URL=http://gelf.invalid/gelf\nBACKFILL_HOURS=24\n", encoding="utf-8")
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    text = (SBIN / "omni-m365-fetch").read_text(encoding="utf-8")
+    text = text.replace("/etc/default/omni-m365", str(env)).replace("/var/lib/omni-m365", str(state_dir))
+    script = tmp_path / "x-omni-m365-fetch"
+    script.write_text(text, encoding="utf-8")
+    sent, calls = [], []
+
+    def urlopen(request, timeout=0):
+        url = request.full_url
+        if "oauth2" in url:
+            return Response(json.dumps({"access_token": "x"}).encode())
+        if url.startswith("http://gelf.invalid"):
+            sent.append(json.loads(request.data))
+            return Response(b"")
+        calls.append(url)
+        answer = graph(url)
+        if isinstance(answer, BaseException):
+            raise answer
+        return Response(json.dumps(answer).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    return runpy.run_path(str(script), run_name="omni_m365_second_pass"), sent, state_dir, calls
+
+
+START = {"signins": "2026-12-01T09:00:00Z", "audits": "2026-12-01T09:00:00Z", "risks": "2026-12-01T09:00:00Z"}
+AUDIT = {"id": "a1", "activityDateTime": "2026-12-01T11:00:00Z", "activityDisplayName": "Add member",
+         "initiatedBy": {"user": {"userPrincipalName": "admin@example.test"}}, "targetResources": [{"displayName": "grp"}]}
+RISK = {"id": "r1", "detectedDateTime": "2026-12-01T12:00:00Z", "riskEventType": "leakedCredentials",
+        "userPrincipalName": "user1@example.test", "ipAddress": "192.0.2.7"}
+
+
+def test_m365_family_refused_by_graph_does_not_block_the_next_ones(tmp_path, monkeypatch, capsys):
+    # 17 December: the sign-in query answered 504 for more than three hours; audits and risk detections
+    # were not collected either, although Graph served them
+    def graph(url):
+        if "signIns" in url:
+            return urllib.error.HTTPError(url, 504, "Gateway Timeout", {}, None)
+        return {"value": [AUDIT]} if "directoryAudits" in url else {"value": [RISK]}
+    ns, sent, state_dir, calls = _m365(tmp_path, monkeypatch, graph, START)
+    with pytest.raises(urllib.error.HTTPError) as error:                 # the pass still ends in error (exit 1)
+        ns["main"]()
+    assert error.value.code == 504
+    assert [m["_m365_type"] for m in sent] == ["audit", "risk"]
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["signins"] == START["signins"]                           # the failed family is asked again next time
+    assert saved["audits"] == "2026-12-01T11:00:00Z" and saved["risks"] == "2026-12-01T12:00:00Z"
+    out = capsys.readouterr().out
+    assert "PARTIEL - 2 message(s)" in out and "famille(s) en erreur : signins" in out
+    assert "_ids" not in out.split("PARTIEL", 1)[1]                       # the summary shows cursors, not id lists
+
+
+def test_m365_transport_failure_or_throttling_stops_at_once(tmp_path, monkeypatch):
+    # no network or tenant-wide throttling hits every family: no point in waiting three times
+    ns, sent, _, calls = _m365(tmp_path, monkeypatch, lambda url: urllib.error.URLError("Name or service not known"), START)
+    with pytest.raises(urllib.error.URLError):
+        ns["main"]()
+    assert all("signIns" in url for url in calls) and sent == []
+    other = tmp_path / "throttled"
+    other.mkdir()
+    ns, sent, _, calls = _m365(other, monkeypatch, lambda url: urllib.error.HTTPError(url, 429, "slow down", {"Retry-After": "1"}, None), START)
+    with pytest.raises(urllib.error.HTTPError):
+        ns["main"]()
+    assert all("signIns" in url for url in calls)
+
+
+def test_m365_success_summary_lists_the_three_cursors_only(tmp_path, monkeypatch, capsys):
+    ns, sent, _, _ = _m365(tmp_path, monkeypatch, lambda url: {"value": [AUDIT]} if "directoryAudits" in url else {"value": []}, START)
+    ns["main"]()
+    line = [l for l in capsys.readouterr().out.splitlines() if " OK - " in l][0]
+    assert "OK - 1 message(s)" in line and "'audits': '2026-12-01T11:00:00Z'" in line and "_ids" not in line
