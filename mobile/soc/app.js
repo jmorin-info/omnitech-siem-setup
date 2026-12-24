@@ -199,6 +199,7 @@ document.querySelectorAll("#nav a").forEach(a=>a.onclick=()=>{
   if(pg==="deploy"){j("/deploy").then(d=>renderDeploy(d)).catch(pageFail("#depWrap","deploy"));}
   if(pg==="soar"&&window.loadSoar){loadSoar();}
   if(pg==="ops"&&window.loadOps){loadOps();}
+  socPageRefresh(pg);
   if(pg==="globe"){const gw=$("#globeCanvas");if(gw&&!window.Globe)gw.innerHTML='<div class="muted" style="position:absolute;inset:0;display:grid;place-items:center">'+(LANG==="en"?"Loading the 3D map…":"Chargement de la carte 3D…")+'</div>';
     loadGlobe();}});
 document.querySelectorAll("#nav a").forEach((a,i)=>{if(i<9)a.title=(LANG==="en"?"Shortcut ":"Raccourci ")+(i+1);});
@@ -460,6 +461,20 @@ function invTlChart(id,tl){INVTL[id]=tl;const cv=$("#"+id);if(!cv)return;
 document.addEventListener("soc:ui",function(){try{if(LAST_TS)renderTs(LAST_TS);Object.keys(INVTL).forEach(function(id){if($("#"+id))invTlChart(id,INVTL[id]);});}catch(e){}});
 
 async function loadAll(opts){
+  const page=opts&&opts.page||null,navOnly=!!(page&&opts.minAge!=null);
+  const sc=window.socScope||"behavior";
+  /* 23/12/2026 : une réponse demandée pour une portée quittée entre-temps n'est plus dessinée (elle s'affichait sous le titre de la nouvelle portée). */
+  const inScope=show=>d=>{if((window.socScope||"behavior")===sc)show(d);};
+  const all=[
+    // 21/12/2026 : indicateurs en objets distincts (/overview-stats) ; courbe, tactiques et top suivent la portée choisie
+    ["/overview-stats","",k=>renderKpis(k),"#kpis"],["/timeseries","?scope="+sc,inScope(ts=>renderTs(ts))],["/by-tactic","?scope="+sc,inScope(tac=>renderTac(tac))],
+    ["/top-detections","?scope="+sc,inScope(det=>renderDet(det))],["/top-sources","",src=>renderSrc(src)],["/case-groups","",inc=>renderCases(inc)],
+    ["/attack-matrix","",mtx=>renderMatrix(mtx.matrix)],["/health","",h=>{window.SOC_HEALTH={d:h,at:Date.now()};renderHealth(h);},"health"],["/risk","",r=>renderRisk(r),"risk"]];
+  const parts=all.filter(x=>wantRead(x[0],opts)).map(x=>[x[0]+x[1],x[2],x[3],x[0]]);
+  const tail=[["/leaks2",l=>renderLeaks(l)],["/kpi-trend",t=>{KTREND_FROM=t.data_from||null;renderKpiTrend(t.trend);}],
+    ["/geo",g=>renderGeo(g)],["/attack-graph",a=>renderSentinelPosture(a)]].filter(x=>wantRead(x[0],opts));
+  const needTodo=!!window.loadTodo&&(!page||page==="overview"),needGlobe=!navOnly&&!!$("#p-globe")&&$("#p-globe").classList.contains("on");
+  if(page&&!parts.length&&!tail.length&&!(navOnly?false:needTodo)&&!needGlobe)return;
   // Actualisation automatique : silencieuse (aucune icône qui tourne toutes les minutes).
   QUIET_RELOAD=!!(opts&&opts.quiet)&&!document.body.classList.contains("firstload");
   RELOADING=true;if(!QUIET_RELOAD)setSpin(true);tickUpd();
@@ -467,29 +482,19 @@ async function loadAll(opts){
   try{
     // Chaque bloc s'affiche dès que sa lecture répond : un point d'API lent ne bloque plus toute la page,
     // et une lecture en échec n'affiche « indisponible » que pour son propre bloc.
-    /* 23/12/2026 : une réponse demandée pour une portée quittée entre-temps n'est plus dessinée (elle s'affichait sous le titre de la nouvelle portée). */
-    const sc=window.socScope||"behavior",inScope=show=>d=>{if((window.socScope||"behavior")===sc)show(d);};
-    const parts=[
-      // 21/12/2026 : indicateurs en objets distincts (/overview-stats) ; courbe, tactiques et top suivent la portée choisie
-      ["/overview-stats",k=>renderKpis(k),"#kpis"],["/timeseries?scope="+sc,inScope(ts=>renderTs(ts))],["/by-tactic?scope="+sc,inScope(tac=>renderTac(tac))],
-      ["/top-detections?scope="+sc,inScope(det=>renderDet(det))],["/top-sources",src=>renderSrc(src)],["/case-groups",inc=>renderCases(inc)],
-      ["/attack-matrix",mtx=>renderMatrix(mtx.matrix)],["/health",h=>{window.SOC_HEALTH={d:h,at:Date.now()};renderHealth(h);},"health"],["/risk",r=>renderRisk(r),"risk"]];
-    const out=await Promise.all(parts.map(([u,show])=>j(u).then(d=>{show(d);return {ok:true,d:d};}).catch(e=>({ok:false,e:e}))));
+    const out=await Promise.all(parts.map(([u,show,,base])=>j(u).then(d=>{show(d);READ_OK[base]=Date.now();return {ok:true,d:d};}).catch(e=>({ok:false,e:e}))));
     if(out.some(x=>x.e==="auth"))throw"auth";
-    loadDetections();
+    if(!page||page==="detections")loadDetections();
     const cachedTimes=out.filter(x=>x.ok).map(x=>(x.d&&x.d._socCachedAt)||0).filter(Boolean);
     cachedAt=cachedTimes.length?Math.min(...cachedTimes):0;
-    DATA_AGE=Math.max(0,...out.filter(x=>x.ok&&x.d&&typeof x.d.age_s==="number").map(x=>x.d.age_s));
+    const ages=out.filter(x=>x.ok&&x.d&&typeof x.d.age_s==="number").map(x=>x.d.age_s);if(ages.length||!page)DATA_AGE=Math.max(0,...ages);
     const failed=parts.filter((p,i)=>!out[i].ok);
     failed.forEach(p=>{if(p[2])renderUnavailable(p[2]);});
-    if($("#p-globe")&&$("#p-globe").classList.contains("on")&&!await loadGlobe())throw new Error("Map refresh failed");
+    if(needGlobe&&!await loadGlobe())throw new Error("Map refresh failed");
     if(failed.length)throw new Error("SIEM partial refresh: "+failed.map(p=>p[0]).join(","));
     completed=true;
-    j("/leaks2").then(l=>renderLeaks(l)).catch(()=>{});
-    j("/kpi-trend").then(t=>{KTREND_FROM=t.data_from||null;renderKpiTrend(t.trend);}).catch(()=>{});
-    if(window.loadTodo)loadTodo();
-    j("/geo").then(g=>renderGeo(g)).catch(()=>{});
-    j("/attack-graph").then(a=>renderSentinelPosture(a)).catch(()=>{});
+    tail.forEach(([u,show])=>j(u).then(d=>{show(d);READ_OK[u]=Date.now();}).catch(()=>{}));
+    if(needTodo)loadTodo();
     // /graph et /report : charges a l'ouverture de leur onglet (cf. routeur #nav) -
     // evite de relancer le graphe lourd + la matrice 300-termes toutes les 60 s.
   }catch(e){if(e==="auth"||!(e&&e.message&&e.message.indexOf("SIEM partial refresh")===0))renderUnavailable();if(e==="auth"){toastWarn(LANG==="en"?"Session expired — signing in to the SOC console again…":"Session expirée — reconnexion à la console SOC…",{title:"Session",sticky:true});setTimeout(()=>location.reload(),1200);}else{toastNet();}}
@@ -499,8 +504,27 @@ async function loadAll(opts){
     if(completed&&!cachedAt){LAST_REFRESH_FAILED=false;markUpdated();}
     else{LAST_REFRESH_FAILED=true;tickUpd();}
     document.dispatchEvent(new CustomEvent("soc:data-state",{detail:{ok:completed&&!cachedAt,cachedAt:cachedAt,lastSuccess:UPD_AT}}));
+    if(NAV_PENDING){const pg=NAV_PENDING;NAV_PENDING=null;setTimeout(()=>socPageRefresh(pg),0);}
   }
 }
+/* 24/12/2026 (qualité console) : actualisation ciblée.
+   Avant, chaque cycle (60 s) relisait les 16 points d'API quelle que soit la page affichée. Désormais une lecture n'est refaite que si la
+   page visible l'affiche ; les lectures lourdes ou lentes à changer (classements par tactique et par source, tendance des indicateurs,
+   pays, posture Sentinel) gardent un âge minimal. Le premier chargement, le bouton « Actualiser » et le changement de langue lisent tout.
+   À l'ouverture d'une page, ses lectures sont refaites si elles ont plus de 20 s. Les incidents (titre de l'onglet, notifications) sont lus partout. */
+const READ_PLAN={"/overview-stats":{p:["overview"]},"/timeseries":{p:["overview"]},"/top-detections":{p:["overview"]},"/risk":{p:["overview"]},
+  "/by-tactic":{p:["overview"],age:180000},"/top-sources":{p:["overview"],age:180000},"/kpi-trend":{p:["overview"],age:300000},
+  "/geo":{p:["overview"],age:300000},"/attack-graph":{p:["overview"],age:300000},
+  "/case-groups":{p:["*"]},"/attack-matrix":{p:["attack"]},"/health":{p:["health"]},"/leaks2":{p:["leaks"]}};
+const READ_OK={};
+let NAV_PENDING=null;
+function wantRead(url,opts){
+  const pl=READ_PLAN[url];if(!pl||!opts||!opts.page)return true;
+  if(pl.p.indexOf("*")<0&&pl.p.indexOf(opts.page)<0)return false;
+  return Date.now()-(READ_OK[url]||0)>=(opts.minAge!=null?opts.minAge:(pl.age||0));
+}
+function socCurPage(){const a=document.querySelector("#nav a.on");return a&&a.getAttribute("data-p")||"overview";}
+function socPageRefresh(pg){if(!pg)return;if(RELOADING){NAV_PENDING=pg;return;}loadAll({quiet:true,page:pg,minAge:20000});}
 let TOPE=[];let MLT=[];let GUIDANCE={};
 function toggleG(id){const e=$("#"+id);if(e)e.style.display=e.style.display==="none"?"block":"none";}
 function guidanceBlock(tag){const g=GUIDANCE[tag];
@@ -1459,7 +1483,7 @@ function applyCadence(){
   var v=getCadence();
   var sel=$("#cadSel");if(sel)sel.value=v;
   if(v==="0")return;
-  REFRESH_T=setInterval(function(){if(!document.hidden&&!RELOADING)loadAll({quiet:true});},parseInt(v,10));
+  REFRESH_T=setInterval(function(){if(!document.hidden&&!RELOADING)loadAll({quiet:true,page:socCurPage()});},parseInt(v,10));
 }
 function setCadence(v){
   try{localStorage.setItem("soc.cadence",v);}catch(_){}

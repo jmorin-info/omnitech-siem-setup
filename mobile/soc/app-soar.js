@@ -54,8 +54,12 @@ document.addEventListener("soc:ui",function(){try{if($("#todo")&&$("#todo").firs
 window.loadTodo=function(){const EN=(typeof LANG!=="undefined"&&LANG==="en"),T=(fr,en)=>EN?en:fr;
   const cg=window.SOC_CG?Promise.resolve(window.SOC_CG):j("/case-groups").catch(()=>null);
   /* 23/12/2026 : la lecture /health que l'actualisation vient de faire est réutilisée (une lecture par cycle au lieu de deux). */
-  const hs=window.SOC_HEALTH,hp=hs&&hs.d&&Date.now()-hs.at<10000?Promise.resolve(hs.d):j("/health").catch(()=>null);
-  Promise.all([j("/siem-ops").catch(()=>null),j("/soar").catch(()=>null),hp,cg]).then(([o,s,h,c])=>{
+  /* 24/12/2026 : l'exploitation, les blocages et la santé ne changent pas à la minute : leur dernière lecture est réutilisée 150 s
+     (avant, chaque actualisation de la vue d'ensemble les relisait). Les pages Santé, Blocages et Exploitation rafraîchissent ce cache. */
+  const TC=window.SOC_TODO_CACHE=window.SOC_TODO_CACHE||{},FRESH=150000;
+  const slow=(k,url)=>{const c=TC[k];if(c&&Date.now()-c.at<FRESH)return Promise.resolve(c.d);return j(url).then(d=>{TC[k]={d:d,at:Date.now()};return d;}).catch(()=>null);};
+  const hs=window.SOC_HEALTH,hp=hs&&hs.d&&Date.now()-hs.at<FRESH?Promise.resolve(hs.d):j("/health").then(d=>{window.SOC_HEALTH={d:d,at:Date.now()};return d;}).catch(()=>null);
+  Promise.all([slow("ops","/siem-ops"),slow("soar","/soar"),hp,cg]).then(([o,s,h,c])=>{
   const L=[];const gs=((c&&c.groups)||[]).filter(g=>g.open);
   /* 22/12/2026 (console épurée, lot E2) : singulier / pluriel corrects, ancienneté du plus vieux élément (épuré seulement), chaque ligne ouvre la page déjà filtrée */
   const EP=!(window.socUi&&window.socUi.classic&&window.socUi.classic());

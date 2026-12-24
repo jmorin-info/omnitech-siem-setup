@@ -79,7 +79,7 @@ def test_page_loads_with_a_placeholder_never_swallow_errors():
 
 def test_automatic_refresh_is_silent_and_the_spinner_is_bounded():
     app = read("app.js")
-    assert "loadAll({quiet:true})" in app
+    assert "loadAll({quiet:true,page:socCurPage()})" in app
     spin = app[app.index("function setSpin("):app.index("function refreshNow(")]
     assert "setTimeout(" in spin and "SOC_FETCH_TIMEOUT_MS" in spin
     refresh = app[app.index("async function loadAll("):app.index("\nlet TOPE=")]
