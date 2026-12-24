@@ -95,6 +95,7 @@ flowchart LR
 | `indices.id_field_data.enabled` | cluster setting (persistent) | `false` | Forbids fielddata on `_id` (a sort on `_id` once tripped the circuit breaker). |
 | `WATCHDOG_SOURCES` | `/etc/default/omni-watchdog` | per site | `event_source:minutes` pairs: silence threshold per source for `omni-source-watchdog`. |
 | `SEUIL_WARN` / `SEUIL_PRUNE` / `CIBLE` | `32-disk-guard.sh` | `80` / `88` / `82` | Disk guard: warning, emergency purge start and purge target (percent of `/data`). |
+| `DISK_GUARD_SKIP_SINGLE` / `DISK_GUARD_PROTECT` | `00-vars.env` | `0` / empty | Disk guard emergency purge: by default it stops when the oldest index is the only one of its stream; `1` makes it move on to the next stream (it then deletes indices it would not have touched). `DISK_GUARD_PROTECT` is a space-separated list of index prefixes (for example `omni-dlp`) that are never deleted from, in both modes. |
 | `INDEX_CODEC` | `00-vars.env` or environment | `best_compression` | Codec applied by `tools/omni-index-codec.sh` (see [Index compression](#index-compression)). |
 | `INDEX_CODEC_PREFIXES` | `00-vars.env` or environment | `omni-fortigate omni-winsec omni-sysmon omni-winother` | Index prefixes that receive the codec template. |
 | `DEPOT`, `SELECTION`, `GARDER` | `/etc/oms-snap-siem.conf` | see [Backup and restore](backup-and-restore.md) | Snapshot repository and selection. |

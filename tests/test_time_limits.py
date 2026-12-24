@@ -64,14 +64,30 @@ def _run_guard(tmp_path, indices, pct, extra_env=None):
     deleted = (stub / "deleted.log").read_text(encoding="utf-8").split() if (stub / "deleted.log").exists() else []
     limits = (stub / "no-limit.log").read_text(encoding="utf-8") if (stub / "no-limit.log").exists() else ""
     return done, deleted, limits
-def test_emergency_purge_skips_a_stream_that_has_a_single_index(tmp_path):
-    # the oldest index belongs to a stream with one index only: before, the purge stopped there and deleted nothing
+def test_emergency_purge_stops_at_a_single_index_stream_by_default(tmp_path):
+    # the oldest index belongs to a stream with one index only: the purge stops there, as it always did, and does not
+    # start deleting the indices of other streams that it never touched in that case
     done, deleted, limits = _run_guard(tmp_path, ["omni-solo_0", "omni-busy_0", "omni-busy_1", "omni-busy_2"], pct=91)
+    assert done.returncode == 0, done.stderr
+    assert deleted == []
+    assert "PURGE : 0 index supprimes" in done.stdout
+    assert limits == "", limits
+def test_emergency_purge_skips_a_single_index_stream_when_the_site_asks_for_it(tmp_path):
+    done, deleted, limits = _run_guard(tmp_path, ["omni-solo_0", "omni-busy_0", "omni-busy_1", "omni-busy_2"], pct=91,
+                                       extra_env={"DISK_GUARD_SKIP_SINGLE": "1"})
     assert done.returncode == 0, done.stderr
     assert deleted == ["omni-busy_0", "omni-busy_1"]               # 91 -> 88 -> 85 -> 82: stops at the target, keeps the last one
     assert "omni-solo_0" not in deleted
     assert "PURGE : 2 index supprimes" in done.stdout
     assert limits == "", limits
+@pytest.mark.parametrize("skip_single", ["0", "1"])
+def test_emergency_purge_never_touches_a_protected_stream(tmp_path, skip_single):
+    # a protected stream (retention owed to someone) is never deleted from, in either mode, even when it is the oldest
+    done, deleted, _ = _run_guard(tmp_path, ["omni-keep_0", "omni-keep_1", "omni-keep_2", "omni-busy_0", "omni-busy_1", "omni-busy_2"],
+                                  pct=91, extra_env={"DISK_GUARD_PROTECT": "omni-keep", "DISK_GUARD_SKIP_SINGLE": skip_single})
+    assert done.returncode == 0, done.stderr
+    assert not [name for name in deleted if name.startswith("omni-keep")]
+    assert deleted == ["omni-busy_0", "omni-busy_1"]
 def test_emergency_purge_never_deletes_the_only_index_of_a_stream(tmp_path):
     done, deleted, _ = _run_guard(tmp_path, ["omni-solo_0", "omni-other_0"], pct=95)
     assert done.returncode == 0 and deleted == []
