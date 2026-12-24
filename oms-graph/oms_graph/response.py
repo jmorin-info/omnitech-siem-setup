@@ -72,6 +72,20 @@ def build_plan(entity: str, source_host: str | None, source_ip: str | None,
     }
 
 
+
+def soar_auth_headers(env_file: str = "/etc/omni-soar/soar.env") -> dict:
+    """24/12/2026 : en-tête d'authentification du SOAR (SOAR_TOKEN de soar.env). Sans le réglage : aucun en-tête,
+    l'appel est celui d'avant."""
+    try:
+        with open(env_file, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.strip().startswith("SOAR_TOKEN="):
+                    tok = line.split("=", 1)[1].strip().strip("'").strip('"')
+                    return {"X-Soar-Token": tok} if tok else {}
+    except OSError:
+        pass
+    return {}
+
 class SentinelResponder:
     def __init__(self, cfg: dict) -> None:
         rc = cfg.get("response", {})
@@ -131,7 +145,8 @@ class SentinelResponder:
         payload = {"backlog": [{"src_ip": ip} for _ in range(hits)],
                    "event": {"fields": {"src_ip": ip}, "key_tuple": [ip]}}
         try:
-            r = requests.post(url, json=payload, timeout=15)
+            r = requests.post(url, json=payload, timeout=15,
+                              headers=soar_auth_headers(self.cfg.get("fortigate", {}).get("soar_env", "/etc/omni-soar/soar.env")))
             r.raise_for_status()
             log.warning("ACTION sentinel: blocage FortiGate %s soumis au feed.", ip)
             return f"OK: IP {ip} soumise au feed omni-soar"

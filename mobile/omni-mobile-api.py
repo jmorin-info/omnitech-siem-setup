@@ -1547,7 +1547,7 @@ def soar_block(ip, by):
         return {"ok": False, "error": "ip requise"}
     data = json.dumps({"ip": ip, "manual": True, "by": (by or "mail-link")[:60]}).encode()
     req = urllib.request.Request("http://127.0.0.1:8088/block", data=data,
-                                 headers={"Content-Type": "application/json"})
+                                 headers=dict({"Content-Type": "application/json"}, **_soar_auth_headers()))
     try:
         return json.load(urllib.request.urlopen(req, timeout=8))
     except Exception as ex:
@@ -3817,6 +3817,11 @@ def _http_json(method, url, payload=None, headers=None, timeout=8):
     return json.loads(raw or b"null")
 
 
+def _soar_auth_headers():
+    """24/12/2026 : en-tête d'authentification du SOAR (SOAR_TOKEN de soar.env, relu à chaque appel). Sans le réglage,
+    aucun en-tête n'est ajouté et l'appel est celui d'avant."""
+    tok = (_read_env_keys(SOC_SOAR_ENV, {"SOAR_TOKEN"}) or {}).get("SOAR_TOKEN", "")
+    return {"X-Soar-Token": tok} if tok else {}
 def _triage_token():
     v = _read_env_keys(SOC_TRIAGE_ENV, {"TRIAGE_TOKEN"}) or {}
     return v.get("TRIAGE_TOKEN", "")
@@ -4177,7 +4182,7 @@ def _p_soar_block(c):
 
 
 def _x_soar_block(c, actor, motif, rid):
-    res = _http_json("POST", SOC_SOAR_URL + "/block", {"ip": c["ip"], "manual": True, "by": f"soc:{actor}"[:60]})
+    res = _http_json("POST", SOC_SOAR_URL + "/block", {"ip": c["ip"], "manual": True, "by": f"soc:{actor}"[:60]}, _soar_auth_headers())
     ok = bool(isinstance(res, dict) and res.get("ok"))
     return {"ok": ok, "message": "IP bloquée." if ok else "", "error": "" if ok else str((res or {}).get("error", "refus du SOAR"))[:200],
             "rollback": {"action": "soar_unblock", "params": {"ip": c["ip"]}} if ok else None}

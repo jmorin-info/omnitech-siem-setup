@@ -39,7 +39,7 @@ cat > /usr/local/sbin/omni-soar <<'OMNISBIN'
 #   - detection en observation : SOAR_DETECTIONS_SIMULATION (soar.env) -> "simulation", aucun blocage.
 # Deblocage : omni-soar-debloquer <ip> [--exclure "motif"]
 # =============================================================================
-import ipaddress, json, os, re, socket, time, urllib.request
+import hmac, ipaddress, json, os, re, socket, time, urllib.request
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -77,6 +77,30 @@ def env():
                 if m: e[m.group(1)] = m.group(2).strip().strip("'").strip('"')
         except OSError: pass
     return e
+
+# 24/12/2026 (durcissement, inactif par defaut) : authentification de POST /block. Reglages de soar.env, relus a chaque appel :
+#   SOAR_AUTH absent ou "off"  : comportement historique, tout appel local est accepte ;
+#   SOAR_AUTH=observe          : tout est accepte, les appels sans jeton valide sont journalises (mesure avant activation) ;
+#   SOAR_AUTH=token            : l'en-tete X-Soar-Token doit valoir SOAR_TOKEN ; sans SOAR_TOKEN, tout est refuse.
+#   Toute autre valeur (faute de frappe) vaut "token" : un reglage de securite mal ecrit ferme, il n'ouvre pas.
+#   SOAR_MANUAL_FORCE=0        : un blocage manuel ne passe plus outre une exclusion (force ignore) ; defaut 1 (historique).
+NON = ("", "0", "off", "non", "no", "false")
+def auth_mode(e):
+    m = e.get("SOAR_AUTH", "off").strip().lower()
+    return "off" if m in NON else ("observe" if m == "observe" else "token")
+def jeton_valide(e, recu):
+    attendu = e.get("SOAR_TOKEN", "")
+    return bool(attendu) and hmac.compare_digest(attendu.encode(), str(recu or "").encode())
+_AUTH_VU = {}
+def auth_trace(mode, agent, jeton_recu):
+    """Une ligne par appelant (User-Agent) et par 5 minutes : un appelant bavard ne remplit ni le journal ni le SIEM."""
+    now = time.time(); cle = (mode, agent)
+    if now - _AUTH_VU.get(cle, 0) < 300: return
+    if len(_AUTH_VU) > 50: _AUTH_VU.clear()
+    _AUTH_VU[cle] = now
+    action = "auth_refusee" if mode == "token" else "auth_absente"
+    journal(action, "-", agent=agent, jeton_recu=jeton_recu)
+    gelf(action, "-", "appel sans jeton valide" + (" refuse" if mode == "token" else " accepte (observation)"), agent=agent)
 
 def gelf(action, ip, msg, **extra):
     try:
@@ -223,12 +247,17 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, o, code=200):
         self.send_response(code); self.end_headers(); self.wfile.write(json.dumps(o, ensure_ascii=False).encode())
     def do_POST(self):
+        e = env()
+        mode = auth_mode(e)
+        if mode != "off" and not jeton_valide(e, self.headers.get("X-Soar-Token", "")):
+            auth_trace(mode, str(self.headers.get("User-Agent", "?"))[:60], bool(self.headers.get("X-Soar-Token")))
+            if mode == "token":
+                return self.reply({"ok": False, "error": "authentification requise (en-tete X-Soar-Token)"}, 403)
         try:
             n = int(self.headers.get("Content-Length", 0))
             payload = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return self.reply({"error": "json"}, 400)
-        e = env()
         ttl = int(e.get("SOAR_TTL_HOURS", "24")) * 3600
         cap = int(e.get("SOAR_MAX", "500"))
         minh = int(e.get("SOAR_MIN_HITS", "5"))
@@ -250,7 +279,9 @@ class Handler(BaseHTTPRequestHandler):
                 ip = str(payload["ip"]).strip(); by = str(payload.get("by", "manuel"))[:60]
                 if not is_public(ip): return self.reply({"ok": False, "error": "IP non publique - refuse"})
                 m = motif_exclusion(ip, ips_ex, nets_ex, wl)
-                if m and not payload.get("force"): return self.reply({"ok": False, "error": f"IP exclue ({m}) - refuse (force=true pour passer outre)"})
+                force_permis = e.get("SOAR_MANUAL_FORCE", "1").strip().lower() not in NON
+                if m and not (payload.get("force") and force_permis):
+                    return self.reply({"ok": False, "error": f"IP exclue ({m}) - refuse" + (" (force=true pour passer outre)" if force_permis else "")})
                 d = lire_etat(STATE); now = time.time(); d[ip] = now + ttl
                 d = {i: x for i, x in d.items() if x > now}; save(d); render(d)
                 meta = lire_meta(META); meta[ip] = {"detection": f"manuel ({by})", "hits": 0, "debut": now}; save(meta, META)
@@ -527,6 +558,16 @@ if [[ -z "${NID}" || "${NID}" == "null" ]]; then
     | post_entity "/events/notifications" | jqr '.id')"
   [[ -n "${NID}" && "${NID}" != "null" ]] && ok "notification SOAR creee (${NID})" || die "creation notification SOAR REFUSEE"
 else skip "notification SOAR existe (${NID})"; fi
+# 24/12/2026 : jeton partage du SOAR (SOAR_TOKEN dans soar.env, voir SOAR_AUTH). Absent : rien ne change. Present : la
+# notification envoie l'en-tete X-Soar-Token (meme mecanisme que le tri). La valeur passe par l'environnement de jq,
+# jamais par ses arguments (visibles dans la liste des processus).
+SOAR_TOK="$(grep -E '^SOAR_TOKEN=' "${OMNI_ROOT}/etc/omni-soar/soar.env" 2>/dev/null | cut -d= -f2- | tr -d "'\"" || true)"
+if [[ -n "${SOAR_TOK}" && -n "${NID}" && "${NID}" != "null" ]]; then
+  api_get "/events/notifications/${NID}" \
+    | SOAR_TOK="${SOAR_TOK}" jq -c 'del(._scope) | .config.api_key_as_header=true | .config.api_key="X-Soar-Token" | .config.api_secret={set_value:$ENV.SOAR_TOK} | .config.basic_auth=null' \
+    | api_put "/events/notifications/${NID}" >/dev/null 2>&1 && ok "notification SOAR : en-tete X-Soar-Token pose" || warn "notification SOAR : pose de l'en-tete en echec"
+fi
+unset SOAR_TOK
 
 echo "==> [3/4] Attachement aux alertes VPN / spraying"
 attach() {  # attach <titre_definition>
