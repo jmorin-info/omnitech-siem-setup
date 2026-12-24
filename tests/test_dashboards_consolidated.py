@@ -122,3 +122,11 @@ def test_dlp_dashboard_is_observation_only_and_says_where_to_qualify():
     assert "observation seule" in spec["description"] and "/soc/#p=dlp" in spec["description"]
     assert all(page["requires"] == ["dlp"] for page in spec["pages"])
 
+def test_triage_decisions_are_read_in_the_stream_that_holds_them():
+    """The historic triage view filtered on the Microsoft 365 stream, where no triage event is written: every widget stayed empty."""
+    spec = next(spec for spec in socle.load_socle()["dashboards"] if spec["key"] == "v2-ensemble")
+    page = next(page for page in spec["pages"] if page["title"] == "Exploitation · Bruit et tri des alertes")
+    triage = [w for w in page["widgets"] if "alert_triage" in w.get("query", "")]
+    assert len(triage) >= 6
+    assert all(w["stream_titles"] == ["OMNI - Interne SIEM"] and w["requires"] == ["interne_siem"] for w in triage)
+
