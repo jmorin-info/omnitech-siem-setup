@@ -8,7 +8,7 @@
 #   FORTI_DHCP_HOST (IP mgmt du FortiGate), FORTI_DHCP_TOKEN (cle API svc-siem-ro).
 #   Genere par 56-fortidhcp.sh - ne pas editer a la main.
 # =============================================================================
-import ipaddress, json, os, re, ssl, sys, urllib.request
+import http.client, ipaddress, json, os, re, socket, ssl, sys, urllib.request
 
 GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
@@ -28,6 +28,44 @@ TOKEN = ENV.get("FORTI_DHCP_TOKEN", "").strip()
 PORT  = ENV.get("FORTI_DHCP_PORT", "443")
 # Site sans FortiGate interrogeable : FORTI_DHCP_ENABLED='0' dans 00-vars.env (le jeton d'exemple vaut aussi « non configuré »)
 ENABLED = ENV.get("FORTI_DHCP_ENABLED", "1").strip().lower() not in ("0", "non", "no", "false")
+
+# 24/12/2026 (durcissement, inactif par defaut) : controle du certificat du FortiGate AVANT l'envoi du jeton.
+#   FORTI_DHCP_TLS_VERIFY='0' (defaut) : comportement historique, certificat non controle.
+#   FORTI_DHCP_TLS_VERIFY='1' : la chaine est controlee avec FORTI_DHCP_CA_FILE (PEM de l'autorite, ou du certificat
+#     lui-meme s'il est auto-signe ; vide = magasin du systeme) et le nom avec FORTI_DHCP_TLS_NAME (un nom ou une
+#     adresse present dans le certificat ; vide = FORTI_DHCP_HOST). Toute valeur autre que 0 / non / no / false / off
+#     active le controle : un reglage de securite mal ecrit ferme, il n'ouvre pas.
+def site_value(name, default=""):
+    """Valeur d'un reglage, sans ses guillemets ni un commentaire de fin de ligne."""
+    v = ENV.get(name, default).strip()
+    if v[:1] in ("'", '"') and v.find(v[0], 1) > 0:
+        return v[1:v.find(v[0], 1)].strip()
+    return v.split(" #", 1)[0].strip().strip("'").strip('"')
+TLS_VERIFY = site_value("FORTI_DHCP_TLS_VERIFY", "0").lower() not in ("", "0", "non", "no", "false", "off")
+CA_FILE    = site_value("FORTI_DHCP_CA_FILE")
+TLS_NAME   = site_value("FORTI_DHCP_TLS_NAME") or HOST
+
+def fetch_verified(path):
+    """GET authentifie apres controle du certificat : en cas de refus, aucun octet de la requete (donc pas le jeton) ne part."""
+    ctx = ssl.create_default_context(cafile=CA_FILE or None)        # chaine exigee + nom controle
+    raw = socket.create_connection((HOST, int(PORT)), timeout=30)
+    try:
+        tls = ctx.wrap_socket(raw, server_hostname=TLS_NAME)
+    except (ssl.SSLError, OSError) as e:
+        raw.close()
+        raise RuntimeError(f"certificat du FortiGate refuse (FORTI_DHCP_TLS_VERIFY=1, nom attendu {TLS_NAME}, "
+                           f"autorite {CA_FILE or 'magasin du systeme'}) : {e} - jeton non envoye") from None
+    conn = http.client.HTTPConnection(HOST, int(PORT), timeout=30)
+    conn.sock = tls
+    try:
+        conn.request("GET", path, headers={"Accept": "application/json", "Authorization": f"Bearer {TOKEN}"})
+        r = conn.getresponse()
+        body = r.read()
+        if r.status != 200:
+            raise RuntimeError(f"HTTP Error {r.status}: {r.reason}")
+        return body
+    finally:
+        conn.close()
 
 def gelf(fields):
     base = {"version": "1.1", "host": SIEM, "short_message": fields.get("short_message", "forti_dhcp")}
@@ -56,14 +94,17 @@ def main():
     if not HOST or not TOKEN or TOKEN == "CHANGEME":
         print("[forti-dhcp] FORTI_DHCP_HOST/TOKEN non configures -> rien a faire.")
         return
-    # cert mgmt FortiGate auto-signe -> contexte non verifie (reseau d'admin interne)
-    ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
-    url = f"https://{HOST}:{PORT}/api/v2/monitor/system/dhcp"
-    # FortiOS recent exige le header Bearer (le ?access_token= renvoie 401)
-    req = urllib.request.Request(url, headers={"Accept": "application/json",
-                                               "Authorization": f"Bearer {TOKEN}"})
-    with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
-        data = json.loads(r.read().decode("utf-8", errors="replace"))  # OMNITECH 2026-11-11 : noms DHCP en Latin-1 (0xe9) faisaient planter le collecteur
+    if TLS_VERIFY:
+        data = json.loads(fetch_verified("/api/v2/monitor/system/dhcp").decode("utf-8", errors="replace"))
+    else:
+        # cert mgmt FortiGate auto-signe -> contexte non verifie (reseau d'admin interne) ; FORTI_DHCP_TLS_VERIFY='1' le controle
+        ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+        url = f"https://{HOST}:{PORT}/api/v2/monitor/system/dhcp"
+        # FortiOS recent exige le header Bearer (le ?access_token= renvoie 401)
+        req = urllib.request.Request(url, headers={"Accept": "application/json",
+                                                   "Authorization": f"Bearer {TOKEN}"})
+        with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
+            data = json.loads(r.read().decode("utf-8", errors="replace"))  # OMNITECH 2026-11-11 : noms DHCP en Latin-1 (0xe9) faisaient planter le collecteur
     leases = data.get("results", []) or []
     rows, n = {}, 0
     for l in leases:
