@@ -23,7 +23,9 @@ def test_every_front_end_file_touched_by_the_feature_gets_a_new_version_tag_and_
     for name in ("app.js", "app-dlp.js", "app-dlp-cases.js"):
         tag = re.findall(r'<script src="(/soc/' + re.escape(name) + r'\?v=\d+)"></script>', html)
         assert len(tag) == 1 and sw.count('"' + tag[0] + '"') == 1, name
-    assert re.search(r"app\.js\?v=2026122410\b", html) and re.search(r"app-dlp\.js\?v=2026122410\b", html)
+    # the tags must differ from the ones of the integration base (the integrator sets the final value)
+    for name, base in (("app.js", "2026122408"), ("app-dlp.js", "2026122408")):
+        assert re.search(re.escape(name) + r"\?v=\d+", html) and not re.search(re.escape(name) + r"\?v=" + base + r"\b", html), name
     assert 'const VERSION = "soc-v33-2026122323"' not in sw          # the value of the integration base
 def test_the_script_builds_its_dom_without_html_injection_and_with_no_colour_or_inline_style():
     js = read("app-dlp-cases.js")
