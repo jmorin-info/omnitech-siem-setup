@@ -301,7 +301,17 @@
       "fields": [
         "dlp_event_id",
         "dlp_category",
-        "dlp_source_type"
+        "dlp_source_type",
+        "dlp_rule_id",
+        "dlp_severity",
+        "dlp_confidence",
+        "dlp_file_classification",
+        "dlp_target_type",
+        "dlp_target_account",
+        "dlp_signal",
+        "file_name",
+        "file_path",
+        "host_name"
       ]
     }
   },

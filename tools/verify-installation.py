@@ -154,9 +154,15 @@ def evaluate(config, versions, *, fetch=request, service_active=active, database
     check("graylog:detections", detections)
 
     def dashboard():
-        data = get("/views?page=1&per_page=100")
+        # 24/12/2026 (relecture) : « OMNI - SOC » peut être mis de côté (« … (ancien) ») au profit du jeu consolidé « OMNI · … » ;
+        # on accepte donc le titre de n'importe quel tableau du catalogue publié, hors DLP, et on lit jusqu'à 1000 vues.
+        titles = {"OMNI - SOC"}
+        catalog = source_root / "integrations/socle/dashboards.json"
+        if catalog.is_file():
+            titles |= {spec["title"] for spec in json.loads(catalog.read_text(encoding="utf-8"))["dashboards"] if spec["key"] != "v2-dlp"}
+        data = get("/views?page=1&per_page=1000")
         views = data.get("views", data.get("elements", []))
-        return any(view.get("title") == "OMNI - SOC" and view.get("type") == "DASHBOARD" for view in views)
+        return any(view.get("title") in titles and view.get("type") == "DASHBOARD" for view in views)
     check("graylog:soc-dashboard", dashboard)
     check("nginx:configuration", lambda: run(["nginx", "-t"], capture_output=True, timeout=15).returncode == 0)
     web = "https://" + config["SIEM_FQDN"]

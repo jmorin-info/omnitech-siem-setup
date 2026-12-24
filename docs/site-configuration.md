@@ -312,6 +312,8 @@ Created from `00-vars.env.example` with `install -m 600`. Keys are grouped as in
 | `site.sources` | all | Source families shown and expected: `windows_security`, `sysmon`, `windows`, `inventory`, `watchguard`, `fortigate`, `m365`, `linux`, `fortimanager`, `eset`, `bitdefender`, `fortiems`, `aruba`, `vsphere`, `bunkerweb`, `dns`, `interne_siem`, `ninjaone` |
 | `site.features` | all | Feature switches: `detections`, `threat_intel`, `xdr`, `ueba`, `kev`, `soar`, `leaks`, `attack_graph`, `deploy_kit` |
 | `site.dashboards` | `{}` | Map of console key to Graylog view ID |
+| `site.publish_dashboards` | `[]` | Optional catalog dashboards to publish (see [Dashboards](dashboards.md#consolidated-set)) |
+| `site.retired_dashboards` | `[]` | Catalog dashboards no longer published; their view is renamed `<title> (ancien)` |
 | `site.inputs` | `{}` | Map of Graylog input ID to label (80 characters maximum) |
 | `site.location` | none | `{lat, lng, label}` of the site (label 80 characters maximum) |
 | `integrations.<id>.parameters` | per module | Module parameters (addresses, zones, options) |

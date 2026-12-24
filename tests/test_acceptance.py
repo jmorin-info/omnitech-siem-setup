@@ -37,7 +37,7 @@ def installed(tmp_path):
         "/system/pipelines/pipeline": [{"title": title, "id": "pipeline-" + title} for title in verify.CORE_STREAMS],
         "/events/definitions?per_page=100&page=1": {"total": 2, "event_definitions": [
             {"title": "OMNI - DCSync suspect"}, {"title": "OMNI - Force brute (>=10 échecs / compte / 10 min)"}]},
-        "/views?page=1&per_page=100": {"views": [{"title": "OMNI - SOC", "type": "DASHBOARD"}]},
+        "/views?page=1&per_page=1000": {"views": [{"title": "OMNI - SOC", "type": "DASHBOARD"}]},
     }
     for title in verify.CORE_STREAMS:
         responses["/system/pipelines/connections/stream-" + title] = {"pipeline_ids": ["pipeline-" + title]}
@@ -88,7 +88,7 @@ def test_partial_installation_fails_acceptance(installed, missing):
     elif missing == "rule":
         responses["/system/pipelines/rule"].pop()
     elif missing == "dashboard":
-        responses["/views?page=1&per_page=100"]["views"] = []
+        responses["/views?page=1&per_page=1000"]["views"] = []
     elif missing == "detections":
         responses["/events/definitions?per_page=100&page=1"]["event_definitions"] = [{"title": "System definition"}]
     elif missing == "service":
@@ -170,3 +170,16 @@ def test_dashboard_without_its_optional_source_cannot_show_other_streams(streams
     tab = next(iter(sent[1]["state"].values()))["titles"]["tab"]["title"]
     assert query["query"]["query_string"] == ("" if streams else "*:* AND NOT *:*")
     assert ("source non configurée" in tab) == (not streams)
+def test_acceptance_accepts_the_consolidated_dashboard_when_the_historic_one_is_set_aside(installed):
+    # 24/12/2026 review: site.retired_dashboards renames « OMNI - SOC » to « OMNI - SOC (ancien) »; the install is healthy.
+    config, versions, responses, kwargs = installed
+    catalog = kwargs["source_root"] / "integrations/socle"
+    catalog.mkdir(parents=True)
+    (catalog / "dashboards.json").write_text(json.dumps({"dashboards": [
+        {"key": "soc", "title": "OMNI - SOC"}, {"key": "v2-ensemble", "title": "OMNI · Vue d'ensemble"},
+        {"key": "v2-dlp", "title": "OMNI · DLP"}]}), encoding="utf-8")
+    def passed(views):
+        responses["/views?page=1&per_page=1000"] = {"views": views}
+        return {item["name"]: item["passed"] for item in verify.evaluate(config, versions, **kwargs)}["graylog:soc-dashboard"]
+    assert passed([{"title": "OMNI - SOC (ancien)", "type": "DASHBOARD"}, {"title": "OMNI · Vue d'ensemble", "type": "DASHBOARD"}])
+    assert not passed([{"title": "OMNI - SOC (ancien)", "type": "DASHBOARD"}, {"title": "OMNI · DLP", "type": "DASHBOARD"}])
