@@ -6476,6 +6476,7 @@ def get_dlp_signals(days, priority="all", rule="", min_class="", attributed="", 
     if cases is not None:
         pool = [r for r in rows if keep(r, True, True)]
         out["case_counts"] = {k: sum(1 for r in pool if r["case_status"] == k) for k in ("new", "in_progress", "reopened", "closed")}
+        out["case_register_reset"] = dlp_cases_register_reset()
     return out
 def _dlp_threshold_observed(unit, src):
     if unit in ("files", "links", "shares", "operations", "chains", "members", "launches"):
@@ -6555,7 +6556,8 @@ def get_dlp_signal(event_id):
            "members": {"how": how, "total": total, "returned": len(members), "events": members}, "context": ctx}
     if DLP_CASES_ENABLED:        # 24/12/2026 : dossier de qualification de l'enchaînement
         cid = str(src.get("dlp_correlation_id") or "")
-        out["case"] = dict(dlp_case_view(_dlp_cases_or_error().get(cid), src), enabled=True, id=cid, verdicts=list(DLP_CASE_VERDICTS))
+        out["case"] = dict(dlp_case_view(_dlp_cases_or_error().get(cid), src), enabled=True, id=cid, verdicts=list(DLP_CASE_VERDICTS),
+                           register_reset=dlp_cases_register_reset())
     return out
 def get_dlp_people(days, sort="priority", page=1, size=25):
     """Classement par personne (identité résolue) ; adresses, postes et comptes d'application sont rangés à part."""
@@ -6741,6 +6743,14 @@ def dlp_cases_read():
         _DLP_CASES_CACHE.update(key=None, data=_read_state_json(DLP_CASES_FILE, dict, {}))
         _DLP_CASES_CACHE["key"] = key
     return _DLP_CASES_CACHE["data"]
+def dlp_cases_register_reset():
+    """True while a damaged register has been set aside (``dlp-cases.json.corrupt-<time>`` next to it): the console then
+    starts from an empty register, so every signal already judged shows as untouched. Review 24/12/2026: say so instead of
+    letting an analyst re-qualify them. It stays true until an administrator moves the set-aside file away after checking it."""
+    try:
+        return bool(_glob.glob(_glob.escape(DLP_CASES_FILE) + ".corrupt-*"))
+    except OSError:
+        return False
 def _dlp_cases_or_error():
     try:
         return dlp_cases_read()

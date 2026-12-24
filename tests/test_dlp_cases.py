@@ -239,13 +239,18 @@ def test_the_signal_sheet_carries_the_case_and_its_history(dlp):
         code, body = call(dlp, base, "/m/api/dlp/signal?id=" + E1, headers={"X-DLP-Motif": urllib.parse.quote(MOTIF)})
     assert code == 200 and body["case"]["id"] == "chain-1" and body["case"]["enabled"] and "false_positive" in body["case"]["verdicts"]
     assert body["case"]["history"][-1]["motif"] == "Owner confirms a scheduled export"
-def test_an_unreadable_register_is_reported_not_shown_as_untouched(dlp):
-    Path(dlp.DLP_CASES_FILE).parent.mkdir(parents=True, exist_ok=True)
-    Path(dlp.DLP_CASES_FILE).write_text("{not json", encoding="utf-8")
+def test_a_damaged_register_is_flagged_on_the_list_and_the_sheet_not_shown_as_untouched(dlp):
+    dlp.fake.signals[0]["dlp_member_event_ids"] = ""
     with serve(dlp.H) as base:
+        assert signals(dlp, base)[1]["case_register_reset"] is False               # healthy or missing register: no warning
+        Path(dlp.DLP_CASES_FILE).parent.mkdir(parents=True, exist_ok=True)
+        Path(dlp.DLP_CASES_FILE).write_text("{not json", encoding="utf-8")
         code, body = signals(dlp, base)
-    assert code == 200 and body["case_counts"]["new"] == 2                                 # a damaged file is set aside, never replaced silently
-    assert list(Path(dlp.DLP_CASES_FILE).parent.glob("dlp-cases.json.corrupt-*"))
+        sheet = call(dlp, base, "/m/api/dlp/signal?id=" + E1, headers={"X-DLP-Motif": urllib.parse.quote(MOTIF)})[1]
+    assert code == 200 and body["case_counts"]["new"] == 2 and body["case_register_reset"] is True
+    assert sheet["case"]["register_reset"] is True
+    assert list(Path(dlp.DLP_CASES_FILE).parent.glob("dlp-cases.json.corrupt-*"))     # the damaged file is kept, never replaced silently
+    assert "register_reset" in (ROOT / "mobile" / "soc" / "app-dlp-cases.js").read_text(encoding="utf-8")
 # ------------------------------------------------------------------------------------------------ statistics and proposals
 def test_statistics_per_rule_and_an_exception_is_only_ever_proposed(dlp):
     cases = {}

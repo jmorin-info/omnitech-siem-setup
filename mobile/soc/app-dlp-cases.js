@@ -94,6 +94,7 @@
     if (c.verdict) head.appendChild(el("span", "ui-pill ui-pill--idle", T(VERDICT[c.verdict] ? VERDICT[c.verdict][0] : c.verdict, VERDICT[c.verdict] ? VERDICT[c.verdict][1] : c.verdict)));
     if (c.assignee) head.appendChild(el("span", "ui-muted dlp-small", T("Pris en charge par ", "Taken by ") + c.assignee));
     box.appendChild(head);
+    if (c.register_reset) box.appendChild(el("p", "ui-muted dlp-small", T("Attention : le registre des qualifications était endommagé et a été mis de côté. Les signaux déjà jugés peuvent s'afficher « Non traité » : prévenez un administrateur avant de requalifier.", "Warning: the qualification register was damaged and set aside. Signals already judged may show as “Not handled”: tell an administrator before qualifying again.")));
     if (!c.id) { box.appendChild(el("p", "ui-muted dlp-small", T("Ce signal n'a pas d'identifiant d'enchaînement : il ne peut pas être qualifié.", "This signal has no chain identifier: it cannot be qualified."))); return; }
     box.appendChild(actions(state));
     var hist = c.history || [];
