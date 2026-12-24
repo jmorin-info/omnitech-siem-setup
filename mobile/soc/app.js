@@ -2016,60 +2016,7 @@ function renderMatrix(m){m=m||[];$("#atkMatrix").innerHTML=m.map(col=>`<div clas
   </div>`).join("");}
 function sevClass(s){s=(s||"").toLowerCase();return s.includes("crit")?"critical":s.includes("high")||s.includes("elev")?"high":s.includes("med")||s.includes("moy")?"medium":"low";}
 const chipCls=c=>c==="high"?"h":c==="medium"?"m":c==="low"?"l":"";
-const ST={new:["Nouveau","m"],in_progress:["En cours","h"],closed:["Clos","l"]};
-let CASES=[];
-function renderCases(list){CASES=list||[];const el=$("#incFeed");
-  if(!CASES.length){el.innerHTML='<div class="empty">Aucun incident à traiter</div>';return;}
-  el.innerHTML=CASES.map((x,i)=>{const c=sevClass(x.severity);const s=ST[x.status]||ST.new;
-    return `<div class="inc sev-${c}" data-onclick="openCase(${i})"><div class="top">
-      <span class="chip ${chipCls(c)}">${esc((x.severity||'?').toUpperCase())}</span>
-      <span class="ttl">${esc(x.title)}</span>
-      <span class="cstat ${s[1]}">${s[0]}</span><span class="ts">${ago(x.ts)}</span>${window.glSearch?`<a class="gl" style="margin-left:8px" href="${glSearch(caseQuery(x))}" target="_blank" rel="noopener" data-onclick="event.stopPropagation()" title="Ouvrir la recherche Graylog (7 j)">Graylog ↗</a>`:""}</div>
-      <div class="meta">${esc(((x.entities||'')+' · '+(x.mitre||'')).toString())}${x.assignée?' · 👤 '+esc(x.assignée):''}${x.notes&&x.notes.length?' · 📝 '+x.notes.length:''}${x.disposition?' · '+(x.disposition==='true_positive'?'<b style="color:var(--red)">✓ VP</b>':'<b style="color:var(--grn)">✕ FP</b>'):''}</div></div>`;}).join("");}
-function openCase(i){const x=CASES[i];if(!x)return;
-  const notes=(x.notes||[]).map(n=>`<div class="erow"><span class="ts">${esc(socTime(n.ts))} · ${esc(n.by||'')}</span><div>${esc(n.text)}</div></div>`).join("")||'<div class="muted">Aucune note</div>';
-  $("#emc").innerHTML=`<div class="grip"></div><h2>◈ ${esc(x.title)}</h2>
-    <div class="muted" style="margin-bottom:12px">${esc((x.entities||'').toString())} · ${esc((x.mitre||'').toString())} · ${ago(x.ts)}</div>
-    <div class="blk"><div class="lbl">Statut</div><div class="stbtns">
-      ${["new","in_progress","closed"].map(s=>`<button class="stb ${x.status===s?'on':''}" data-onclick="caseAct('${x.id}','status','${s}')">${ST[s][0]}</button>`).join("")}</div></div>
-    <div class="blk"><div class="lbl">Disposition · qualifié le cas (entraîne le modèle ML de réduction des faux positifs)</div><div class="stbtns">
-      <button class="stb ${x.disposition==='true_positive'?'on':''}" style="${x.disposition==='true_positive'?'background:var(--red);border-color:var(--red);color:#fff':''}" data-onclick="caseAct('${x.id}','disposition','true_positive')">✓ Vrai positif</button>
-      <button class="stb ${x.disposition==='false_positive'?'on':''}" style="${x.disposition==='false_positive'?'background:var(--grn);border-color:var(--grn);color:#04121a':''}" data-onclick="caseAct('${x.id}','disposition','false_positive')">✕ Faux positif</button></div></div>
-    <div class="blk"><div class="lbl">Assigné à</div><input id="caseAsg" value="${esc(x.assignée||'')}" placeholder="compte AD"> <button class="stb" data-onclick="caseAct('${x.id}','assign',document.getElementById('caseAsg').value)">Assigner</button></div>
-    ${x.narrative?`<div class="blk"><div class="lbl">Analyse</div><div class="emsg">${esc(x.narrative)}</div></div>`:''}
-    ${x.remediation?`<div class="blk rem"><div class="lbl">Remédiation</div><div class="emsg">${esc(x.remediation)}</div></div>`:''}
-    ${guidanceForMitre(x.mitre)}
-    <div class="blk"><div class="lbl">Notes</div>${notes}
-      <textarea id="caseNote" placeholder="Ajouter une note d'investigation…" rows="2"></textarea>
-      <button class="stb" data-onclick="caseAct('${x.id}','note',document.getElementById('caseNote').value)">Ajouter la note</button></div>`;
-  if(window.bindSocEvidenceRows)bindSocEvidenceRows($("#emc"),[x],"h2");
-  $("#emodal").classList.add("on");}
-function caseAct(id,action,value){
-  // Qualification OBLIGATOIRE avant clôture : un cas clôturé sans disposition = label perdu
-  // pour le modèle ML de réduction des FP (oms-ml, bloqué faute de labels).
-  if(action==="status"&&value==="closed"){
-    var _cc=(CASES||[]).filter(function(c){return c.id===id;})[0];
-    if(!_cc||!_cc.disposition){
-      toastWarn((LANG==="en")?"Qualify the case (True / False positive) before closing — it trains the FP‑reduction model.":"Qualifie le cas (Vrai / Faux positif) avant de clôturer — ça entraîne le modèle de réduction des FP.",{title:(LANG==="en")?"Disposition required":"Qualification requise"});
-      return;
-    }
-  }
-  var CASE_MSG={status:t("case_status"),disposition:t("case_disp"),assign:t("case_assign"),note:t("case_note")};
-  fetch(API+"/case",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({id:id,action:action,value:value})})
-   .then(r=>{if(r.status===401)throw"auth";if(!r.ok)throw"http";return r.json();})
-   .then(()=>{toastOk(CASE_MSG[action]||t("case_def"));closeEnt();loadAll();})
-   .catch(e=>{if(e==="auth"){toastWarn("Session expirée — reconnexion…",{title:"Session"});setTimeout(()=>location.reload(),1100);}
-     else toastErr("Échec de la mise à jour du cas. Réessayez.");});}
-function renderAlerts(list){list=list||[];$("#alFeed").innerHTML=list.length?list.map(a=>{const c=a.priority==3?"critical":a.priority==2?"high":"medium";
-  const fcss='background:#0c1525;border:1px solid var(--bd);border-radius:5px;padding:1px 7px;font-size:11px';
-  const f=a.fields||{};const piv={user:1,src_ip:1,host:1,source:1,aruba_client_ip:1};
-  const fchips=Object.keys(f).map(k=>{const v=f[k];const clk=piv[k]?` data-onclick="openEntity('${_jsq(v)}','${_jsq(v)}')" style="cursor:pointer;${fcss}" title="Dossier 360°"`:` style="${fcss}"`;
-    return `<span${clk}><b style="color:var(--cy)">${esc(k)}</b> ${esc(v)}</span>`;}).join(" ");
-  const ctx=fchips||(a.entity?`<span style="${fcss}">${esc(a.entity)}</span>`:"");
-  return `<div class="inc sev-${c}"><div class="top"><span class="chip ${c=='high'?'h':c=='medium'?'m':''}">P${a.priority||'-'}</span>
-    <span class="ttl">${esc(a.title)}</span><span class="ts">${ago(a.ts)}</span></div>
-    ${ctx?`<div class="meta" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${ctx}</div>`:""}</div>`;}).join(""):'<div class="empty">RAS</div>';if(window.bindSocEvidenceRows)bindSocEvidenceRows($("#alFeed"),list,".inc");}
+let CASES=[];   /* incidents à plat : rempli par app-cases.js (renderCases) */
 
 setInterval(()=>{if(!document.hidden&&$("#clock"))$("#clock").textContent=new Date().toLocaleTimeString("fr")},1000);
 document.documentElement.lang=LANG;applyI18n();updateLangBtn();
