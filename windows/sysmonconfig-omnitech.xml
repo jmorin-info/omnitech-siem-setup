@@ -128,7 +128,7 @@
         <TargetFilename condition="begin with">C:\Windows\Prefetch\</TargetFilename>
         <TargetFilename condition="begin with">C:\ProgramData\Microsoft\Windows Defender\</TargetFilename>
         <!-- archives des dossiers bruyants (regles courtes : la regle unique de 430 caracteres du kit est suspectee du plantage) -->
-        <!-- 23/12/2026 (demande jmorin) v3b : la condition 'any' sur la fin de nom fait planter Sysmon 15.20 (0xC0000409, prouve sur BX-QA-TEST-VM) : une regle par extension -->
+        <!-- 23/12/2026 (demande jmorin) v3b : la condition 'any' sur la fin de nom fait planter Sysmon 15.20 (0xC0000409, prouve sur une VM de test) : une regle par extension -->
         <Rule groupRelation="and">
           <TargetFilename condition="contains any">\Google\Chrome\User Data\;\Microsoft\Edge\User Data\;\Mozilla\Firefox\Profiles\;\Microsoft\Windows\INetCache\;\Microsoft\Windows\WebCache\;\Microsoft\Office\;\Microsoft\OneDrive\;\ClickToRun\;\SoftwareDistribution\;\WinSxS\;\Windows\Logs\;\Windows\servicing\;\Package Cache\;\ESET\;\NinjaRMMAgent\;\Windows Defender\;\Microsoft\Windows\WER\;\buildAgent\;\.gradle\;\.m2\;\.nuget\;\.npm\;\npm-cache\;\node_modules\;\.cache\;\Docker\</TargetFilename>
           <TargetFilename condition="end with">.zip</TargetFilename>
