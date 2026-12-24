@@ -106,3 +106,43 @@ def test_m365_success_summary_lists_the_three_cursors_only(tmp_path, monkeypatch
     ns["main"]()
     line = [l for l in capsys.readouterr().out.splitlines() if " OK - " in l][0]
     assert "OK - 1 message(s)" in line and "'audits': '2026-12-01T11:00:00Z'" in line and "_ids" not in line
+
+# ------------------------------------------------------------------ 00-vars.env: value followed by a comment
+ENV_READERS = ["omni-fortidhcp-fetch", "omni-weekly-report", "omni-monthly-report", "omni-vuln-scan"]
+
+
+def _env_value(robot):
+    import re
+    source = (SBIN / robot).read_text(encoding="utf-8")
+    body = re.search(r"^def env_value\(raw\):\n(?:[ \t]+.*\n)+", source, re.M)
+    assert body, f"{robot}: env_value() expected"
+    assert 'm.group(2).strip().strip("\'").strip(\'"\')' not in source, f"{robot}: old parsing still used"
+    namespace = {"re": re}
+    exec(body.group(0), namespace)
+    return namespace["env_value"]
+
+
+@pytest.mark.parametrize("robot", ENV_READERS)
+@pytest.mark.parametrize("raw,expected", [
+    ("'0'   # site without a firewall to query", "0"),          # the form 00-vars.env.example uses
+    ('"35"\t# days', "35"),
+    ("35   # days", "35"),
+    ("'plain'", "plain"), ('"plain"', "plain"), ("plain", "plain"), ("", ""),
+    ("'a #b'", "a #b"),                                          # a hash inside the quotes is part of the value
+    ("'a' # b' # c", "a"),                                        # the value ends at the first closing quote
+    ("https://host.example/#/page", "https://host.example/#/page"),
+])
+def test_site_value_followed_by_a_comment(robot, raw, expected):
+    assert _env_value(robot)(raw) == expected
+
+
+def test_fortidhcp_disabled_with_a_trailing_comment_stays_disabled(tmp_path, monkeypatch, capsys):
+    env = tmp_path / "vars.env"
+    env.write_text("FORTI_DHCP_HOST='192.0.2.1'\nFORTI_DHCP_TOKEN='test-token'\n"
+                   "FORTI_DHCP_ENABLED='0'   # this site has no firewall lease table\n", encoding="utf-8")
+    called = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: called.append(a) or Response(b"{}"))
+    monkeypatch.setenv("OMNI_VARS", str(env))
+    runpy.run_path(str(SBIN / "omni-fortidhcp-fetch"), run_name="omni_fortidhcp_second_pass")["main"]()
+    assert called == [], "the robot queried the firewall although the site disabled it"
+    assert "desactive par la configuration du site" in capsys.readouterr().out

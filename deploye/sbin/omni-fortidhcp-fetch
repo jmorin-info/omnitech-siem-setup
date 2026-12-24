@@ -14,12 +14,20 @@ GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
 LOOKUP   = "/etc/graylog/lookup/dhcp-attribution.csv"
 
+def env_value(raw):
+    """Valeur d'une ligne CLE=... de 00-vars.env, sans ses guillemets ni le commentaire qui la suit.
+    24/12/2026 : pour CLE='0'   # note, le commentaire restait colle a la valeur (0'   # note)."""
+    raw = raw.strip()
+    m = re.match(r"""^(['"])(.*?)\1\s+#.*$""", raw)
+    if m: return m.group(2)
+    if raw[:1] not in ("'", '"'): raw = re.split(r"\s+#", raw, maxsplit=1)[0]
+    return raw.strip().strip("'").strip('"')
 def load_env(path=os.environ.get("OMNI_VARS", "/opt/omni-siem/repository/00-vars.env")):
     env = {}
     try:
         for line in open(path):
             m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
+            if m: env[m.group(1)] = env_value(m.group(2))
     except OSError: pass
     return env
 ENV   = load_env()
