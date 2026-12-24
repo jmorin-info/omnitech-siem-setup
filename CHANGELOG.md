@@ -89,6 +89,7 @@ Seven work streams delivered together: platform, detections, dashboards, SOC con
 compatibility, and repository with documentation.
 
 ### Added
+- Integration review: the incident robot keeps a separate state in dry mode (copied once from the real one); the M365 robot sends nothing twice after reading a state written by the previous version; the disk guard stops again on an index list error.
 - DLP mute refusal only when DLP qualification is switched on (DLP_CASES_ENABLED); the console no longer refuses locally. Qualification buttons spaced; first load tolerates a late incidents script.
 - Integration (24 December 2026): quality branches assembled, console cache tags raised, service worker soc-v34.
 - Zerologon marker: a machine-account change without a password change is no longer tagged.

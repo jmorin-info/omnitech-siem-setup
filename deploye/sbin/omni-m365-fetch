@@ -126,13 +126,15 @@ def collecter(tok, st, cle, url, champ_date, construire):
     cle_ids = cle + "_ids"
     cur = st[cle]
     deja = st.get(cle_ids)
-    deja = {i for i in deja if isinstance(i, str)} if isinstance(deja, list) else set()
-    newest = cur; ids_newest = set(deja); sent = 0
+    # 24/12/2026 (relecture) : un etat ecrit par l'ancienne version n'a pas cle + "_ids" : pour ce passage, les evenements
+    # AU curseur ont deja ete envoyes (ancien filtre `gt`), on les saute au lieu de les renvoyer.
+    deja = {i for i in deja if isinstance(i, str)} if isinstance(deja, list) else None
+    newest = cur; ids_newest = set(deja or ()); sent = 0
     try:
         for item in graph_pages(tok, url.replace("{cur}", cur)):
             ts = item.get(champ_date, cur)
             ident = item.get("id")
-            if ts == cur and isinstance(ident, str) and ident in deja:
+            if ts == cur and (deja is None or (isinstance(ident, str) and ident in deja)):
                 continue
             msg = construire(item, ts)
             gelf_send({k: v for k, v in msg.items() if v is not None}); sent += 1

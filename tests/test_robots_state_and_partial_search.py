@@ -281,3 +281,14 @@ def test_activity_cursor_does_not_advance_when_the_blob_list_could_not_be_read(t
     state = json.loads((tmp_path / "state" / "activity-state.json").read_text(encoding="utf-8"))
     assert "Audit.Exchange" not in state, "the window of a family whose list failed is read again at the next pass"
     assert "Audit.SharePoint" in state and "Audit.General" in state
+def test_state_written_by_the_previous_version_sends_nothing_twice(tmp_path, monkeypatch):
+    """Review 24/12/2026: a state without "<key>_ids" (previous version, filter `gt`) means the events AT the cursor were
+    already sent; with `ge` they came back once at the first pass after the update."""
+    def graph(url, n):
+        return {"value": [_signin(1, "2026-12-01T10:00:07Z"), _signin(2, "2026-12-01T10:00:09Z")]} if "signIns" in url else {"value": []}
+    ns, sent, state_dir, _ = _m365(tmp_path, monkeypatch, graph, state=json.dumps(
+        {"signins": "2026-12-01T10:00:07Z", "audits": "2026-12-01T09:00:00Z", "risks": "2026-12-01T09:00:00Z"}))
+    ns["main"]()
+    assert [m["_m365_id"] for m in sent] == ["s2"]
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["signins"] == "2026-12-01T10:00:09Z" and saved["signins_ids"] == ["s2"]

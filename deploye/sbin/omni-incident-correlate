@@ -71,6 +71,17 @@ def severity(score):
 # l'expiration du cooldown declenchent une nouvelle emission.
 STATE = ENV.get("INCIDENT_STATE", "/var/lib/omni-siem/incident-seen.json")
 REEMIT_H = float(ENV.get("INCIDENT_REEMIT_H", "12"))
+# 24/12/2026 (relecture) : en simulation (UEBA_DRY), l'etat vit dans un fichier a part, initialise depuis l'etat reel :
+# un essai a blanc ne marque rien comme emis dans l'etat reel, et la simulation garde sa propre deduplication
+# (sans etat, elle relisterait tous les incidents a chaque passage une fois le delai de re-emission passe).
+if os.environ.get("UEBA_DRY"):
+    _DRY = (STATE[:-5] if STATE.endswith(".json") else STATE) + ".dry.json"
+    if not os.path.exists(_DRY) and os.path.exists(STATE):
+        try:
+            with open(STATE) as _src, open(_DRY, "w") as _dst: _dst.write(_src.read())
+        except OSError as _e:
+            print("copie de l'etat pour la simulation KO:", _e, file=sys.stderr)
+    STATE = _DRY
 
 # 24/12/2026 : etat ecrit de facon atomique (avant : fichier tronque si le passage etait interrompu, donc tous les
 # incidents re-emis) et lu avec controle de forme (avant : un fichier qui n'est pas un objet faisait planter chaque passage).
@@ -175,8 +186,7 @@ def main():
     # borne le fichier d'etat : on oublie les cles plus vieilles que 2x la fenetre
     cutoff = nowts - 2 * WINDOW_H * 3600
     state = {k: v for k, v in state.items() if v.get("ts", 0) >= cutoff}
-    if not os.environ.get("UEBA_DRY"):   # un essai a blanc ne doit pas faire croire qu'un incident a ete emis
-        save_state(state)
+    save_state(state)   # en simulation : fichier a part (voir STATE)
     print(f"[incident] emis={n} ignores_dedup={skipped} non_envoyes={failed} (fenetre {WINDOW_H}h, reemit {REEMIT_H}h, min {MIN_TACTICS} tactiques)")
     return 1 if failed else 0
 

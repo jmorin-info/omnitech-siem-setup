@@ -75,3 +75,17 @@ def test_dry_run_writes_no_state(tmp_path, monkeypatch):
     ns, sent, state_file = _run(tmp_path, monkeypatch, dry=True)
     assert ns["main"]() == 0
     assert sent == [] and not state_file.exists()
+def test_dry_run_keeps_its_own_state_started_from_the_real_one(tmp_path, monkeypatch, capsys):
+    """Review 24/12/2026: production runs this robot in dry mode. Without any state, once the re-emission delay had passed,
+    every pass would list every incident again. The dry run now keeps a separate state, copied once from the real one."""
+    real = json.dumps({"other": {"sig": "x", "ts": 4102444800, "score": 50}})
+    ns, sent, state_file = _run(tmp_path, monkeypatch, state=real, dry=True)
+    assert ns["main"]() == 0 and sent == []
+    dry_file = state_file.with_name("incident-seen.dry.json")
+    assert state_file.read_text(encoding="utf-8") == real                 # the real state is never touched by a dry run
+    dry = json.loads(dry_file.read_text(encoding="utf-8"))
+    assert "other" in dry and len(dry) == 2                              # copied from the real state, plus the incident seen now
+    capsys.readouterr()
+    ns, sent, _ = _run(tmp_path, monkeypatch, dry=True)
+    ns["main"]()
+    assert "emis=0" in capsys.readouterr().out                           # the second dry pass deduplicates

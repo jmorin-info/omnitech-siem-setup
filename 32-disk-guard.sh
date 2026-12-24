@@ -59,6 +59,8 @@ SKIP_SINGLE="${DISK_GUARD_SKIP_SINGLE:-0}"
 PROTEGES=" ${DISK_GUARD_PROTECT:-} "
 while (( $(usage_pct) > CIBLE && SUPPR < MAX_SUPPR )); do
   IDX=""
+  # 24/12/2026 (relecture) : liste lue avant la boucle, pour qu'une erreur ou un delai depasse arrete le script (set -e) comme avant
+  LISTE="$(curl -s -m 20 '127.0.0.1:9200/_cat/indices/omni-*?h=index,creation.date&s=creation.date')"
   while read -r CAND _; do
     [[ -z "${CAND}" ]] && continue
     PFX="${CAND%_*}"
@@ -70,7 +72,7 @@ while (( $(usage_pct) > CIBLE && SUPPR < MAX_SUPPR )); do
       break                  # comportement d'origine : la purge s'arrete la
     fi
     IDX="${CAND}"; break
-  done < <(curl -s -m 20 '127.0.0.1:9200/_cat/indices/omni-*?h=index,creation.date&s=creation.date')
+  done <<< "${LISTE}"
   [[ -z "${IDX}" ]] && break
   api_del "/system/indexer/indices/${IDX}" >/dev/null || break
   echo "supprime : ${IDX}"
