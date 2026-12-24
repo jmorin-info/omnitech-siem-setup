@@ -89,6 +89,7 @@ Seven work streams delivered together: platform, detections, dashboards, SOC con
 compatibility, and repository with documentation.
 
 ### Added
+- Integration (24 December 2026): quality branches assembled, console cache tags raised, service worker soc-v34.
 - Zerologon marker: a machine-account change without a password change is no longer tagged.
 - oms-xdr narration: default model `qwen3:8b` with the reasoning mode off, bounded answer length, configurable `keep_alive`; `think` is only sent when the site sets it.
 - **SOC console redesign** (December 2026): one design-token sheet and five shared severity levels; compact page headers; figures that state what they count and over which period; a shared detail drawer; one confirmation dialog for every action with an effect, with busy state and forms kept after a refusal; French and English labels for new text. New files: stylesheets `app-shell.css`, `app-cases.css`, `app-admin.css`, `app-exploit.css` and script `app-exploit.js`; the inline stylesheet of `index.html` moved to `app-base.css`; static test of click handler names (`tests/test_console_handlers.py`) and JavaScript syntax check (`tools/check-js-syntax.sh`, wired into the CI lint job). Service worker `soc-v22-2026122101`.
