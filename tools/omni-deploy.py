@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import signal
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -138,7 +139,21 @@ def verify(home: Path, as_json=False):
     return 0 if report["passed"] else 1
 
 
+def exit_on_termination():
+    """SIGTERM and SIGHUP (kill, end of an SSH session, service stop) become a normal exit, so that the automatic
+    rollback of ``Deployer.apply`` (``except BaseException``) runs instead of leaving a half-replaced tree, a
+    transaction marked "en_cours" and an orphan lock. 24/12/2026. A second signal received while the
+    rollback runs is ignored: it must not interrupt the restoration."""
+    def handler(signum, frame):
+        for name in ("SIGTERM", "SIGHUP"):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+    for name in ("SIGTERM", "SIGHUP"):
+        signal.signal(getattr(signal, name), handler)
+
+
 if __name__ == "__main__":
+    exit_on_termination()
     try:
         raise SystemExit(main())
     except (DeployError, OSError, ValueError) as exc:

@@ -17,6 +17,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import tarfile
@@ -573,7 +574,18 @@ def main(argv=None):
     return 0
 
 
+def exit_on_termination():
+    """SIGTERM and SIGHUP (kill, end of an SSH session, service stop) become a normal exit, so that the restore
+    already written for apply-code (``except BaseException``) and the lock release run instead of leaving a
+    half-copied code tree and an orphan lock. 24/12/2026. A second signal during the restore is ignored."""
+    def handler(signum, frame):
+        for name in ("SIGTERM", "SIGHUP"):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+    for name in ("SIGTERM", "SIGHUP"):
+        signal.signal(getattr(signal, name), handler)
 if __name__ == "__main__":
+    exit_on_termination()
     try:
         raise SystemExit(main())
     except (UpdateError, OSError, ValueError) as exc:
