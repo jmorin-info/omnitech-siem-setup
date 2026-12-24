@@ -1508,17 +1508,16 @@ def triage_fp_add(entity, title_sub, by, tag=""):
     refused = fp_dlp_refusal(tag, title_sub) if DLP_CASES_ENABLED else None
     if refused:
         return refused
-    tok = ""
-    try:
-        for line in open("/etc/omni-alert-triage.env"):
-            if line.startswith("TRIAGE_TOKEN="):
-                tok = line.split("=", 1)[1].strip()
-    except OSError:
-        pass
-    data = json.dumps({"entity": entity, "tag": (tag or "")[:60],
-                       "title_sub": (title_sub or "")[:80],
-                       "by": (by or "soc")[:60], "ttl_days": 30}).encode()
-    req = urllib.request.Request("http://127.0.0.1:8089/fp", data=data,
+    tok = _triage_token()
+    rule = {"entity": entity, "tag": (tag or "")[:60], "title_sub": (title_sub or "")[:80],
+            "by": (by or "soc")[:60], "ttl_days": 30}
+    if DLP_CASES_ENABLED:
+        # 24/12/2026 : l'étiquette et le titre ci-dessus viennent du navigateur (ou du lien signé d'un mail). Une requête sans
+        # étiquette, ou avec une étiquette anodine, passait le refus ci-dessus et faisait taire aussi les alertes DLP de la
+        # personne. La règle est donc marquée : le tri ne l'applique jamais à une alerte DLP, qu'il reconnaît sur l'alerte réelle.
+        rule["no_dlp"] = True
+    data = json.dumps(rule).encode()
+    req = urllib.request.Request(SOC_TRIAGE_URL + "/fp", data=data,
         headers={"Content-Type": "application/json", "X-Triage-Token": tok})
     try:
         return json.load(urllib.request.urlopen(req, timeout=8))
@@ -1546,7 +1545,7 @@ def soar_block(ip, by):
     if not ip:
         return {"ok": False, "error": "ip requise"}
     data = json.dumps({"ip": ip, "manual": True, "by": (by or "mail-link")[:60]}).encode()
-    req = urllib.request.Request("http://127.0.0.1:8088/block", data=data,
+    req = urllib.request.Request(SOC_SOAR_URL + "/block", data=data,
                                  headers=dict({"Content-Type": "application/json"}, **_soar_auth_headers()))
     try:
         return json.load(urllib.request.urlopen(req, timeout=8))
