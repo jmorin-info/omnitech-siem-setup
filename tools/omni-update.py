@@ -600,7 +600,10 @@ def exit_on_termination(clock=time.monotonic):
             return
         if not state["warned"]:
             state["warned"] = True
-            print("Signal received during the restore: ignored, the restore goes on. One more signal interrupts it (the tree may be left incomplete).", file=sys.stderr, flush=True)
+            try:   # the terminal may be gone (session cut): the warning must not interrupt the restore
+                print("Signal received during the restore: ignored, the restore goes on. One more signal interrupts it (the tree may be left incomplete).", file=sys.stderr, flush=True)
+            except OSError:
+                pass
             return
         raise SystemExit(128 + signum)
     for name in ("SIGTERM", "SIGHUP"):

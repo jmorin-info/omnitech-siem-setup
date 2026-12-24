@@ -65,7 +65,7 @@ def env():
 #   SOAR_MANUAL_FORCE=0        : un blocage manuel ne passe plus outre une exclusion (force ignore) ; defaut 1 (historique).
 NON = ("", "0", "off", "non", "no", "false")
 def auth_mode(e):
-    m = e.get("SOAR_AUTH", "off").strip().lower()
+    m = e.get("SOAR_AUTH", "off").split("#")[0].strip().lower()   # un commentaire en fin de ligne ne doit pas valoir "token"
     return "off" if m in NON else ("observe" if m == "observe" else "token")
 def jeton_valide(e, recu):
     attendu = e.get("SOAR_TOKEN", "")

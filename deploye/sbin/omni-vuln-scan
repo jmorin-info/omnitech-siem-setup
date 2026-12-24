@@ -152,7 +152,8 @@ def nvd_cvss(cve, cache, budget, deadline=None):
         req = urllib.request.Request(NVD_URL + cve, headers=({"apiKey": NVD_KEY} if NVD_KEY else {}))
         with urllib.request.urlopen(req, timeout=20) as r:
             d = json.load(r)
-        m = d["vulnerabilities"][0]["cve"]["metrics"]
+        vulns = d.get("vulnerabilities") or []   # 24/12/2026 (relecture) : reponse sans entree = pas de score, a ne pas redemander chaque jour
+        m = vulns[0]["cve"]["metrics"] if vulns else {}
         for k in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
             if k in m:
                 cache[cve] = m[k][0]["cvssData"]["baseScore"]; break
