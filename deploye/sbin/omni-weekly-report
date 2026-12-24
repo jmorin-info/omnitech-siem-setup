@@ -45,6 +45,13 @@ def load_env(path="/opt/omni-siem/repository/00-vars.env"):
     return env
 ENV = load_env()
 
+# 24/12/2026 (deuxieme passe) : une recherche qui n'aboutit pas (OpenSearch occupe, delai de 30 s) donnait 0 ou
+# "aucun" dans le rapport, sans rien dire : « 0 job Veeam en echec » en vert alors que rien n'avait ete mesure.
+# Le rapport part toujours, mais il nomme les recherches sans reponse.
+query_errors = []
+def search_failed(index, query, error):
+    query_errors.append("%s%s (%s)" % (index, " : " + query if query else "", type(error).__name__))
+
 def es(path, body):
     req = urllib.request.Request(OS_URL + path,
         data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -65,7 +72,8 @@ def count(index, query, gte="now-7d"):
         body["query"]["bool"]["filter"].append({"query_string": {"query": query}})
     try:
         return es(f"/{index}/_count", body).get("count", 0)
-    except Exception:
+    except Exception as e:
+        search_failed(index, query, e)
         return 0
 
 def terms(index, query, field, size=10, gte="now-7d"):
@@ -75,7 +83,8 @@ def terms(index, query, field, size=10, gte="now-7d"):
         body["query"]["bool"]["filter"].append({"query_string": {"query": query}})
     try:
         return [(b["key"], b["doc_count"]) for b in es(f"/{index}/_search", body)["aggregations"]["a"]["buckets"]]
-    except Exception:
+    except Exception as e:
+        search_failed(index, query or field, e)
         return []
 
 def top_sum(index, query, field, sumfield, size=10, gte="now-7d"):
@@ -87,7 +96,8 @@ def top_sum(index, query, field, sumfield, size=10, gte="now-7d"):
         body["query"]["bool"]["filter"].append({"query_string": {"query": query}})
     try:
         return [(b["key"], int(b["s"]["value"])) for b in es(f"/{index}/_search", body)["aggregations"]["a"]["buckets"]]
-    except Exception:
+    except Exception as e:
+        search_failed(index, query or field, e)
         return []
 
 # --- collecte des donnees -----------------------------------------------------
@@ -213,6 +223,12 @@ warn_html = ('<div style="margin:0 0 12px;padding:10px;background:#fff4e6;border
              'font-size:12px;color:#862e03"><b>Attention</b> : la liste des definitions des alertes n a pas pu etre lue en entier ('
              + esc(defs_error) + '). Les alertes ci-dessous peuvent apparaitre sous leur identifiant ou sans priorite : '
              'les comptes P3 sont a verifier dans la console.</div>') if defs_error else ""
+if query_errors:
+    print("rapport hebdo: %d recherche(s) sans reponse : %s" % (len(query_errors), "; ".join(query_errors[:12])), file=sys.stderr)
+    warn_html += ('<div style="margin:0 0 12px;padding:10px;background:#fff4e6;border:1px solid #e8590c;border-radius:6px;'
+                  'font-size:12px;color:#862e03"><b>Attention</b> : %d recherche(s) n ont pas abouti (OpenSearch indisponible ou trop lent). '
+                  'Les chiffres correspondants sont affiches a 0 ou "aucun" sans avoir ete mesures : %s%s.</div>'
+                  % (len(query_errors), esc(" ; ".join(query_errors[:8])), " ..." if len(query_errors) > 8 else ""))
 html = f"""<!doctype html><html><body style="margin:0;background:#eef1f4">
 <div style="max-width:820px;margin:16px auto;font-family:'Segoe UI',Arial,sans-serif;background:#fff;border:1px solid #dde3ea;border-radius:8px;overflow:hidden">
   <div style="background:#1c2333;padding:18px 24px;border-bottom:4px solid #1971c2">
@@ -342,7 +358,8 @@ msg["Date"] = formatdate(localtime=True)
 
 try:
     omni_smtp.send(CFG, msg, to=recipients)
-    gelf("report_ok", f"{total_alerts} alertes, {p3} P3, disque {disk_pct:.0f}%")
+    gelf("report_ok", f"{total_alerts} alertes, {p3} P3, disque {disk_pct:.0f}%"
+         + (f", {len(query_errors)} recherche(s) sans reponse" if query_errors else ""))
     print(f"OK rapport envoye a {recipients} ({total_alerts} alertes, {p3} P3)")
 except Exception as e:
     gelf("report_echec", str(e)[:150])

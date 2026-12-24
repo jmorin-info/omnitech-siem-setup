@@ -425,3 +425,31 @@ def test_report_escapes_every_text_taken_from_the_logs(tmp_path, monkeypatch, ro
     assert escape(EVIL) in html                                            # the value is still shown, as text
     saved = list(tmp_path.glob("rapport-hebdo_*.html")) + list((tmp_path / "archive").glob("rapport-*.html"))
     assert len(saved) == 1 and EVIL not in saved[0].read_text(encoding="utf-8")
+
+def test_weekly_report_says_which_searches_did_not_answer(tmp_path, monkeypatch, capsys):
+    # "0 failed backup job" in green although the search timed out: the report must say the figure was not measured
+    _report(tmp_path, monkeypatch, "omni-weekly-report", fail=("omni-winother_*/",))
+    assert len(FakeSMTP.sent) == 1                                         # the report still goes out
+    html = _html_part(FakeSMTP.sent[0])
+    assert "recherche(s) n ont pas abouti" in html and "omni-winother_*" in html and "veeam_job_echec" in html
+    assert "recherche(s) sans reponse" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("robot", ["omni-weekly-report", "omni-monthly-report"])
+def test_report_has_no_warning_when_every_search_answers(tmp_path, monkeypatch, robot):
+    ns = _report(tmp_path, monkeypatch, robot)
+    if robot == "omni-monthly-report":
+        ns["main"]()
+    assert "pas abouti" not in _html_part(FakeSMTP.sent[0])
+
+
+@pytest.mark.parametrize("down", ["xdr_incident", "ueba_score", "collecte_sla"])
+def test_monthly_report_goes_out_when_one_search_fails(tmp_path, monkeypatch, capsys, down):
+    # these three searches were not guarded: one OpenSearch timeout on the 1st of the month meant no report at all
+    ns = _report(tmp_path, monkeypatch, "omni-monthly-report", fail=(down,))
+    ns["main"]()
+    assert len(FakeSMTP.sent) == 1 and len(list((tmp_path / "archive").glob("rapport-*.html"))) == 1
+    html = _html_part(FakeSMTP.sent[0])
+    expected = {"xdr_incident": "incidents", "ueba_score": "UEBA host", "collecte_sla": "couverture de collecte"}[down]
+    assert "recherche(s) n'ont pas abouti" in html and expected in html
+    assert "recherche sans reponse" in capsys.readouterr().err

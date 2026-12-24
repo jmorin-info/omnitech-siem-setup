@@ -44,6 +44,13 @@ ENV = load_env()
 # Libellé des mails : « SIEM <SITE_LABEL> » (SITE_LABEL, sinon SITE_NAME, de 00-vars.env).
 SIEM_TITRE = ("SIEM " + (ENV.get("SITE_LABEL") or ENV.get("SITE_NAME") or "")).strip()
 
+# 24/12/2026 (deuxieme passe) : une recherche sans reponse donnait 0 sans rien dire, et trois d'entre elles (incidents,
+# UEBA, couverture de collecte) n'etaient pas protegees : un delai OpenSearch le 1er du mois = aucun rapport ce mois-la.
+# Le rapport part toujours ; il nomme ce qui n'a pas pu etre mesure.
+ERREURS = []
+def recherche_ko(nom, e):
+    ERREURS.append(nom); print(f"[monthly-report] {nom} : recherche sans reponse ({type(e).__name__}: {e})", file=sys.stderr)
+
 def es(idx, body):
     req = urllib.request.Request(f"{OS_URL}/{idx}/_search", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
@@ -55,7 +62,8 @@ def count(idx, q):
         req = urllib.request.Request(f"{OS_URL}/{idx}/_count", data=json.dumps({"query": q}).encode(),
                                      headers={"Content-Type": "application/json"})
         return json.load(urllib.request.urlopen(req, timeout=30))["count"]
-    except Exception:
+    except Exception as e:
+        recherche_ko(f"comptage {idx}", e)
         return 0
 
 def terms(idx, field, q, size=10, sub=None):
@@ -63,7 +71,8 @@ def terms(idx, field, q, size=10, sub=None):
     if sub: aggs["t"]["aggs"] = sub
     try:
         return es(idx, {"size": 0, "query": q, "aggs": aggs})["aggregations"]["t"]["buckets"]
-    except Exception:
+    except Exception as e:
+        recherche_ko(f"classement {field}", e)
         return []
 
 M = lambda d: {"range": {"timestamp": {"gte": f"now-{d}"}}}
@@ -71,8 +80,17 @@ def AND(*qs): return {"bool": {"must": list(qs)}}
 def cardv(idx, field, q):
     try:
         return es(idx, {"size":0,"query":q,"aggs":{"c":{"cardinality":{"field":field}}}})["aggregations"]["c"]["value"]
-    except Exception:
+    except Exception as e:
+        recherche_ko(f"denombrement {field}", e)
         return 0
+
+def hits(nom, idx, body):
+    """Documents d'une recherche, ou liste vide (et la recherche est nommee dans le rapport) si elle n'aboutit pas."""
+    try:
+        return es(idx, body)["hits"]["hits"]
+    except Exception as e:
+        recherche_ko(nom, e)
+        return []
 
 # ---------------------------------------------------------------- carte SVG 30j
 def threat_map_svg(w=900, h=450):
@@ -134,21 +152,21 @@ def gather():
     d["inc_crit"]    = cardv(INT_IDX, "entities", AND(M("30d"), {"term":{"event_source":"xdr_incident"}}, {"term":{"severity":"critical"}}))
     d["inc_high"]    = cardv(INT_IDX, "entities", AND(M("30d"), {"term":{"event_source":"xdr_incident"}}, {"term":{"severity":"high"}}))
     d["incidents"]   = []
-    for b in es(INT_IDX, {"size":8, "query":AND(M("30d"), {"term":{"event_source":"xdr_incident"}}),
+    for b in hits("incidents", INT_IDX, {"size":8, "query":AND(M("30d"), {"term":{"event_source":"xdr_incident"}}),
                 "sort":[{"timestamp":{"order":"desc","unmapped_type":"date"}}],
-                "_source":["severity","source","rule_id","tactic","mitre","message"]})["hits"]["hits"]:
+                "_source":["severity","source","rule_id","tactic","mitre","message"]}):
         d["incidents"].append(b["_source"])
     # UEBA top (dernier passage)
     d["ueba"] = {"host":[], "user":[]}
     for et in ("host","user"):
-        for b in es(INT_IDX, {"size":8, "query":AND(M("35m"), {"term":{"event_source":"ueba_score"}}, {"term":{"entity_type":et}}),
-                    "sort":[{"ueba_score":{"order":"desc","unmapped_type":"long"}}], "_source":["ueba_entity","ueba_score","ueba_top_factor"]})["hits"]["hits"]:
+        for b in hits(f"UEBA {et}", INT_IDX, {"size":8, "query":AND(M("35m"), {"term":{"event_source":"ueba_score"}}, {"term":{"entity_type":et}}),
+                    "sort":[{"ueba_score":{"order":"desc","unmapped_type":"long"}}], "_source":["ueba_entity","ueba_score","ueba_top_factor"]}):
             d["ueba"][et].append(b["_source"])
     # MITRE
     d["techniques"]  = cardv("omni-*", "mitre_technique", AND(M("30d"), {"exists":{"field":"mitre_technique"}}))
     d["tactics"]     = [(b["key"], b["doc_count"]) for b in terms("omni-*","mitre_tactic", AND(M("30d"),{"exists":{"field":"mitre_tactic"}}), size=14)]
     # collecte / vuln
-    sla = es(INT_IDX, {"size":1,"query":AND(M("2h"),{"term":{"event_source":"collecte_sla"}},{"term":{"sla_type":"summary"}}),"sort":[{"timestamp":"desc"}],"_source":["sla_coverage_pct","sla_expected","sla_go_dark"]})["hits"]["hits"]
+    sla = hits("couverture de collecte", INT_IDX, {"size":1,"query":AND(M("2h"),{"term":{"event_source":"collecte_sla"}},{"term":{"sla_type":"summary"}}),"sort":[{"timestamp":"desc"}],"_source":["sla_coverage_pct","sla_expected","sla_go_dark"]})
     d["sla"] = sla[0]["_source"] if sla else {}
     d["vuln_kev"]    = cardv(INT_IDX, "host", AND(M("7d"), {"term":{"event_source":"vuln"}}, {"term":{"vuln_type":"kev"}}))
     # capacite (taille disque / docs)
@@ -179,6 +197,10 @@ def build_html(d, period):
     tac_rows = "".join(f'<tr><td>{esc(t)}</td><td class="num">{c}</td></tr>' for t,c in d["tactics"]) or '<tr><td colspan="2" class="muted">-</td></tr>'
     sla = d.get("sla",{})
     cov = esc(sla.get("sla_coverage_pct","--"))
+    carte = threat_map_svg()          # avant le bandeau : une recherche de la carte qui echoue y figure aussi
+    alerte = (f'<section style="border-color:#e09f3e;background:#fff8ec"><b>Attention</b> : {len(ERREURS)} recherche(s) n\'ont pas abouti '
+              f'(OpenSearch indisponible ou trop lent). Les chiffres correspondants sont affich&eacute;s &agrave; 0 ou vides sans avoir '
+              f'&eacute;t&eacute; mesur&eacute;s : {esc(", ".join(ERREURS[:10]))}{" ..." if len(ERREURS) > 10 else ""}.</section>') if ERREURS else ""
     return f"""<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Rapport SOC {period}</title>
 <style>
   @page{{size:A4;margin:14mm}}
@@ -206,7 +228,7 @@ def build_html(d, period):
   <h1>Rapport executif de securite</h1>
   <div class="sub">Periode : {period} &middot; genere le {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}</div>
 </header>
-
+{alerte}
 <section><h2>Posture de securite (30 jours)</h2><div class="kpis">
   {kpi(f"{d['events']:,}".replace(',',' '), "Evenements collectes")}
   {kpi(f"{d['detections']:,}".replace(',',' '), "Detections", "#e09f3e")}
@@ -221,7 +243,7 @@ def build_html(d, period):
 {inc_rows}</table></section>
 
 <section class="map"><h2>Geographie des menaces &mdash; trafic refuse (30 jours)</h2>
-{threat_map_svg()}
+{carte}
 <div class="muted" style="margin-top:8px">Arcs : origines geographiques des connexions bloquees par le pare-feu, vers l'infrastructure (point vert).</div>
 </section>
 
