@@ -1827,8 +1827,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header("Content-Type", "application/json")
         self.end_headers(); self.wfile.write(json.dumps(obj).encode())
     def _auth_ok(self, e):
+        # 24/12/2026 : comparaison en temps constant (avant : ==, dont la duree depend du nombre de caracteres justes).
+        # TRIAGE_AUTH_REQUIRED=1 (inactif par defaut) : sans TRIAGE_TOKEN configure, les ecritures (alertes, /fp) sont
+        # refusees au lieu d'etre toutes acceptees. Les lectures GET /stats et GET /fp restent ouvertes en local.
         tok = e.get("TRIAGE_TOKEN", "")
-        return (not tok) or self.headers.get("X-Triage-Token", "") == tok
+        if not tok:
+            return str(e.get("TRIAGE_AUTH_REQUIRED", "0")).strip().lower() not in ("1", "true", "yes", "oui", "on")
+        return hmac.compare_digest(tok.encode(), str(self.headers.get("X-Triage-Token", "") or "").encode())
     def do_GET(self):
         if self.path.startswith("/stats"):
             self._json(200, load().get("stats", {})); return
