@@ -150,7 +150,7 @@ Nothing changes in Graylog until the site opts in. Both historic dashboards stay
    The plan lists the dashboards to create and `renames`: each old view that a published dashboard `replaces`, with its new title.
    `v2-dlp` needs the DLP source, which a site enables with `"modules": ["dlp"]` (or the `dlp` integration) in `site`, never through `site.sources`; a published dashboard that has no tab for the site stops the plan with the sources it needs.
 2. Publish with a new backup directory, then check tab by tab (`soc-check`) as in [Operating it](#operating-it).
-3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. Without it, `soc` keeps being published under its own title.
+3. To set the historic catalog dashboards aside too, list `soc` and `soc-complet` in `site.retired_dashboards` before publishing. Without it, `soc` keeps being published under its own title. `tools/verify-installation.py` (check `graylog:soc-dashboard`) then accepts any published catalog dashboard other than the DLP one, because `OMNI - SOC` becomes `OMNI - SOC (ancien)`.
 4. Roll back with `restore-dashboards socle --backup-dir <dir> --apply`: renamed views get their title back and the created dashboards are deleted.
 > [!WARNING]
 > The older generators (`82-graylog-analytics-dashboard.sh`, `84-dashboards-triage-site.sh`, `tools/dashboards/creer-dashboards-*.py`, and any script kept outside the repository that publishes one of the replaced views by title) create a view under the old title. Do not run them after the activation: they would bring the old title back next to the renamed one.
