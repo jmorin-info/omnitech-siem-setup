@@ -4,7 +4,7 @@
 Cle abuse.ch (gratuite, compte https://auth.abuse.ch) : ABUSECH_AUTH_KEY, ou a defaut
 THREATFOX_AUTH_KEY (meme cle pour ThreatFox et URLhaus). Sans cle : Feodo seul.
 Une source en erreur ne remplace jamais le CSV existant (contenu precedent conserve)."""
-import csv, io, json, os, urllib.request
+import csv, io, json, os, sys, urllib.request
 from urllib.parse import urlparse
 LOOKUP = os.environ.get("OMNI_TI_LOOKUP_DIR", "/etc/graylog/lookup")   # surcharge : tests hors ligne
 URLHAUS_RECENT = "https://urlhaus-api.abuse.ch/v1/urls/recent/limit/1000/"
@@ -116,9 +116,10 @@ def urlhaus():
     try:
         data = json.loads(fetch(URLHAUS_RECENT, headers={"Auth-Key": key}))
     except Exception as e:
-        print("urlhaus KO:", e); return out
+        print("urlhaus KO:", e); return None
     if data.get("query_status") != "ok":
-        print("urlhaus:", data.get("query_status")); return out
+        print("urlhaus:", data.get("query_status"))
+        return out if data.get("query_status") in ("no_results", "no_result") else None    # « aucun resultat » n'est pas une panne
     skipped = 0
     for entry in (data.get("urls") or []):
         line = str(entry.get("url") or "").strip()
@@ -157,12 +158,28 @@ def main():
         prev = read_csv(f"{LOOKUP}/ti-c2-ip.csv"); c2.update(prev)
         print(f"IOC: source en panne ({'feodo' if feo is None else ''}{' ' if feo is None and tfox is None else ''}"
               f"{'threatfox' if tfox is None else ''}) -> {len(prev)} entree(s) precedente(s) conservee(s)")
-    feo = feo or {}; tfox = tfox or {}; feodo_n = len(feo)
-    c2.update(feo); c2.update(tfox)       # ThreatFox augmente/complete Feodo
+    feodo_n = len(feo or {})
+    c2.update(feo or {}); c2.update(tfox or {})       # ThreatFox augmente/complete Feodo
     dom = urlhaus()
+    pannes = [nom for nom, res in (("feodo", feo), ("threatfox", tfox), ("urlhaus", dom)) if res is None]
+    feo = feo or {}; tfox = tfox or {}; dom = dom or {}
     if c2:  write_csv(f"{LOOKUP}/ti-c2-ip.csv", ["ip", "malware"], sorted(c2.items()))
     if dom: write_csv(f"{LOOKUP}/ti-mal-domain.csv", ["domain", "source"], sorted(dom.items()))
     print(f"IOC: {len(c2)} IP C2 (Feodo {feodo_n} + ThreatFox {len(tfox)}), {len(dom)} domaines (URLhaus)")
+    return pannes
+
+def echec_si_panne():
+    """Reglage OMNI_TI_FAIL_ON_ERROR (inactif par defaut), a poser dans /etc/default/omni-ti-feeds."""
+    return os.environ.get("OMNI_TI_FAIL_ON_ERROR", "").strip().lower() in ("1", "oui", "yes", "true")
 
 if __name__ == "__main__":
-    main()
+    # 24/12/2026 (deuxieme passe) : une source en panne laissait le passage « reussi » (code 0) : rien ne le signalait
+    # en dehors du journal. Le resume nomme maintenant les sources en panne ; avec OMNI_TI_FAIL_ON_ERROR=1 le passage
+    # sort en code 1 (l'unite passe « failed », visible par la supervision). Sans ce reglage : code 0, comme avant.
+    en_panne = main()
+    if en_panne:
+        strict = echec_si_panne()
+        print(f"IOC: {len(en_panne)} source(s) en panne ({', '.join(en_panne)}) : lookups precedents conserves -> "
+              + ("code de sortie 1 (OMNI_TI_FAIL_ON_ERROR)" if strict else "code de sortie 0 (OMNI_TI_FAIL_ON_ERROR=1 pour sortir en erreur)"))
+        if strict:
+            sys.exit(1)

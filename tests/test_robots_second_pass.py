@@ -218,3 +218,53 @@ def test_nvd_failure_is_not_remembered_for_ever(tmp_path, monkeypatch):
     assert ns["nvd_cvss"]("CVE-2026-0001", cache, [5]) == 9.8, "a failed lookup was cached as 'no score' for ever"
     ns["save_cvss_cache"](cache)
     assert json.loads((tmp_path / "nvd-cvss.json").read_text(encoding="utf-8")) == {"CVE-2026-0001": 9.8}
+
+# ------------------------------------------------------------------ omni-ti-feeds: a source that is down
+FEODO = "first_seen_utc,dst_ip,dst_port,c2_status,last_online,malware\n2026-11-01,192.0.2.10,443,online,2026-11-21,Emotet\n"
+THREATFOX = {"query_status": "ok", "data": [{"ioc_type": "ip:port", "ioc": "198.51.100.20:8080", "malware_printable": "Cobalt"}]}
+URLHAUS = {"query_status": "ok", "urls": [{"url": "http://bad.example.test/x"}]}
+
+
+def _ti_run(tmp_path, monkeypatch, feodo=FEODO, threatfox=THREATFOX, urlhaus=URLHAUS, strict=None):
+    """Run the robot the way systemd does (as __main__); returns its exit code."""
+    def urlopen(request, timeout=0):
+        url = request.full_url
+        answer = feodo if "feodotracker" in url else threatfox if "threatfox" in url else urlhaus
+        if isinstance(answer, BaseException):
+            raise answer
+        return Response(answer.encode() if isinstance(answer, str) else json.dumps(answer).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("OMNI_TI_LOOKUP_DIR", str(tmp_path))
+    monkeypatch.setenv("ABUSECH_AUTH_KEY", "test-key")
+    monkeypatch.delenv("OMNI_TI_FAIL_ON_ERROR", raising=False)
+    if strict is not None:
+        monkeypatch.setenv("OMNI_TI_FAIL_ON_ERROR", strict)
+    try:
+        runpy.run_path(str(SBIN / "omni-ti-feeds"), run_name="__main__")
+    except SystemExit as stop:
+        return stop.code or 0
+    return 0
+
+
+def test_ti_feeds_names_the_sources_that_are_down_and_keeps_exit_0_by_default(tmp_path, monkeypatch, capsys):
+    (tmp_path / "ti-mal-domain.csv").write_text("domain,source\nold.example.test,urlhaus\n", encoding="utf-8")
+    code = _ti_run(tmp_path, monkeypatch, feodo=urllib.error.URLError("timed out"), urlhaus=urllib.error.URLError("refused"))
+    out = capsys.readouterr().out
+    assert code == 0                                                       # default behaviour unchanged
+    assert "2 source(s) en panne (feodo, urlhaus)" in out and "code de sortie 0" in out and "test-key" not in out
+    assert "old.example.test" in (tmp_path / "ti-mal-domain.csv").read_text(encoding="utf-8")   # previous domains kept
+
+
+@pytest.mark.parametrize("down", ["feodo", "threatfox", "urlhaus", "urlhaus-refusal"])
+def test_ti_feeds_exits_1_on_a_source_failure_when_the_site_asks_for_it(tmp_path, monkeypatch, capsys, down):
+    broken = urllib.error.URLError("timed out")
+    kwargs = {"urlhaus": {"query_status": "unknown_auth_key"}} if down == "urlhaus-refusal" else {down: broken}
+    assert _ti_run(tmp_path, monkeypatch, strict="1", **kwargs) == 1
+    assert f"1 source(s) en panne ({down.split('-')[0]})" in capsys.readouterr().out
+
+
+def test_ti_feeds_exits_0_when_every_source_answers_even_with_no_result(tmp_path, monkeypatch, capsys):
+    assert _ti_run(tmp_path, monkeypatch, strict="1") == 0
+    assert _ti_run(tmp_path, monkeypatch, strict="1", urlhaus={"query_status": "no_results"},
+                   threatfox={"query_status": "no_result", "data": []}) == 0
+    assert "en panne" not in capsys.readouterr().out

@@ -85,6 +85,9 @@ Each table value is a `|`-separated record: source, type, malware family, confid
 "OMNI - Threat Intel IOC" pipeline and by the SSL-VPN malicious-login rule. It needs its own
 `ABUSECH_AUTH_KEY`; without it, only a handful of Feodo addresses remain. The v5 tables supersede
 it; its retirement is planned once the remaining rule reads `omni-v5-ti-ip`.
+A source that does not answer keeps the previous table and is named in the run summary; the run still
+exits 0 unless `OMNI_TI_FAIL_ON_ERROR=1` is set in `/etc/default/omni-ti-feeds`, in which case it exits 1
+and the unit shows as failed.
 
 ## Enrichment fields
 
