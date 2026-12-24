@@ -56,6 +56,8 @@ def gelf(f):
 # 24/12/2026 : une recherche PARTIELLE (delai depasse, ou fragments en echec : charge, redemarrage d'OpenSearch)
 # n'est plus lue comme « source absente ». Elle est retentee une fois, puis le passage s'arrete en erreur
 # (code 1, aucune fausse alerte « source silencieuse »).
+# Relecture : sans « timeout » dans le corps, OpenSearch ne renvoie jamais timed_out=true ; le corps fixe maintenant 90 s
+# (inferieur au delai de lecture de 120 s). Le code 1 durable est signale par omni-self-health (omni-source-watchdog dans JOBS).
 class RecherchePartielle(Exception):
     pass
 
@@ -67,7 +69,7 @@ def verifier_complete(res):
         raise RecherchePartielle("%s fragment(s) sur %s en echec" % (shards.get("failed"), shards.get("total", "?")))
 
 def agreger(fenetre, noms):
-    body = {"size": 0, "track_total_hits": False,
+    body = {"size": 0, "track_total_hits": False, "timeout": "90s",
             "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": fenetre}}},
                                           {"terms": {"event_source": sorted(noms)}}]}},
             "aggs": {"src": {"terms": {"field": "event_source", "size": max(len(noms), 1)},

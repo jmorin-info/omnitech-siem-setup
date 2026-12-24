@@ -97,6 +97,11 @@ def show(unit):
 
 def main():
     up = uptime()
+    # 24/12/2026 (relecture) : le watchdog de sources sort en code 1 (sans alerte) quand sa recherche est partielle ;
+    # sans surveillance, une panne durable d'index laisserait le SIEM sans alerte « source silencieuse ». Surveille
+    # seulement s'il est installe (extension 74) : sinon « unite absente » donnerait une fausse panne permanente.
+    if show("omni-source-watchdog").get("LoadState") == "loaded":
+        JOBS.setdefault("omni-source-watchdog", 2700)   # timer de 15 min : 3 cycles
     ok_n, bad, maint = 0, [], []   # bad = PANNES réelles (robots/infra) ; maint = rappels maintenance (reboot)
     for unit, maxage in JOBS.items():
         d = show(unit)

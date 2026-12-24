@@ -215,6 +215,45 @@ def test_one_unsent_alert_does_not_hide_the_next_ones(tmp_path, monkeypatch, cap
     assert ns["main"]() == 1
     assert [a["_silent_source"] for a in alerts if isinstance(a, dict)] == ["beta"]
     assert "alerte non envoyee pour alpha" in capsys.readouterr().err
+def test_watchdog_request_carries_a_search_timeout(tmp_path, monkeypatch):
+    # without "timeout" in the body OpenSearch never answers timed_out=true, so the partial-search check could not fire
+    import time
+    bodies = []
+    def search(request):
+        bodies.append(json.loads(request.data))
+        return _hits(time.time() * 1000)
+    ns, _ = _watchdog(tmp_path, monkeypatch, search)
+    assert ns["main"]() == 0
+    assert bodies and all(b.get("timeout") == "90s" for b in bodies)
+def _self_health(monkeypatch, watchdog_state):
+    """Run omni-self-health main() with a fake systemd: every robot is healthy except the source watchdog."""
+    import types
+    ns = runpy.run_path(str(SBIN / "omni-self-health"), run_name="omni_self_health_quality")
+    healthy = {"LoadState": "loaded", "Result": "success", "ActiveState": "inactive",
+               "ExecMainExitTimestampMonotonic": str(int((10**6 - 10) * 1e6)), "InactiveEnterTimestampMonotonic": "0"}
+    asked = []
+    def show(unit):
+        asked.append(unit)
+        return dict(healthy, **watchdog_state) if unit == "omni-source-watchdog" else dict(healthy)
+    events = []
+    ns = ns["main"].__globals__                    # the live module globals (run_path returns a copy)
+    ns["show"] = show
+    ns["uptime"] = lambda: 10**6
+    ns["gelf"] = events.append
+    ns["omni_site"] = types.SimpleNamespace(data_volume=lambda: types.SimpleNamespace(expected=False, mapper=None, state="mounted", path="/data"))
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
+    ns["main"]()
+    return [e for e in events if e.get("health_type") == "job_fail"], asked
+def test_a_failing_source_watchdog_is_reported_by_self_health(monkeypatch):
+    # the watchdog now exits 1 on a partial search, silently: self-health is the only thing that can say so
+    failed, asked = _self_health(monkeypatch, {"Result": "exit-code"})
+    assert "omni-source-watchdog" in asked
+    assert [e["health_job"] for e in failed] == ["omni-source-watchdog"]
+    assert "exit-code" in failed[0]["health_reason"]
+def test_self_health_ignores_a_watchdog_that_is_not_installed(monkeypatch):
+    # the watchdog is an extension: an absent unit must not become a permanent false failure
+    failed, _ = _self_health(monkeypatch, {"LoadState": "not-found"})
+    assert failed == []
 # ------------------------------------------------------------------ omni-m365-activity
 class Listing(io.BytesIO):
     headers = {}
