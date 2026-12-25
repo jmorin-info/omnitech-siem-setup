@@ -190,3 +190,9 @@ header .upd, #updPill { flex: none; white-space: nowrap; min-width: max-content;
    ce qui dépasse, la puce y reste à 21 px (l'agrandir changerait la hauteur des lignes). */
 .pro-crumb, .echip { position: relative; }
 .pro-crumb::after, .echip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 24px; transform: translateY(-50%); }
+/* 25/12/2026 : la croix d'un message faisait 14 × 17 px sur grand écran (44 px sur téléphone) : même méthode, zone cliquable de 24 × 24 px,
+   rien ne bouge à l'écran. Mesuré au navigateur dans les deux affichages. */
+.toast .tx { position: relative; }
+.toast .tx::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); }
+/* 25/12/2026 : « Identité unifiée » en affichage classique et thème clair : vert clair sur fond clair (contraste 1,9) ; le vert du thème est utilisé. */
+html[data-theme=light] .idulb { color: var(--ok); }

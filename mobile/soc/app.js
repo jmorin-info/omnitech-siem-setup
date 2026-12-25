@@ -64,6 +64,7 @@ const I18N={
   card_incidents:"Incidents corrélés",card_matrix:"Matrice MITRE ATT&CK",tag_matrix:"couverture × activité (7 j)",card_graph:"Graphe ATT&CK",tag_graph:"entités ↔ techniques ATT&CK (7 j)",
   card_leaksrc:"Sources de fuite surveillées",tag_leaksrc:"30 j · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Sources de collecte (24 h)",tag_collect:"volume · dernier événement",card_dark:"Hôtes silencieux (go‑dark)",tag_dark:"muets > 26 h · à vérifier",card_posture:"Rapport de posture",
   ph_detsearch:"🔎 Rechercher (tag, entité, technique, message…)",btn_reset:"Réinitialiser",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Centrer une entité…",btn_print:"Imprimer / PDF",ph_palette:"Rechercher / naviguer…  (pages, entités)",
+  side_foot_app:"Console SOC · installable",side_foot_role:"Détection et corrélation SIEM",
   help_title:"Aide & raccourcis",help_sub:"Console SOC — OMNITECH SECURITY",
   empty_waiting:"En attente d'événements…",live_retry:"Flux interrompu, nouvelle tentative…",age_old:"indicateurs vieux de {n} min",empty_ml:"Aucune anomalie ML récente",empty_ueba:"Aucun score UEBA récent",empty_geo:"Aucune donnée géo",empty_event:"Aucun événement",
   ent_tactics:"Tactiques",ent_techniques:"Techniques ATT&CK",ent_events:"Événements récents",ent_detn:"détections (7 j)",load_more:"Charger plus",events_shown:"événements affichés",id_unified:"Identité unifiée — {n} comptes liés (vue agrégée) :",
@@ -86,6 +87,7 @@ const I18N={
   card_incidents:"Correlated incidents",card_matrix:"MITRE ATT&CK matrix",tag_matrix:"coverage × activity (7d)",card_graph:"ATT&CK graph",tag_graph:"entities ↔ ATT&CK techniques (7d)",
   card_leaksrc:"Monitored leak sources",tag_leaksrc:"30d · RansomLook / HIBP / Dehashed / GitHub",card_collect:"Collection sources (24h)",tag_collect:"volume · last event",card_dark:"Silent hosts (go‑dark)",tag_dark:"silent > 26h · to check",card_posture:"Posture report",
   ph_detsearch:"🔎 Search (tag, entity, technique, message…)",btn_reset:"Reset",btn_csv:"⤓ CSV",ph_gsearch:"🔎 Focus an entity…",btn_print:"Print / PDF",ph_palette:"Search / navigate…  (pages, entities)",
+  side_foot_app:"SOC console · installable",side_foot_role:"SIEM detection and correlation",
   help_title:"Help & shortcuts",help_sub:"SOC console — OMNITECH SECURITY",
   empty_waiting:"Waiting for events…",live_retry:"Live feed interrupted, retrying…",age_old:"indicators {n} min old",empty_ml:"No recent ML anomaly",empty_ueba:"No recent UEBA score",empty_geo:"No geo data",empty_event:"No event",
   ent_tactics:"Tactics",ent_techniques:"ATT&CK techniques",ent_events:"Recent events",ent_detn:"detections (7d)",load_more:"Load more",events_shown:"events shown",id_unified:"Unified identity — {n} linked accounts (aggregated view):",
@@ -119,8 +121,19 @@ function login(e){e.preventDefault();if(login.busy)return;login.busy=1;const EN=
 /* 24/12/2026 : session. À la connexion réussie, les lectures gardées pour l'écran hors ligne (cache « soc-data-v1 » du service worker,
    commun à tous les comptes du navigateur) sont effacées AVANT les premières lectures du nouveau compte ; à la déconnexion, le texte de
    recherche des incidents n'est plus laissé au compte suivant. */
-function socPurgeOffline(){try{return window.caches?caches.delete("soc-data-v1").then(()=>true,()=>false):Promise.resolve(false);}catch(e){return Promise.resolve(false);}}
-function logout(){try{localStorage.removeItem("soc.inc.q");}catch(e){}fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload(),()=>{
+/* 25/12/2026 : la purge a un délai de garde. Si le stockage du navigateur ne répond pas (profil saturé, stockage verrouillé), la console
+   s'ouvre quand même après SOC_PURGE_WAIT_MS au lieu de rester sur l'écran de connexion ; le service worker est prévenu dans tous les cas,
+   pour qu'une lecture encore en vol de la session précédente ne soit pas rangée après la purge. */
+const SOC_PURGE_WAIT_MS=1500;
+function socPurgeOffline(){
+  try{const c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage({type:"purge-data"});}catch(e){}
+  return new Promise(res=>{let done=false;const end=v=>{if(done)return;done=true;clearTimeout(guard);res(v);};
+    const guard=setTimeout(()=>end(false),SOC_PURGE_WAIT_MS);
+    try{if(window.caches)caches.delete("soc-data-v1").then(()=>end(true),()=>end(false));else end(false);}catch(e){end(false);}});}
+/* 25/12/2026 : ce qu'une session laisse sur le poste (texte de recherche des incidents) est effacé à la déconnexion ET quand la session
+   a expiré (réponse 401), en mémoire comme dans le stockage : le compte suivant ne le retrouve pas. */
+function socForgetSession(){try{localStorage.removeItem("soc.inc.q");}catch(e){}try{if(typeof window.socIncForget==="function")window.socIncForget();}catch(e){}}
+function logout(){socForgetSession();fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload(),()=>{
   toastWarn(LANG==="en"?"Sign-out could not be confirmed: the session may still be open. On a shared computer, close the browser.":"Déconnexion non confirmée : la session peut rester ouverte. Sur un poste partagé, fermez le navigateur.",{ttl:6000});setTimeout(()=>location.reload(),6000);});}
 function start(){$("#login").style.display="none";$("#app").style.display="grid";
   document.documentElement.lang=LANG;applyI18n();updateLangBtn();
@@ -2046,7 +2059,7 @@ let CASES=[];   /* incidents à plat : rempli par app-cases.js (renderCases) */
 
 setInterval(()=>{if(!document.hidden&&$("#clock"))$("#clock").textContent=new Date().toLocaleTimeString("fr")},1000);
 document.documentElement.lang=LANG;applyI18n();updateLangBtn();
-j("/me").then(d=>{if(d.user){window.SOC_ME_USER=d.user;start();}}).catch(()=>{});
+j("/me").then(d=>{if(d.user){window.SOC_ME_USER=d.user;start();}}).catch(e=>{if(e==="auth")socForgetSession();});
 /* ===================== ACCESSIBILITE & CLAVIER (P3) ===================== */
 (function(){
   var A11Y_SEL = ".kpi,.inc,.mcell,.pi,.entMore,.georow";

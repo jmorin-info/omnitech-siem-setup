@@ -71,11 +71,16 @@
     if (site.error && window.console) window.console.warn("Capacités du site :", site.error);
   }
 
+  /* 25/12/2026 : une seule lecture à la fois. La fin du premier chargement (« soc:data-state ») peut arriver avant la réponse de la
+     lecture lancée au démarrage : /m/api/site était alors demandé deux fois à l'ouverture de la console (mesuré au banc navigateur). */
+  var pending = false;
   function load() {
-    if (applied) return;
+    if (applied || pending) return;
+    pending = true;
     fetch("/m/api/site", { credentials: "same-origin" }).then(function (r) {
       return r.ok ? r.json() : null;
-    }).then(apply).catch(function () { /* hors ligne ou session absente : nouvel essai au prochain chargement */ });
+    }).then(apply).catch(function () { /* hors ligne ou session absente : nouvel essai au prochain chargement */ })
+      .then(function () { pending = false; });
   }
 
   window.socSiteApply = apply;   // tests de rendu

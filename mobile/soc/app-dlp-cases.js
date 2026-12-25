@@ -31,7 +31,13 @@
         return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; });
       });
   }
-  function when(ts) { var t = new Date(ts); return isNaN(t.getTime()) ? String(ts || "") : t.toLocaleString(document.documentElement.lang === "en" ? "en" : "fr"); }
+  /* 25/12/2026 : même forme d'heure que le reste de la console (jj/MM/aaaa hh:mm:ss, décision du 21/12) ; en anglais l'historique
+     s'écrivait à l'américaine (mois avant le jour), seul endroit de la console dans ce cas. */
+  function when(ts) {
+    var t = new Date(ts);
+    if (isNaN(t.getTime())) return String(ts || "");
+    return typeof window.socTimeText === "function" ? window.socTimeText(t) : t.toLocaleString(document.documentElement.lang === "en" ? "en-GB" : "fr-FR");
+  }
   function verdictOptions(selected, firmOnly) {
     return Object.keys(VERDICT).filter(function (k) { return !(firmOnly && k === "undetermined"); }).map(function (k) {
       return '<option value="' + esc(k) + '"' + (k === selected ? " selected" : "") + ">" + esc(T(VERDICT[k][0], VERDICT[k][1]) + " : " + T(VERDICT[k][2], VERDICT[k][3])) + "</option>";
@@ -144,6 +150,16 @@
     p.setAttribute("role", "status");
     return p;
   }
+  /* 25/12/2026 : registre illisible (droits, disque). Le serveur sert alors la liste et la fiche sans aucun champ de dossier, avec
+     « case_register_error » : sans ce message, la colonne, le filtre et la section « Qualification » disparaissaient sans explication et
+     l'analyste pouvait croire la fonction coupée. Même avis pour la liste et pour la fiche ; rien ne s'affiche sans le champ du serveur. */
+  function registerError(res) {
+    if (!res || res.case_register_error !== true) return null;
+    var p = el("p", "ui-note ui-note--warn dlp-note", T("Le registre des qualifications ne peut pas être lu pour le moment : l'état des dossiers, le filtre « Dossier » et la qualification ne sont pas affichés. Les signaux, eux, sont complets. Prévenez un administrateur.",
+      "The qualification register cannot be read right now: case states, the “Case” filter and qualification are not shown. The signals themselves are complete. Tell an administrator."));
+    p.setAttribute("role", "status");
+    return p;
+  }
   /* Après une action dans la fiche : la ligne déjà affichée est mise à jour sur place. La liste n'est pas redemandée au serveur, car une
      consultation nominative exige un nouveau motif ; les nombres du filtre sont ajustés, ils seront recalculés à la prochaine consultation. */
   function applyChange(res, d) {
@@ -219,5 +235,5 @@
       }
     }).catch(function (e) { if (e === "auth") return; fail(); });
   }
-  window.dlpCases = { mount: mount, listOn: listOn, stateCell: stateCell, filterOptions: filterOptions, listBanner: listBanner, applyChange: applyChange, settings: settings };
+  window.dlpCases = { mount: mount, listOn: listOn, stateCell: stateCell, filterOptions: filterOptions, listBanner: listBanner, registerError: registerError, applyChange: applyChange, settings: settings };
 })();
