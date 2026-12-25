@@ -144,6 +144,16 @@
     p.setAttribute("role", "status");
     return p;
   }
+  /* 25/12/2026 : registre illisible (droits, disque). Le serveur sert alors la liste et la fiche sans aucun champ de dossier, avec
+     « case_register_error » : sans ce message, la colonne, le filtre et la section « Qualification » disparaissaient sans explication et
+     l'analyste pouvait croire la fonction coupée. Même avis pour la liste et pour la fiche ; rien ne s'affiche sans le champ du serveur. */
+  function registerError(res) {
+    if (!res || res.case_register_error !== true) return null;
+    var p = el("p", "ui-note ui-note--warn dlp-note", T("Le registre des qualifications ne peut pas être lu pour le moment : l'état des dossiers, le filtre « Dossier » et la qualification ne sont pas affichés. Les signaux, eux, sont complets. Prévenez un administrateur.",
+      "The qualification register cannot be read right now: case states, the “Case” filter and qualification are not shown. The signals themselves are complete. Tell an administrator."));
+    p.setAttribute("role", "status");
+    return p;
+  }
   /* Après une action dans la fiche : la ligne déjà affichée est mise à jour sur place. La liste n'est pas redemandée au serveur, car une
      consultation nominative exige un nouveau motif ; les nombres du filtre sont ajustés, ils seront recalculés à la prochaine consultation. */
   function applyChange(res, d) {
@@ -219,5 +229,5 @@
       }
     }).catch(function (e) { if (e === "auth") return; fail(); });
   }
-  window.dlpCases = { mount: mount, listOn: listOn, stateCell: stateCell, filterOptions: filterOptions, listBanner: listBanner, applyChange: applyChange, settings: settings };
+  window.dlpCases = { mount: mount, listOn: listOn, stateCell: stateCell, filterOptions: filterOptions, listBanner: listBanner, registerError: registerError, applyChange: applyChange, settings: settings };
 })();

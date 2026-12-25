@@ -1283,6 +1283,8 @@
     var res = S.nres[view] || {};
     if (res.state && res.state !== "ready") { out.appendChild(emptyCard(res.state)); return; }
     if (view === "signals" && casesOn(res)) { var reset = window.dlpCases.listBanner(res); if (reset) out.appendChild(reset); }
+    /* 25/12/2026 : registre des qualifications illisible (le serveur envoie alors « case_register_error » et aucun champ de dossier) : l'analyste est prévenu */
+    if (view === "signals" && res.case_register_error && window.dlpCases && typeof window.dlpCases.registerError === "function") { var broken = window.dlpCases.registerError(res); if (broken) out.appendChild(broken); }
     if (ep()) {
       if (view === "signals") renderSignalsEp(out, res);
       else if (view === "people") renderPeopleEp(out, res);
@@ -1535,6 +1537,9 @@
     bodyEl.appendChild(top);
     /* 24/12/2026 : qualification du signal (fichier app-dlp-cases.js) ; le serveur ne renvoie « case » que si le site l'a activée */
     if (d.case && window.dlpCases && typeof window.dlpCases.mount === "function") window.dlpCases.mount(bodyEl, d.case);
+    /* 25/12/2026 : registre illisible : la section existe quand même et dit pourquoi elle est vide (avant, elle disparaissait sans un mot) */
+    var brokenCase = !d.case && d.case_register_error && window.dlpCases && typeof window.dlpCases.registerError === "function" ? window.dlpCases.registerError(d) : null;
+    if (brokenCase) { var caseSec = section(T("Qualification", "Qualification")); caseSec.appendChild(brokenCase); bodyEl.appendChild(caseSec); }
     var who = section(T("Qui", "Who"));
     who.appendChild(kv([[T("Personne", "Person"), s.user], [T("Identité", "Identity"), s.dlp_identity_key], [T("Poste", "Device"), s.host || s.host_name], [T("Adresse", "Address"), s.src_ip],
       [T("Attribution", "Attribution"), L(ATTR, s.dlp_attribution)]]));

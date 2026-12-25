@@ -253,6 +253,8 @@ def test_every_qualification_hook_of_the_dlp_page_is_guarded_by_a_server_field()
                 assert "function casesOn(res)" in line, number
             elif name == "settings":
                 assert True          # checked below with its block
+            elif name == "registerError":                  # 25 December 2026: notice of an unreadable register, sent by the server only then
+                assert "case_register_error &&" in line, number
             else:
                 assert name in ("filterOptions", "stateCell", "listBanner", "applyChange"), (number, name)
     assert page.count("st.cases_enabled && window.dlpCases") == 2                       # Settings view, both displays
