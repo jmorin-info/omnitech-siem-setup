@@ -20,7 +20,7 @@
 # evaluated with the placeholder id in OMNI_PLAN_ID.
 # ==============================================================================
 
-OMNI_PLAN=1
+export OMNI_PLAN=1
 OMNI_PLAN_ID="plan-not-created"
 PLAN_CSV_ORIG=""
 PLAN_CSV_COPY=""
