@@ -85,7 +85,9 @@ mk_stream() {  # titre  regle_json  description  (logs vers stderr, rien sur std
   else warn "stream '$T' refuse" >&2; fi
 }
 omni_module_enabled eset && mk_stream "OMNI - ESET" "$(jq -n --arg i "$ESET_INPUT_ID" '[{field:"gl2_source_input",type:1,value:$i,inverted:false}]')" "Logs ESET PROTECT (syslog)"
-mk_stream "OMNI - BunkerWeb" '[{field:"filebeat_event_source",type:1,value:"bunkerweb",inverted:false}]' "Logs WAF BunkerWeb (Filebeat)"
+# 25/12/2026 (demande jmorin) : la regle est du JSON strict (cles entre guillemets). Avec des cles nues, jq --argjson
+# refusait le texte, la requete partait vide et le flux n'etait jamais cree sur un site qui ne l'avait pas.
+mk_stream "OMNI - BunkerWeb" '[{"field":"filebeat_event_source","type":1,"value":"bunkerweb","inverted":false}]' "Logs WAF BunkerWeb (Filebeat)"
 ST_ESET="$(get_stream_id 'OMNI - ESET')"
 ST_BW="$(get_stream_id 'OMNI - BunkerWeb')"
 
