@@ -11,6 +11,36 @@
 # Idempotent. Sans prerequis API.
 # =============================================================================
 set -uo pipefail
+# --plan : compare les deux robots embarques plus bas a ceux qui sont installes, sans rien ecrire. Sans argument : inchange.
+PLAN=0
+case "$#:${1:-}" in
+  0:) ;;
+  1:--plan) PLAN=1 ;;
+  *) echo "usage: $(basename "$0") [--plan]" >&2; exit 2 ;;
+esac
+if (( PLAN )); then
+  SBIN="${OMNI_PLAN_SBIN:-/usr/local/sbin}"   # autre dossier de comparaison : essais seulement
+  echo "    [plan] plan mode: nothing is written."
+  RC=0
+  for ROBOT in omni-self-health omni-collect-health; do
+    # Corps du robot = le here-document de ce script, relu tel quel (aucune copie, aucun fichier ecrit).
+    BODY="$(awk -v open="cat > /usr/local/sbin/${ROBOT} <<'PYEOF'" '$0 == open { on = 1; next } on && $0 == "PYEOF" { exit } on { print }' "${BASH_SOURCE[0]}")"
+    if [[ -z "$BODY" ]]; then echo "    [!] ${ROBOT} : corps introuvable dans ce script"; RC=1; continue; fi
+    if ! printf '%s\n' "$BODY" | python3 -c 'import sys; compile(sys.stdin.read(), sys.argv[1], "exec")' "$ROBOT" 2>/dev/null; then
+      echo "    [!] ${ROBOT} : le corps embarque ne compile pas"; RC=1
+    fi
+    if [[ ! -e "${SBIN}/${ROBOT}" ]]; then
+      echo "    [plan] would create ${SBIN}/${ROBOT} (755, $(printf '%s\n' "$BODY" | wc -l) lines)"
+    elif printf '%s\n' "$BODY" | cmp -s - "${SBIN}/${ROBOT}"; then
+      echo "    [plan] would rewrite ${SBIN}/${ROBOT} with the same content (mode set to 755, now $(stat -c '%a' "${SBIN}/${ROBOT}"))"
+    else
+      echo "    [plan] would replace ${SBIN}/${ROBOT}: $(printf '%s\n' "$BODY" | diff - "${SBIN}/${ROBOT}" | grep -c '^[<>]') line(s) differ ('<' = this installer)"
+      printf '%s\n' "$BODY" | diff - "${SBIN}/${ROBOT}" | grep '^[<>]' | head -20 | sed 's/^/        /'
+    fi
+  done
+  echo "    [plan] end of plan: nothing was written."
+  exit "$RC"
+fi
 [[ $EUID -eq 0 ]] || { echo "root requis"; exit 1; }
 
 echo "==> [1/3] omni-self-health"

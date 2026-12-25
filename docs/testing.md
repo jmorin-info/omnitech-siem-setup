@@ -175,6 +175,10 @@ platform on a disposable virtual machine. The integration and adoption tests sit
 - Replace every network call with a fake. `tests/update_fakes.py` and the fixtures under `tests/fixtures/` show the
   pattern; `tests/conftest.py` loads the console backend without opening a socket.
 - Test both the plan and the apply path of anything that changes a system, and assert that the plan path writes nothing.
+- A numbered installer is run as a copy in the sandbox of `tests/installer_sandbox.py`: a closed `PATH` (links to
+  harmless tools, fakes for `curl`, `install`, `chown`, `chmod`, `systemctl`, `sleep`, `mongosh`), a small stateful fake
+  Graylog behind the fake `curl`, and the system paths of the copy rewritten to the temporary directory. Never run an
+  installer of the checkout itself in a test.
 - When a test needs a file written by the code under test, use `tmp_path` and pass the path explicitly; never write to
   `/etc` or `/var`.
 - A new deployed file must be added to the manifest with `bash generer-manifeste.sh`; `check-manifest.py` fails otherwise.

@@ -8,9 +8,17 @@
 #   Idempotent. Prerequis : 37 (MITRE). Relancer 57 (carte) ensuite.
 # =============================================================================
 set -uo pipefail
+# --plan : montre ce qu'un passage creerait ou remplacerait, sans rien ecrire (lib-plan.sh). Sans argument : inchange.
+PLAN=0
+case "$#:${1:-}" in
+  0:) ;;
+  1:--plan) PLAN=1 ;;
+  *) echo "usage: $(basename "$0") [--plan]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 source ./00-vars.env
 source ./lib-graylog.sh
+if (( PLAN )); then source ./lib-plan.sh; fi
 [[ $EUID -eq 0 ]] || die "root requis"
 require_api
 
@@ -157,6 +165,7 @@ SID="$(get_stream_id 'OMNI - Windows Security')"; [[ -n "$SID" ]] && connect_pip
 
 echo "==> [2/3] MITRE"
 CSV="lookups/mitre-attack.csv"
+if (( PLAN )); then plan_scratch_csv; fi
 grep -q '^kerberoasting,' "$CSV" || echo 'kerberoasting,T1558.003,Kerberoasting,Credential Access,critique,9' >> "$CSV"
 grep -q '^asrep_roasting,' "$CSV" || echo 'asrep_roasting,T1558.004,AS-REP Roasting,Credential Access,eleve,8' >> "$CSV"
 grep -q '^rbcd_delegation,' "$CSV" || echo 'rbcd_delegation,T1098.005,Resource-Based Constrained Delegation,Persistence,critique,9' >> "$CSV"
@@ -165,8 +174,9 @@ grep -q '^adminsdholder_acl,' "$CSV" || echo 'adminsdholder_acl,T1098,Modificati
 grep -q '^zerologon_suspect,' "$CSV" || echo 'zerologon_suspect,T1210,Zerologon (Netlogon) suspecte,Lateral Movement,critique,10' >> "$CSV"
 grep -q '^account_renamed,' "$CSV" || echo 'account_renamed,T1098,Compte renomme,Persistence,moyen,6' >> "$CSV"
 grep -q '^priv_account_enabled,' "$CSV" || echo 'priv_account_enabled,T1098,Compte privilegie reactive,Persistence,eleve,7' >> "$CSV"
+if (( PLAN )); then plan_report_csv; fi
 install -m 644 "$CSV" /etc/graylog/lookup/mitre-attack.csv; chown root:graylog /etc/graylog/lookup/mitre-attack.csv 2>/dev/null || true
-ok "MITRE kerberoasting (T1558.003)"
+if (( ! PLAN )); then ok "MITRE kerberoasting (T1558.003)"; fi
 
 echo "==> [3/3] Alerte"
 NMAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"

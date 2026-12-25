@@ -16,12 +16,24 @@
 #     - tables MULTI-METRIQUES (metrics=[...]) : count + card(champ) + sum(champ)...
 #     - pivots secondaires (pivot2), graphes AIRE (area), annotations d'evenements
 #       (events=True) sur les chronologies.
-#   Remplace les anciens dashboards mono-page (supprimes par titre).
-# Idempotent : supprime/recree "OMNI - SOC" a chaque execution (les anciens
-# IDs changent -> refaire les favoris navigateur le cas echeant).
+#   Ne supprime plus aucun tableau (25/12/2026) : si « OMNI - SOC » ou l'un des anciens tableaux mono-page existe,
+#   le script s'arrete sans rien modifier ; --replace cree le nouveau puis renomme chaque ancien « <titre> (ancien) »
+#   (l'identifiant du nouveau change -> refaire les favoris navigateur) ; --plan montre ce qui serait fait.
 # Prerequis : 10 + 12 (+16 pour la page M365 complete).
 # ==============================================================================
 set -euo pipefail
+# 25/12/2026 (demande jmorin) : un tableau existant n'est plus jamais supprime.
+#   sans argument : cree le tableau s'il n'existe pas ; s'il existe, s'arrete sans rien modifier (code 3) ;
+#   --plan        : montre ce qui serait cree et renomme, en lecture seule ;
+#   --replace     : cree le nouveau tableau, puis renomme l'ancien en « <titre> (ancien) », qui reste visible.
+MODE=""
+case "$#:${1:-}" in
+  0:) ;;
+  1:--plan) MODE=plan ;;
+  1:--replace) MODE=replace ;;
+  *) echo "usage: $(basename "$0") [--plan | --replace]" >&2; exit 2 ;;
+esac
+export OMNI_DASHBOARD_MODE="$MODE"
 cd "$(dirname "$0")"
 source ./00-vars.env
 [[ $EUID -eq 0 ]] || { echo "ERREUR: a lancer en root."; exit 1; }
@@ -41,7 +53,7 @@ if [[ -f "$SITE_CONFIG" ]] && python3 -c 'import json,sys; sys.exit(0 if "site" 
 fi
 
 python3 - <<'PY'
-import json, os, ssl, uuid, base64, urllib.request
+import json, os, ssl, time, uuid, base64, urllib.request
 
 API = os.environ["GRAYLOG_API_URL"]
 CTX = ssl.create_default_context(cafile=os.environ["GRAYLOG_API_CA"]) if API.startswith("https:") else None
@@ -73,14 +85,78 @@ VS = "OMNI - vSphere"
 ESET, BW = "OMNI - ESET", "OMNI - BunkerWeb"   # sources externes (antivirus / WAF)
 ARUBA, LINUX, EMS = "OMNI - Aruba", "OMNI - Linux", "OMNI - FortiClient EMS"   # sources on-prem ajoutees
 
-# ---------------------------------------------------------------- suppression
 OLD = ["OMNI - SOC", "OMNI - Windows Securite", "OMNI - Endpoint", "OMNI - FortiGate",
        "OMNI - Detections", "OMNI - Authentification AD", "OMNI - Microsoft 365"]
-views = api("GET", "/views?page=1&per_page=100&query=")
-for v in (views.get("views") or views.get("elements") or []):
-    if v["title"] in OLD:
-        api("DELETE", f"/views/{v['id']}")
-        print(f"    [-] ancien dashboard supprime : {v['title']}")
+# ------------------------------------------------ tableaux existants : jamais supprimes
+# 25/12/2026 (demande jmorin) : ce script supprimait le tableau du meme titre avant de le recreer. Il ne supprime plus
+# rien. Sans option, il s'arrete si le tableau existe. Avec --replace, le nouveau est cree d'abord, puis l'ancien est
+# renomme « <titre> (ancien) » et reste visible. Avec --plan, il montre ce qui serait fait, en lecture seule.
+MODE = os.environ.get("OMNI_DASHBOARD_MODE", "")
+def all_views():
+    found, page = [], 1
+    while page <= 50:
+        r = api("GET", f"/views?page={page}&per_page=100&query=")
+        if "_http_error" in r:
+            raise SystemExit(f"ERREUR: liste des tableaux illisible (HTTP {r['_http_error']}) : rien n'est modifie")
+        batch = r.get("views") or r.get("elements") or []
+        found += batch
+        if len(batch) < 100:
+            break
+        page += 1
+    return found
+def old_title(title, taken):
+    """Titre sous lequel l'ancien tableau reste visible ; date si « (ancien) » est deja pris."""
+    new = title + " (ancien)"
+    if new in taken:
+        new = title + time.strftime(" (ancien %Y%m%d-%H%M%S)")
+    base, n = new, 2
+    while new in taken:
+        new, n = f"{base} {n}", n + 1
+    return new
+def keep_old_visible(existing, taken):
+    """Renomme, ne supprime jamais. Renvoie le nombre d'anciens tableaux qui n'ont pas pu etre renommes."""
+    failed = 0
+    for v in existing:
+        new = old_title(v["title"], taken)
+        full = api("GET", f"/views/{v['id']}")
+        r = full
+        if "_http_error" not in full:
+            entity = {k: val for k, val in full.items() if k != "favorite"}
+            entity["title"] = new
+            r = api("PUT", f"/views/{v['id']}", {"entity": entity})
+            if "_http_error" in r:
+                r = api("PUT", f"/views/{v['id']}", entity)   # API sans l'enveloppe « entity »
+        if "_http_error" in r:
+            failed += 1
+            print(f"    [!] ancien tableau NON renomme (HTTP {r['_http_error']}) : deux tableaux portent le titre "
+                  f"'{v['title']}' ; l'ancien est {v['id']}, a renommer a la main")
+        else:
+            taken.add(new)
+            print(f"    [~] ancien tableau conserve : '{v['title']}' -> '{new}' ({v['id']})")
+    return failed
+VIEWS = all_views()
+TAKEN = {v.get("title") for v in VIEWS}
+EXISTING = [v for v in VIEWS if v.get("title") in OLD]
+if EXISTING and MODE not in ("plan", "replace"):
+    print("    [!] tableau(x) deja present(s) : " + ", ".join(f"'{v['title']}' ({v['id']})" for v in EXISTING))
+    print("        Rien n'est cree ni modifie. --plan : voir ce qui serait fait. --replace : creer le nouveau tableau,")
+    print("        puis renommer chaque ancien en « <titre> (ancien) » (aucune suppression).")
+    raise SystemExit(3)
+def publish(title, pages):
+    """Plan, ou creation du tableau puis mise de cote des anciens (renommes, jamais supprimes)."""
+    if MODE == "plan":
+        print(f"    [plan] would create '{title}' ({len(pages)} tabs, {sum(len(p['widgets']) for p in pages)} widgets)")
+        taken = set(TAKEN)
+        for v in EXISTING:
+            new = old_title(v["title"], taken)
+            taken.add(new)
+            print(f"    [plan] would rename '{v['title']}' ({v['id']}) -> '{new}' (kept visible, nothing deleted)")
+        print("    [plan] end of plan: nothing was written (Graylog read by GET only).")
+        raise SystemExit(0)
+    if build(title, pages) is False:
+        raise SystemExit(1)
+    if keep_old_visible(EXISTING, set(TAKEN) | {title}):
+        raise SystemExit(1)
 
 # ------------------------------------------------------------------- helpers
 def _series(w):
@@ -1276,8 +1352,9 @@ pages.sort(key=lambda p: ORDER.index(p["title"]) if p["title"] in ORDER else 999
 missing = [p["title"] for p in pages if p["title"] not in ORDER]
 if missing:
     print("    [!] pages hors ORDER (mises a la fin):", missing)
-build("OMNI - SOC", pages)
+publish("OMNI - SOC", pages)
 PY
+[[ "$MODE" == plan ]] && exit 0
 
 echo
 echo "=== 14-graylog-dashboards.sh termine. Console : https://${SIEM_FQDN} -> Dashboards -> OMNI - SOC ==="

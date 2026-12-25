@@ -566,6 +566,19 @@ Category: **core** runs from the installer; **extension** is optional and added 
 operation or tool; **destructive** deletes data. "Re-run" is the idempotence declared in the script header, not a tested
 guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 
+Five extension scripts accept `--plan` (`52-new-sources.sh`, `61-supervision-robots.sh`, `73-detection-ad.sh`,
+`92-linux.sh`, `92-linux-beats.sh`): the run reads Graylog by GET, prints what it would create or replace and writes
+nothing. Each request a real run would send appears as `[plan] withheld: METHOD /path`, each step as
+`[~] plan, not done: ...`; `61-supervision-robots.sh --plan` compares its two embedded robots with the installed ones.
+Without argument these scripts behave as before; any other argument is refused (exit code 2) before anything is read.
+For these five, "Re-run: yes" is tested: against a fake Graylog, a second run sends no write.
+
+The three dashboard scripts (`14-graylog-dashboards.sh`, `82-graylog-analytics-dashboard.sh`,
+`84-dashboards-triage-site.sh`) never delete a dashboard. Run without argument on a site that already has theirs, they
+stop with exit code 3 and change nothing. `--plan` shows what would be created and renamed, read-only. `--replace`
+creates the new dashboard, then renames the previous one `<title> (ancien)`, which stays visible until someone removes
+it by hand; the new dashboard has a new identifier, so browser bookmarks must be updated.
+
 | Script | Purpose | Category | Re-run |
 |---|---|---|---|
 | `00-preflight.sh` | Read-only host analysis (CPU, RAM, disks, network, DNS, ports) | core | yes (read-only) |
@@ -582,7 +595,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `11-graylog-enrichment.sh` | Lookup tables (Windows events, failure codes, privileged groups) | core | yes |
 | `12-graylog-pipelines.sh` | Normalization and detection pipelines, common field schema | core | yes |
 | `13-graylog-alerts.sh` | SMTP, notifications, base event definitions | core | needs triage (38) outside a fresh install; mail links to a hard-coded host |
-| `14-graylog-dashboards.sh` | Dashboard `OMNI - SOC` | core | deletes and recreates the dashboard |
+| `14-graylog-dashboards.sh` | Dashboard `OMNI - SOC` | core | creates the dashboard when it is missing; stops if it exists; `--plan`; `--replace` renames the previous one `… (ancien)`, never deletes |
 | `16-m365-input.sh` | Microsoft 365 GELF HTTP 12201 input, index set, stream | extension | yes |
 | `17-m365-fetcher.sh` | Microsoft Graph collector (5-minute timer) | extension | yes |
 | `18-m365-activity.sh` | Exchange, SharePoint, OneDrive audit (Management Activity API) | extension | yes |
@@ -603,7 +616,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `38-vuln-scan.sh` | [KEV](glossary.md#kev) catalogue and patch age | extension | yes |
 | `39-alert-digest.sh` | Weekday alert [digest](glossary.md#digest) at 08:00; needs 38-alert-triage | extension | yes |
 | `39-collect-health.sh` | Collection coverage and silent hosts | extension | yes |
-| `40-purge-logs.sh` | Purges log index content, keeps configuration | **destructive** | no; manual only, after a backup, needs `CONFIRM=OUI` |
+| `40-purge-logs.sh` | Purges log index content, keeps configuration | **destructive** | no; manual only, after a backup, needs `CONFIRM=OUI`; exit code 1 when a deletion is refused; restarts Graylog on any exit |
 | `40-ueba-ndr.sh` | [UEBA](glossary.md#ueba) and [NDR](glossary.md#ndr) robots | extension | yes |
 | `41-retention-iso.sh` | Noise reduction pipeline; its retention part is superseded by 83 and only applied with `RETENTION_ISO_FORCE=1`; writes the retention policy read from Graylog to `/var/lib/omni-siem/retention-policy.md` | extension | yes |
 | `42-carte-cyber.sh` | Live flow map served under `/kit/` | extension | yes |
@@ -618,7 +631,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `49-ldap-recon.sh` | LDAP reconnaissance detection | extension | yes; sample allowlist must be replaced |
 | `50-enrich-lot3.sh` | GPP, Kerberos RC4, local admin additions | extension | yes |
 | `51-enrich-lot4.sh` | WMI lateral movement, shadow credentials, [AD CS](glossary.md#ad-cs) abuse | extension | yes |
-| `52-new-sources.sh` | ESET PROTECT, BunkerWeb and NPS sources | extension | yes |
+| `52-new-sources.sh` | ESET PROTECT, BunkerWeb and NPS sources | extension | yes; `--plan` |
 | `53-purge-clean.sh` | Purges data and alert history, keeps configuration | **destructive** | no; manual only, after a backup, needs `CONFIRM=OUI` |
 | `54-post-purge-repopulate.sh` | Repopulates dashboards after a purge | one-off | yes |
 | `55-vaultwarden.sh` | Vaultwarden source: stream, pipeline, detections | extension | yes |
@@ -628,7 +641,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `58-identity-correlation.sh` | Canonical `identity` field for all sources | extension | yes |
 | `59-file-audit.sh` | Sensitive file access audit (4663, 5145) | extension | yes |
 | `60-integrity.sh` | Daily chained [HMAC](glossary.md#hmac) integrity register | extension | yes; SMB default is site-specific |
-| `61-supervision-robots.sh` | Versions the self-health and collect-health robots | extension | yes |
+| `61-supervision-robots.sh` | Versions the self-health and collect-health robots | extension | yes; `--plan` |
 | `62-auto-security-updates.sh` | Hardened unattended security updates, never reboots | extension | yes |
 | `63-fortimanager.sh` | FortiManager syslog 1517 source | extension | yes; `FMG_IP` default is site-specific |
 | `64-m365-fwd-audit.sh` | Audit of existing mail forwarding rules | extension | yes |
@@ -640,7 +653,7 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `70-leak-github.sh` | Leak monitoring on GitHub | extension | yes; set the search terms for your site |
 | `71-soc-console.sh` | SOC console, backend and nginx routes | core | yes; preserves the console configuration |
 | `72-leak-darkweb.sh` | Leak and dark web monitoring | extension | yes; set the search terms for your site |
-| `73-detection-ad.sh` | [Kerberoasting](glossary.md#kerberoasting) detection | extension | yes |
+| `73-detection-ad.sh` | [Kerberoasting](glossary.md#kerberoasting) detection | extension | yes; `--plan` |
 | `74-source-watchdog.sh` | Silent source detection | extension | yes |
 | `75-console-hardening.sh` | Security headers for the console | extension | yes |
 | `76-detection-cmdline.sh` | SAM hive theft, log clearing | extension | yes |
@@ -649,9 +662,9 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `79-interne-indexset.sh` | Dedicated index set for the internal SIEM stream | one-off | yes |
 | `80-detection-extra2.sh` | High-fidelity ATT&CK detectors | extension | yes |
 | `81-fp-allowlist.sh` | Benign pattern allowlist | extension | yes |
-| `82-graylog-analytics-dashboard.sh` | Dashboard `OMNI - Analytics` | extension | yes |
+| `82-graylog-analytics-dashboard.sh` | Dashboard `OMNI - Analytics` | extension | creates the dashboard when it is missing; stops if it exists; `--plan`; `--replace` renames the previous one `… (ancien)`, never deletes |
 | `83-retention-consolidee.sh` | Raises the number of kept indices only | one-off | yes; plan by default, `--apply` to write; exit 3 if an index set is skipped |
-| `84-dashboards-triage-site.sh` | Triage and multi-site dashboard | extension | yes |
+| `84-dashboards-triage-site.sh` | Triage and multi-site dashboard | extension | creates the dashboard when it is missing; stops if it exists; `--plan`; `--replace` renames the previous one `… (ancien)`, never deletes |
 | `84-kerberoast-dedup.sh` | Kerberos alert deduplication | one-off | yes (simulation by default) |
 | `85-detection-extra3.sh` | Sysmon high-fidelity detectors | extension | yes |
 | `85-detections-backlog.sh` | ATT&CK backlog detections | extension | yes |
@@ -664,8 +677,8 @@ guarantee. Most extensions read `00-vars.env` and need the Graylog API.
 | `89-attack-graph.sh` | `oms-graph` exposure graph | extension | yes |
 | `90-fortiems.sh` | FortiClient [EMS](glossary.md#ems) syslog TLS 1518 | extension | yes |
 | `91-dns.sh` | Domain controller DNS detections | extension | yes |
-| `92-linux.sh` | Linux syslog 1519 receiver and detections | extension | yes |
-| `92-linux-beats.sh` | Routes Linux hosts shipping journald through Filebeat to the Linux stream (`LINUX_BEATS_HOSTS`) | extension | yes |
+| `92-linux.sh` | Linux syslog 1519 receiver and detections | extension | yes; `--plan` |
+| `92-linux-beats.sh` | Routes Linux hosts shipping journald through Filebeat to the Linux stream (`LINUX_BEATS_HOSTS`) | extension | yes; `--plan` |
 | `93-aruba.sh` | Aruba switch syslog 1520 | extension | yes |
 | `94-entra.sh` | Complementary [Entra ID](glossary.md#entra-id) detections | extension | yes |
 | `95-kit-deploy.sh` | Publishes the enrollment kit under `/kit/` with checksums | extension | yes |
@@ -680,7 +693,7 @@ Three units call numbered scripts by path: `omni-backup-config.service` (30), `o
 installer phase list and the manager catalogue in the same change.
 
 Other root files: `install.sh` (installer entry point), `lib-graylog.sh` and `lib-platform.sh` (shared functions),
-`lib-modules.sh` (module checks), `stack-versions.env`, `run-tests.sh` (offline tests and link check), `scan-depot.sh`
+`lib-modules.sh` (module checks), `lib-plan.sh` (plan mode of the scripts that accept `--plan`), `stack-versions.env`, `run-tests.sh` (offline tests and link check), `scan-depot.sh`
 (commit scanner), `generer-manifeste.sh` / `synchro-manifeste.sh` / `manifeste-deploye.txt` (the
 [deployment manifest](glossary.md#deployment-manifest), see [Updating](updating.md)) and `verif-post-reboot.sh`
 (read-only post-reboot check).

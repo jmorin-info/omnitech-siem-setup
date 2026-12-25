@@ -554,7 +554,13 @@ class Deployer:
         path = self.tx_dir(transaction) / "journal.json"
         if not path.is_file() or path.is_symlink():
             raise DeployError("transaction introuvable : " + transaction)
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            journal = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:   # 25/12/2026 : le message etait celui de l'analyseur JSON
+            journal = None
+        if not isinstance(journal, dict):
+            raise DeployError(f"journal illisible pour la transaction {transaction} ({path}) : rien n'est modifié")
+        return journal
 
     # ---------------------------------------------------------------- appliquer
     def apply(self, components, pattern=None):
@@ -818,10 +824,19 @@ class Deployer:
         for path in directory.glob("*/journal.json"):
             if path.is_symlink():
                 continue
-            data = json.loads(path.read_text(encoding="utf-8"))
+            # 25/12/2026 : un seul journal illisible (ecriture coupee, disque plein) faisait echouer « history » et,
+            # par lui, « unlock ». Il est maintenant liste comme tel, et les autres transactions restent visibles.
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = None
+            if not isinstance(data, dict):
+                result.append({"id": path.parent.name, "created_at": "", "status": "illisible", "components": [],
+                               "finished_at": None, "restored_at": None, "files": 0, "venvs": 0})
+                continue
             result.append({k: data.get(k) for k in ("id", "created_at", "status", "components", "finished_at", "restored_at")}
-                          | {"files": len(data.get("files", [])), "venvs": len(data.get("venvs", []))})
-        return sorted(result, key=lambda item: item["created_at"], reverse=True)[:limit]
+                          | {"files": len(data.get("files") or []), "venvs": len(data.get("venvs") or [])})
+        return sorted(result, key=lambda item: str(item["created_at"] or ""), reverse=True)[:limit]
 
 
 def exec_paths(unit_text):
