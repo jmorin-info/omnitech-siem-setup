@@ -1,6 +1,11 @@
 """Measured optimisation of the console API (25 December 2026): cacheable window bound, feed freshness in two steps,
 shared overview counts, warm-up kept awake by signed-in requests only, list of warmed pages."""
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
 import json
+import threading
+import urllib.error
+import urllib.request
 
 
 # ---------------------------------------------------------------------------------------------- cacheable window bound
@@ -99,3 +104,42 @@ def test_feed_freshness_is_unknown_when_a_search_fails(api, monkeypatch):
         return {"aggregations": {"s": {"buckets": [{"key": "sysmon", "doc_count": 1, "last": {"value": 1.0}}]}}}
     monkeypatch.setattr(api, "os_search", search)
     assert api._dlp_feed_freshness() is None             # never a partial answer that would read as "three sources silent"
+
+
+# ---------------------------------------------------------------------------------------------- warm-up and signed-in use
+@contextmanager
+def _serve(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield "http://127.0.0.1:" + str(server.server_port)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _status(url, cookie=None, data=None):
+    headers = {"Cookie": "oms_session=" + cookie} if cookie else {}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=data)) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+
+
+def test_only_a_request_with_a_valid_session_keeps_the_warm_up_awake(api):
+    long_ago = api.time.monotonic() - 10 * 86400
+    api._LAST_ACTIVITY["t"] = long_ago
+    forged = api.sign_session("alice")[:-6] + "AAAAAA"
+    with _serve(api.H) as base:
+        assert _status(base + "/m/api/me") == 401                              # tab whose session expired
+        assert _status(base + "/m/api/stream") == 401
+        assert _status(base + "/m/api/me", cookie=forged) == 401
+        assert _status(base + "/m/api/case", data=b"{}") in (401, 403)         # a refused write is not use either
+        assert api._LAST_ACTIVITY["t"] == long_ago and not api._warm_due()
+        assert _status(base + "/m/api/me", cookie=api.sign_session("alice")) == 200
+    assert api._LAST_ACTIVITY["t"] > long_ago and api._warm_due()

@@ -7017,8 +7017,18 @@ class H(BaseHTTPRequestHandler):
             return {}
         return body if isinstance(body, dict) else {}
 
+    def _note_activity(self):
+        """25/12/2026 : seule une requête qui porte une session valide tient le préchauffage éveillé. Avant, toute requête comptait,
+        y compris celles d'un onglet resté ouvert après l'expiration de sa session (refusées à intervalle régulier, jour et nuit) :
+        les pages lourdes étaient alors recalculées en continu pour personne. Lecture seule de la session, aucune décision d'accès."""
+        try:
+            if self._user():
+                _LAST_ACTIVITY["t"] = time.monotonic()
+        except Exception:
+            pass
+
     def do_GET(self):
-        _LAST_ACTIVITY["t"] = time.monotonic()
+        self._note_activity()
         try:
             return self._get()
         except SearchBackendError as exc:
@@ -7634,7 +7644,7 @@ class H(BaseHTTPRequestHandler):
             pass
     def do_POST(self):
         """Toute exception inattendue devient une réponse JSON (plus de connexion coupée sans réponse)."""
-        _LAST_ACTIVITY["t"] = time.monotonic()
+        self._note_activity()
         try:
             return self._post()
         except _BodyRefused as ex:
