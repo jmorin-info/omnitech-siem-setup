@@ -473,14 +473,18 @@ NOISE_DEFAULT = [
     r"bunkerweb",                              # auto-block les recidivistes -> mail redondant.
 ]
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def env():
     e = dict(os.environ)
-    try:
-        for line in open(ENVFILE):
-            # v5 27/11/2026 : noms avec chiffres (OMNI_V5_JUGE, OMNI_FP_V4, OMNI_SEAL_V4B) relus à chaud eux aussi
-            m = re.match(r"\s*([A-Z][A-Z0-9_]*)=(.*)", line)
-            if m: e[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
+    # v5 27/11/2026 : noms avec chiffres (OMNI_V5_JUGE, OMNI_FP_V4, OMNI_SEAL_V4B) relus à chaud eux aussi
+    omni_site.read_plain_env(ENVFILE, key="[A-Z][A-Z0-9_]*", into=e)
     return e
 
 def _valid_patterns(pats):
@@ -1589,13 +1593,20 @@ def is_dlp_alert(title, fields):
     if _DLP_WORD.search(str(title or "")):
         return True
     return any(str(k).lower().startswith("dlp_") and v not in (None, "", "-") for k, v in (fields or {}).items())
-def fp_match(rules, title, entity, tag="", dlp=False):
+# 25/12/2026 (inactif par defaut) : TRIAGE_FP_NO_DLP=1 etend cette garde a TOUTES les exceptions, d'ou qu'elles viennent
+# (demande approuvee dans la console d'administration, omni-fp, regle creee avant l'activation, TRIAGE_FP_ENTITIES) : une
+# alerte DLP n'est plus jamais ecartee par une exception, sauf si la regle porte "no_dlp": false, choix explicite de
+# couvrir aussi les alertes DLP (POST /fp avec "no_dlp": false, trace dans le SIEM). Sans le reglage : comportement d'avant.
+OUI = ("1", "true", "yes", "oui", "on")
+def fp_dlp_strict(e):
+    return str(e.get("TRIAGE_FP_NO_DLP", "0")).strip().lower() in OUI
+def fp_match(rules, title, entity, tag="", dlp=False, strict=False):
     tl = (title or "").lower(); tg = (tag or "").lower()
     for r in rules:
         ent = r.get("entity", "")
         if not ent or ent not in (entity or ""):
             continue
-        if dlp and r.get("no_dlp"):
+        if dlp and (r.get("no_dlp") or (strict and r.get("no_dlp") is not False)):
             continue
         rtag = (r.get("tag", "") or "").lower()
         sub  = (r.get("title_sub", "") or "").lower()
@@ -1842,11 +1853,17 @@ class Handler(BaseHTTPRequestHandler):
         # 24/12/2026 : comparaison en temps constant (avant : ==, dont la duree depend du nombre de caracteres justes).
         # TRIAGE_AUTH_REQUIRED=1 (inactif par defaut) : sans TRIAGE_TOKEN configure, les ecritures (alertes, /fp) sont
         # refusees au lieu d'etre toutes acceptees. Les lectures GET /stats et GET /fp restent ouvertes en local.
+        # 25/12/2026 : TRIAGE_AUTH_REQUIRED=all (inactif par defaut) = comme 1, et les lectures GET /stats et GET /fp
+        # exigent elles aussi le jeton (la liste des entites en sourdine n'est plus lisible par tout processus local).
         tok = e.get("TRIAGE_TOKEN", "")
         if not tok:
-            return str(e.get("TRIAGE_AUTH_REQUIRED", "0")).strip().lower() not in ("1", "true", "yes", "oui", "on")
+            return str(e.get("TRIAGE_AUTH_REQUIRED", "0")).strip().lower() not in OUI + ("all",)
         return hmac.compare_digest(tok.encode(), str(self.headers.get("X-Triage-Token", "") or "").encode())
     def do_GET(self):
+        if self.path.startswith(("/stats", "/fp")):
+            e = env()
+            if str(e.get("TRIAGE_AUTH_REQUIRED", "0")).strip().lower() == "all" and not self._auth_ok(e):
+                self.send_response(403); self.end_headers(); return
         if self.path.startswith("/stats"):
             self._json(200, load().get("stats", {})); return
         if self.path.startswith("/fp"):
@@ -1879,10 +1896,13 @@ class Handler(BaseHTTPRequestHandler):
                     "until": now + days*86400, "by": str(payload.get("by", "?"))[:60]}
             if payload.get("no_dlp") is True:
                 rule["no_dlp"] = True          # voir fp_match : cette regle ne couvre pas les alertes DLP
+            elif payload.get("no_dlp") is False:
+                rule["no_dlp"] = False         # choix explicite : couvre aussi les alertes DLP (lu seulement avec TRIAGE_FP_NO_DLP=1)
             lst = [r for r in load_fp() if r.get("until", 0) > now
                    and not (r.get("entity") == ent and (r.get("tag", "") or "") == rtag)]
             lst.append(rule); save_fp(lst)
-            gelf("fp_add", ent, "-", 0, [rtag or rule["title_sub"] or "*"], f"soc_fp par {rule['by']} ttl={days}j scope={rtag or rule['title_sub'] or 'entite'}")
+            gelf("fp_add", ent, "-", 0, [rtag or rule["title_sub"] or "*"], f"soc_fp par {rule['by']} ttl={days}j scope={rtag or rule['title_sub'] or 'entite'}"
+                 + (" dlp=couvert" if rule.get("no_dlp") is False else ""))
             self._json(200, {"ok": True, "rule": rule, "actifs": len(lst)}); return
         crit, noise = tiers()
         ev = payload.get("event") or {}
@@ -2094,10 +2114,11 @@ class Handler(BaseHTTPRequestHandler):
         decision, reason = "drop", tier.lower()
 
         fp = {x.strip() for x in e.get("TRIAGE_FP_ENTITIES","").split(",") if x.strip()}
-        dyn_rule = fp_match(fp_active(now), title, entity, f.get("alert_tag", ""), is_dlp_alert(title, f))   # FP appris (/soc/, script...)
+        dlp_alert = is_dlp_alert(title, f); dlp_strict = fp_dlp_strict(e)
+        dyn_rule = fp_match(fp_active(now), title, entity, f.get("alert_tag", ""), dlp_alert, dlp_strict)   # FP appris (/soc/, script...)
         kth = int(e.get("KILLCHAIN_COUNT","4"))
         want_mail = False
-        if entity in fp:                       # match EXACT (avant : sous-chaine ->
+        if entity in fp and not (dlp_strict and dlp_alert):   # match EXACT (avant : sous-chaine ->
             decision, reason = "drop", "fp_connu"  # .13 muait .130/.131 et pouvait tuer un CRITICAL)
         elif vel >= kth and corr_key:
             # corr_key exclut deja 'source=' (hote d'ORIGINE du log, present sur toutes

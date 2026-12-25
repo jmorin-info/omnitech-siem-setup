@@ -47,14 +47,18 @@ def hote_siem():
     return socket.gethostname().split(".")[0]
 # --- END hote-siem ---
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def env():
     e = {}
     for f in (ENVFILE, SOARENV):
-        try:
-            for line in open(f):
-                m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-                if m: e[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-        except OSError: pass
+        omni_site.read_plain_env(f, into=e)
     return e
 
 # 24/12/2026 (durcissement, inactif par defaut) : authentification de POST /block. Reglages de soar.env, relus a chaque appel :

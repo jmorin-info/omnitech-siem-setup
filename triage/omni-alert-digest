@@ -28,6 +28,14 @@ OS_URL = os.environ.get("OS_URL", "http://127.0.0.1:9200")
 ENVF   = "/etc/omni-alert-triage.env"
 SOC    = "https://bx-it-graylog-vm.omnitech.security/soc/"
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def load_env(path=ENVF):
     env = {}
     try:
@@ -35,7 +43,7 @@ def load_env(path=ENVF):
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                env[k.strip()] = v.strip().strip("'").strip('"')
+                env[k.strip()] = omni_site.plain_value(v)
     except OSError:
         pass
     return env

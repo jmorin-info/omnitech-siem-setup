@@ -267,6 +267,21 @@ def build_html(d, period):
 <footer>Document genere automatiquement par le {SIEM_TITRE} &middot; CONFIDENTIEL &middot; Imprimer &gt; Enregistrer au format PDF</footer>
 </div></body></html>"""
 
+# 25/12/2026 (inactif par defaut) : REPORT_FAIL_ON_MAIL_ERROR='1' (00-vars.env, ou variable d'environnement) : quand le mail
+# du rapport ne part pas, le robot emet l'evenement de statut report_echec (comme le rapport hebdomadaire) et sort en code 1.
+# Sans le reglage : comportement d'avant, une ligne dans le journal et code 0. Le rapport reste archive dans les deux cas.
+GELF_URL = "http://127.0.0.1:12201/gelf"
+def mail_failure_is_fatal():
+    value = os.environ.get("REPORT_FAIL_ON_MAIL_ERROR") or ENV.get("REPORT_FAIL_ON_MAIL_ERROR", "0")
+    return value.strip().lower() in ("1", "true", "yes", "oui", "on")
+def statut(action, msg):
+    try:
+        host = ENV.get("SIEM_HOSTNAME") or os.uname().nodename.split(".")[0]
+        data = json.dumps({"version": "1.1", "host": host, "short_message": "rapport mensuel: " + msg,
+                           "_event_source": "siem_report", "_event_action": action}).encode()
+        urllib.request.urlopen(urllib.request.Request(GELF_URL, data=data, headers={"Content-Type": "application/json"}), timeout=10)
+    except Exception:
+        pass
 MOIS_FR = ["", "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet",
            "aout", "septembre", "octobre", "novembre", "decembre"]
 
@@ -312,10 +327,14 @@ def main():
             omni_smtp.send(cfg, msg)
             print(f"  mail envoye -> {to}" + (" (+ PDF)" if pdf else ""))
         except Exception as e:
-            print(f"  mail KO: {e}", file=sys.stderr)
+            print(f"  mail KO: {e} - rapport conserve dans {fn}", file=sys.stderr)
+            if mail_failure_is_fatal():
+                statut("report_echec", f"{period}: {str(e)[:150]}")
+                return 1
+    return 0
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except Exception as e:
         print("omni-monthly-report KO:", e, file=sys.stderr); sys.exit(1)

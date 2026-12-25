@@ -120,6 +120,42 @@ def load_site(path: str | None = None, environ=None) -> dict:
         return {}
 
 
+# ----------------------------------------------------------------------------- plain KEY=value files
+_QUOTED_THEN_COMMENT = re.compile(r"""^(['"])(.*?)\1\s+#.*$""")
+
+
+def plain_value(raw: str) -> str:
+    """Value of a KEY=<raw> line as the robots read their settings files: nothing is expanded,
+    the surrounding quotes are removed and a trailing comment is dropped (KEY='0'   # note
+    gives 0, it used to give 0'   # note). A # inside the quotes, or glued to an unquoted
+    value, belongs to the value. Without a trailing comment the result is the historical one."""
+    raw = raw.strip()
+    match = _QUOTED_THEN_COMMENT.match(raw)
+    if match:
+        return match.group(2)
+    if raw[:1] not in ("'", '"'):
+        raw = re.split(r"\s+#", raw, maxsplit=1)[0]
+    return raw.strip().strip("'").strip('"')
+
+
+def read_plain_env(path: str, key: str = "[A-Z_]+", into: dict | None = None) -> dict:
+    """KEY=value lines of a settings file (00-vars.env, soar.env, a robot's own file), read
+    through plain_value. `key` is the pattern of the names a robot has always accepted (a robot
+    that never saw names with digits keeps not seeing them). A missing or unreadable file gives
+    what was read so far, never an exception. `into` receives the values (later files win)."""
+    values = {} if into is None else into
+    pattern = re.compile(r"\s*(" + key + r")=(.*)")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                match = pattern.match(line)
+                if match:
+                    values[match.group(1)] = plain_value(match.group(2))
+    except OSError:
+        pass
+    return values
+
+
 # ----------------------------------------------------------------------------- server.conf
 def read_properties(path: str = GRAYLOG_SERVER_CONF) -> dict:
     """Java properties subset used by Graylog's server.conf (last value wins)."""

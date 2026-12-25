@@ -14,19 +14,28 @@ OS_URL = "http://127.0.0.1:9200"
 OUT = "/var/lib/omni-soar/exclusions.json"
 SOARENV = "/etc/omni-soar/soar.env"
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def env():
-    e = {}
-    try:
-        for line in open(SOARENV):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: e[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
-    return e
+    return omni_site.read_plain_env(SOARENV)
 
 def q(index, body):
     r = urllib.request.Request(f"{OS_URL}/{index}/_search", data=json.dumps(body).encode(),
                                headers={"Content-Type": "application/json"})
-    return json.load(urllib.request.urlopen(r, timeout=120))
+    rep = json.load(urllib.request.urlopen(r, timeout=120))
+    # 25/12/2026 : une reponse partielle (fragments en echec, delai) donnait une liste d'exclusions incomplete, ecrite a la
+    # place de la precedente avec un code 0 : des adresses de VPN ou de M365 legitimes redevenaient blocables. La liste
+    # precedente est gardee et le passage echoue.
+    echecs = (rep.get("_shards") or {}).get("failed") or 0
+    if rep.get("timed_out") or echecs:
+        raise RuntimeError(f"reponse partielle d'OpenSearch pour {index} (fragments en echec : {echecs}) - liste precedente conservee")
+    return rep
 
 def public(ip):
     try: return ipaddress.ip_address(ip).version == 4 and ipaddress.ip_address(ip).is_global

@@ -43,14 +43,16 @@ OS_URL   = "http://127.0.0.1:9200"
 GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
-    env = {}
-    try:
-        for line in open(path):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
-    return env
+    return omni_site.read_plain_env(path)
 ENV = load_env()
 CV_MAX    = float(ENV.get("NDR_CV_MAX", "0.25"))     # jitter max pour parler de balise
 MIN_HITS  = int(ENV.get("NDR_MIN_HITS", "8"))        # min de connexions pour juger
@@ -195,14 +197,16 @@ GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
 IDX      = "omni-*"
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
-    env = {}
-    try:
-        for line in open(path):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
-    return env
+    return omni_site.read_plain_env(path)
 ENV = load_env()
 Z_HIGH   = float(ENV.get("UEBA_VOL_Z", "4"))       # sigmas pour un pic
 Z_DROP   = float(ENV.get("UEBA_VOL_ZDROP", "3"))   # sigmas pour une chute
@@ -213,6 +217,10 @@ MIN_MEAN = float(ENV.get("UEBA_VOL_MIN", "20"))    # ignore les sources peu acti
 # quand la retention grandit. A remonter (7-14) des que l'historique le permet.
 MIN_SAMP = int(ENV.get("UEBA_VOL_MINSAMP", "3"))   # min d'echantillons (jours)
 HIST_DAYS = int(ENV.get("UEBA_VOL_HISTDAYS", "21"))
+# 25/12/2026 (inactif par defaut) : UEBA_VOL_SILENCE='1' : une source qui n'a plus rien envoye depuis le debut de l'heure
+# analysee compte pour 0 evenement et peut donc etre signalee en chute (volume_drop). Sans le reglage (comportement d'avant),
+# l'histogramme s'arrete au dernier evenement recu : l'heure analysee n'y figure pas et la source est ignoree.
+SILENCE = ENV.get("UEBA_VOL_SILENCE", "0").strip().lower() in ("1", "true", "yes", "oui", "on")
 
 def es(path, body):
     req = urllib.request.Request(OS_URL + path, data=json.dumps(body).encode(),
@@ -260,6 +268,8 @@ def main():
                 observed = b["doc_count"]
             elif hod == obs_hod and ksec < obs_start:
                 baseline.append(b["doc_count"])
+        if observed is None and SILENCE and baseline:
+            observed = 0
         if observed is None or len(baseline) < MIN_SAMP:
             continue
         mean = statistics.mean(baseline)
@@ -313,14 +323,16 @@ OS_URL   = "http://127.0.0.1:9200"
 GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
-    env = {}
-    try:
-        for line in open(path):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
-    return env
+    return omni_site.read_plain_env(path)
 ENV = load_env()
 SPEED_KMH = float(ENV.get("UEBA_GEO_SPEED", "900"))    # > vitesse d'un avion de ligne
 # Au-dela de ce plafond, ce n'est plus un deplacement humain mais du JITTER geo-IP
@@ -511,14 +523,16 @@ GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = "bx-it-graylog-vm"
 IDX      = "/omni-*,graylog_*/_search"   # inclut l'index par defaut (vuln/incidents INT)
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
-    env = {}
-    try:
-        for line in open(path):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
-    return env
+    return omni_site.read_plain_env(path)
 ENV = load_env()
 WINDOW   = ENV.get("UEBA_SCORE_WINDOW", "7d")
 K        = float(ENV.get("UEBA_SCORE_K", "20"))     # echelle de saturation (raw->0-100)

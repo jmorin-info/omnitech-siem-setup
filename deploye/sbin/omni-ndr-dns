@@ -16,14 +16,16 @@ OS_URL = "http://127.0.0.1:9200"
 GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM = "bx-it-graylog-vm"
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
-    env = {}
-    try:
-        for line in open(path):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
-    return env
+    return omni_site.read_plain_env(path)
 ENV = load_env()
 WINDOW_H = int(ENV.get("NDR_DNS_WINDOW_H", "6"))
 MIN_SUB  = int(ENV.get("NDR_DNS_MIN_SUB", "40"))     # sous-domaines distincts mini
@@ -35,7 +37,12 @@ _DEF_ALLOW = ("in-addr.arpa,ip6.arpa,omnitech.security,googlevideo.com,googlesyn
               "office.net,office.com,office365.com,microsoft.com,windows.net,windowsupdate.com,"
               "azure.com,azureedge.net,azure-dns.com,cloud.microsoft,cloudfront.net,akamaiedge.net,"
               "akamai.net,akadns.net,apple.com,icloud.com,fbcdn.net,doubleclick.net,trafficmanager.net")
-ALLOW = tuple(p for p in ENV.get("NDR_DNS_ALLOW", _DEF_ALLOW).split(",") if p)
+ALLOW = tuple(p.strip().lstrip(".").lower() for p in ENV.get("NDR_DNS_ALLOW", _DEF_ALLOW).split(",") if p.strip().lstrip("."))
+def allowed(reg):
+    """25/12/2026 : domaine de la liste blanche, ou sous-domaine d'un domaine de la liste. Avant, la comparaison se
+    faisait sur la fin du nom sans tenir compte du point : un domaine enregistre dont le nom FINIT par un nom de la liste
+    (xxoffice.com pour office.com) etait ecarte de l'analyse, donc jamais signale."""
+    return any(reg == a or reg.endswith("." + a) for a in ALLOW)
 
 def es(idx, body):
     req = urllib.request.Request(f"{OS_URL}/{idx}/_search", data=json.dumps(body).encode(),
@@ -87,7 +94,7 @@ def main():
         reg, sub = reg_domain(b["key"])
         if not reg or not sub:
             continue
-        if reg.endswith(ALLOW) or reg in ALLOW:
+        if allowed(reg):
             continue
         flat = sub.replace(".", "")
         d = dom[reg]

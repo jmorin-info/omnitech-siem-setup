@@ -97,7 +97,7 @@ def test_a_marked_rule_never_silences_a_dlp_alert_and_an_unmarked_rule_behaves_a
     assert triage.fp_match([by_tag], "Any title", PERSON, "cloud_upload", True) is None
     assert triage.fp_match([by_tag], "Any title", PERSON, "cloud_upload", False) is by_tag
     source = (ROOT / "triage/omni-alert-triage").read_text(encoding="utf-8")
-    assert 'fp_match(fp_active(now), title, entity, f.get("alert_tag", ""), is_dlp_alert(title, f))' in source
+    assert 'fp_match(fp_active(now), title, entity, f.get("alert_tag", ""), dlp_alert, dlp_strict)' in source and "dlp_alert = is_dlp_alert(title, f)" in source
 # ----------------------------------------------------------------------------- POST /m/api/fp
 @pytest.mark.parametrize("body", [{"entity": PERSON, "tag": "", "title_sub": ""},                # label hidden by the browser
                                   {"entity": PERSON, "tag": "impossible_travel", "title_sub": ""},
