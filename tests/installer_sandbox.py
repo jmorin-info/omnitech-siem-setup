@@ -48,7 +48,7 @@ with open(state_file, encoding="utf-8") as handle:
     state = json.load(handle)
 forced = state.get("force", {}).get(method + " " + path.split("?")[0])
 body = json.loads(data) if data and data.lstrip().startswith(("{", "[")) else None
-if isinstance(body, dict) and "share_request" in body and "entity" in body:
+if isinstance(body, dict) and "entity" in body and set(body) <= {"entity", "share_request"}:
     body = body["entity"]
 route, code, reply = path.split("?")[0], 200, {}
 
@@ -91,6 +91,13 @@ elif method == "GET":
         page = int((re.search(r"[?&]page=(\d+)", path) or [0, "1"])[1])
         reply = {"event_definitions": state["event_definitions"][(page - 1) * 100:page * 100],
                  "total": len(state["event_definitions"])}
+    elif route == "/views":
+        page = int((re.search(r"[?&]page=(\d+)", path) or [0, "1"])[1])
+        size = int((re.search(r"[?&]per_page=(\d+)", path) or [0, "50"])[1])
+        reply = {"views": state["views"][(page - 1) * size:page * size], "total": len(state["views"])}
+    elif re.fullmatch(r"/views/([^/]+)", route):
+        reply = by_id("views", route.rsplit("/", 1)[1])
+        code = 200 if reply else 404
     else:
         code = 404
 else:
@@ -125,6 +132,22 @@ else:
         item = {"id": new_id("event"), "title": body["title"]}
         state["event_definitions"].append(item)
         reply = {"id": item["id"]}
+    elif method == "POST" and route == "/views/search":
+        reply = {"id": new_id("search")}
+    elif method == "POST" and route == "/views":
+        item = {"id": new_id("view"), "title": body["title"], "type": body["type"], "search_id": body["search_id"],
+                "tabs": len(body["state"]), "favorite": False}
+        state["views"].append(item)
+        reply = {"id": item["id"]}
+    elif method == "PUT" and re.fullmatch(r"/views/([^/]+)", route):
+        view = by_id("views", route.rsplit("/", 1)[1])
+        if view is None or body.get("id") != view["id"] or "favorite" in body:
+            code = 400 if view else 404
+        else:
+            view.update(body)
+            reply = view
+    elif method == "DELETE" and re.fullmatch(r"/views/([^/]+)", route):
+        state["views"] = [view for view in state["views"] if view["id"] != route.rsplit("/", 1)[1]]
     with open(state_file, "w", encoding="utf-8") as handle:
         json.dump(state, handle)
 failed = fail and code >= 400
@@ -136,9 +159,34 @@ sys.exit(22 if failed else 0)
 '''
 
 
+# Python embedded in an installer talks to Graylog with urllib: it is routed to the same fake curl, so that the shell
+# part and the Python part of one installer see one fake Graylog and one log of calls.
+SITECUSTOMIZE = r'''import io, ssl, subprocess, urllib.error, urllib.request
+
+class _Reply:
+    def __init__(self, body): self._body = body
+    def read(self): return self._body
+    def __enter__(self): return self
+    def __exit__(self, *exc): return False
+
+def _urlopen(request, *args, **kwargs):
+    command = ["@CURL@", "-X", request.get_method(), "-w", "\\n%{http_code}", request.full_url]
+    if request.data is not None:
+        command += ["-d", "@-"]
+    done = subprocess.run(command, input=request.data or b"", capture_output=True)
+    body, _, code = done.stdout.rpartition(b"\n")
+    if int(code) >= 400:
+        raise urllib.error.HTTPError(request.full_url, int(code), "fake Graylog", None, io.BytesIO(body))
+    return _Reply(body)
+
+urllib.request.urlopen = _urlopen
+ssl.create_default_context = lambda *args, **kwargs: None
+'''
+
+
 def fresh_state(**extra):
     state = {"seq": 0, "writes": 0, "inputs": [], "stream_rules": {}, "rules": [], "pipelines": [], "connections": {},
-             "adapters": [], "caches": [], "tables": [], "event_definitions": [],
+             "adapters": [], "caches": [], "tables": [], "event_definitions": [], "views": [],
              "index_sets": [{"id": "ix-default", "index_prefix": "graylog", "title": "Default", "default": True,
                              "retention_strategy": {"max_number_of_indices": 20}},
                             {"id": "ix-fortigate", "index_prefix": "omni-fortigate", "title": "OMNI - FortiGate",
@@ -192,12 +240,16 @@ class Sandbox:
         curl = self.bin / "curl"
         curl.write_text(FAKE_CURL.replace("@PYTHON@", sys.executable), encoding="utf-8")
         curl.chmod(0o755)
+        self.pylib = tmp_path / "pylib"
+        self.pylib.mkdir()
+        (self.pylib / "sitecustomize.py").write_text(SITECUSTOMIZE.replace("@CURL@", str(curl)), encoding="utf-8")
         self.state_file.write_text(json.dumps(state if state is not None else fresh_state()), encoding="utf-8")
 
     def run(self, *args, env=None, timeout=120):
         environment = {"PATH": str(self.bin), "HOME": str(self.dir), "LANG": "C.UTF-8", "FAKE_LOG": str(self.log),
                        "FAKE_COMMANDS": str(self.commands), "FAKE_STATE": str(self.state_file), "OMNI_TEST_MODE": "1",
-                       "OMNI_PLAN_SBIN": str(self.sbin), **(env or {})}
+                       "OMNI_PLAN_SBIN": str(self.sbin), "PYTHONPATH": str(self.pylib),
+                       "OMNI_SITE_CONFIG": str(self.dir / "no-site-configuration.json"), **(env or {})}
         return subprocess.run([shutil.which("bash"), str(self.dir / self.script), *args], cwd=str(self.dir), env=environment,
                               capture_output=True, text=True, timeout=timeout)
 

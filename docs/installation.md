@@ -573,6 +573,12 @@ nothing. Each request a real run would send appears as `[plan] withheld: METHOD 
 Without argument these scripts behave as before; any other argument is refused (exit code 2) before anything is read.
 For these five, "Re-run: yes" is tested: against a fake Graylog, a second run sends no write.
 
+The three dashboard scripts (`14-graylog-dashboards.sh`, `82-graylog-analytics-dashboard.sh`,
+`84-dashboards-triage-site.sh`) never delete a dashboard. Run without argument on a site that already has theirs, they
+stop with exit code 3 and change nothing. `--plan` shows what would be created and renamed, read-only. `--replace`
+creates the new dashboard, then renames the previous one `<title> (ancien)`, which stays visible until someone removes
+it by hand; the new dashboard has a new identifier, so browser bookmarks must be updated.
+
 | Script | Purpose | Category | Re-run |
 |---|---|---|---|
 | `00-preflight.sh` | Read-only host analysis (CPU, RAM, disks, network, DNS, ports) | core | yes (read-only) |
@@ -589,7 +595,7 @@ For these five, "Re-run: yes" is tested: against a fake Graylog, a second run se
 | `11-graylog-enrichment.sh` | Lookup tables (Windows events, failure codes, privileged groups) | core | yes |
 | `12-graylog-pipelines.sh` | Normalization and detection pipelines, common field schema | core | yes |
 | `13-graylog-alerts.sh` | SMTP, notifications, base event definitions | core | needs triage (38) outside a fresh install; mail links to a hard-coded host |
-| `14-graylog-dashboards.sh` | Dashboard `OMNI - SOC` | core | deletes and recreates the dashboard |
+| `14-graylog-dashboards.sh` | Dashboard `OMNI - SOC` | core | creates the dashboard when it is missing; stops if it exists; `--plan`; `--replace` renames the previous one `… (ancien)`, never deletes |
 | `16-m365-input.sh` | Microsoft 365 GELF HTTP 12201 input, index set, stream | extension | yes |
 | `17-m365-fetcher.sh` | Microsoft Graph collector (5-minute timer) | extension | yes |
 | `18-m365-activity.sh` | Exchange, SharePoint, OneDrive audit (Management Activity API) | extension | yes |
@@ -656,9 +662,9 @@ For these five, "Re-run: yes" is tested: against a fake Graylog, a second run se
 | `79-interne-indexset.sh` | Dedicated index set for the internal SIEM stream | one-off | yes |
 | `80-detection-extra2.sh` | High-fidelity ATT&CK detectors | extension | yes |
 | `81-fp-allowlist.sh` | Benign pattern allowlist | extension | yes |
-| `82-graylog-analytics-dashboard.sh` | Dashboard `OMNI - Analytics` | extension | yes |
+| `82-graylog-analytics-dashboard.sh` | Dashboard `OMNI - Analytics` | extension | creates the dashboard when it is missing; stops if it exists; `--plan`; `--replace` renames the previous one `… (ancien)`, never deletes |
 | `83-retention-consolidee.sh` | Raises the number of kept indices only | one-off | yes; plan by default, `--apply` to write; exit 3 if an index set is skipped |
-| `84-dashboards-triage-site.sh` | Triage and multi-site dashboard | extension | yes |
+| `84-dashboards-triage-site.sh` | Triage and multi-site dashboard | extension | creates the dashboard when it is missing; stops if it exists; `--plan`; `--replace` renames the previous one `… (ancien)`, never deletes |
 | `84-kerberoast-dedup.sh` | Kerberos alert deduplication | one-off | yes (simulation by default) |
 | `85-detection-extra3.sh` | Sysmon high-fidelity detectors | extension | yes |
 | `85-detections-backlog.sh` | ATT&CK backlog detections | extension | yes |
