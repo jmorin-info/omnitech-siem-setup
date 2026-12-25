@@ -43,15 +43,9 @@ GELF_URL = "http://127.0.0.1:12201/gelf"
 SIEM     = omni_site.siem_hostname()   # champ host des GELF : SIEM_HOSTNAME
 
 def load_env(path=REPO + "/00-vars.env"):
-    env = {}
-    try:
-        for line in open(path):
-            m = re.match(r"\s*([A-Z0-9_]+)=(.*)", line)
-            if m:
-                env[m.group(1)] = m.group(2).split("#", 1)[0].strip().strip("'").strip('"')
-    except OSError:
-        pass
-    return env
+    # 25/12/2026 : lecture commune (omni_site.plain_value). Avant, tout ce qui suivait un # etait coupe, y compris
+    # a l'interieur des guillemets (CLE='a#b' donnait a).
+    return omni_site.read_plain_env(path, key="[A-Z0-9_]+")
 ENV = load_env()
 def _bash_vars(keys):
     # certaines variables sont COMPOSEES (ex SIEM_FQDN=${SIEM_HOSTNAME}.${SIEM_DOMAIN})

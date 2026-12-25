@@ -234,14 +234,16 @@ SIEM     = "bx-it-graylog-vm"
 # et l'interne SIEM (auto-genere). FortiGate/vSphere = equipements, mais leur
 # "host" = nom d'equipement : legitime a superviser aussi.
 IDX = "omni-winsec*,omni-sysmon*,omni-winother*,omni-fortigate*,omni-vsphere*"
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def load_env(path="/opt/omni-siem/repository/00-vars.env"):
-    env = {}
-    try:
-        for line in open(path):
-            m = re.match(r"\s*([A-Z_]+)=(.*)", line)
-            if m: env[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
-    return env
+    return omni_site.read_plain_env(path)
 ENV = load_env()
 GO_DARK_HOURS = float(ENV.get("COLLECT_GO_DARK_HOURS", "26"))   # tolere une nuit + marge
 MANAGED_DAYS  = int(ENV.get("COLLECT_MANAGED_DAYS", "14"))      # au-dela = decommissionne

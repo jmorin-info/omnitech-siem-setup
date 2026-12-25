@@ -16,6 +16,9 @@ import pytest
 
 # /…/omnitech-siem-setup/mobile/omni-mobile-api.py (ce conftest est sous tests/)
 _API = Path(__file__).resolve().parents[1] / "mobile" / "omni-mobile-api.py"
+# Robots loaded by the tests import the shared library of the repository, never the copy installed on the host
+# that runs the suite (a robot looks into OMNI_MAIL_LIB first).
+os.environ.setdefault("OMNI_MAIL_LIB", str(Path(__file__).resolve().parents[1] / "deploye" / "lib" / "omni-siem"))
 
 
 def _load_api():

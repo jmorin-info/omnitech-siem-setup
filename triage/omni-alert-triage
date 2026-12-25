@@ -473,14 +473,18 @@ NOISE_DEFAULT = [
     r"bunkerweb",                              # auto-block les recidivistes -> mail redondant.
 ]
 
+# --- BEGIN lecture-site (25/12/2026 : meme bloc dans chaque robot qui lit un fichier CLE=valeur) ---
+# La valeur est lue par la bibliotheque commune (omni_site.plain_value) : sans ses guillemets ni le commentaire qui la suit
+# (CLE='24'   # heures donnait 24'   # heures). Sans commentaire en fin de ligne, la valeur lue est celle d'avant.
+import os, sys
+_SITE_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omni-siem")
+sys.path[:0] = [p for p in (os.environ.get("OMNI_MAIL_LIB", "/usr/local/lib/omni-siem"), _SITE_LIB) if p not in sys.path]
+import omni_site  # noqa: E402
+# --- END lecture-site ---
 def env():
     e = dict(os.environ)
-    try:
-        for line in open(ENVFILE):
-            # v5 27/11/2026 : noms avec chiffres (OMNI_V5_JUGE, OMNI_FP_V4, OMNI_SEAL_V4B) relus à chaud eux aussi
-            m = re.match(r"\s*([A-Z][A-Z0-9_]*)=(.*)", line)
-            if m: e[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except OSError: pass
+    # v5 27/11/2026 : noms avec chiffres (OMNI_V5_JUGE, OMNI_FP_V4, OMNI_SEAL_V4B) relus à chaud eux aussi
+    omni_site.read_plain_env(ENVFILE, key="[A-Z][A-Z0-9_]*", into=e)
     return e
 
 def _valid_patterns(pats):
