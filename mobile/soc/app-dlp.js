@@ -1170,6 +1170,8 @@
   }
   function segment(label, options, current, onPick) {
     var wrap = el("div", "dlp-filter"), seg = el("div", "ui-seg");
+    /* 25/12/2026 : le groupe de boutons porte son nom pour un lecteur d'écran (avant : « Tous », « À traiter »… sans dire de quel filtre) */
+    seg.setAttribute("role", "group"); seg.setAttribute("aria-label", label);
     wrap.appendChild(el("span", "ui-muted dlp-filter-label", label));
     options.forEach(function (o) {
       var bt = el("button", "", o[1]); bt.type = "button"; bt.setAttribute("aria-pressed", String(o[0]) === String(current) ? "true" : "false");

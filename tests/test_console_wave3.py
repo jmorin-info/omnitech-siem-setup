@@ -222,3 +222,53 @@ def test_the_site_capabilities_are_not_asked_twice_at_the_same_time(tmp_path):
     assert out == {"atLoad": 1, "whileWaiting": 1, "afterRefusal": 2, "onceApplied": 2}
 
 
+# ---------------------------------------------------------------- labels, time format, names for assistive tools, touch targets
+@needs_node
+def test_every_label_key_used_by_the_page_exists_in_french_and_in_english(tmp_path):
+    """A key missing from a dictionary is shown as is (or stays in French). Keys added by another script (I18N.fr.x = ...) count."""
+    script = r'''
+const fs = require("fs"), dir = process.argv[2];
+const src = fs.readFileSync(dir + "/app.js", "utf8");
+const a = src.indexOf("const I18N={"), b = src.indexOf("function t(k)");
+const I18N = eval("(" + src.slice(a + "const I18N=".length, b).trim().replace(/;$/, "") + ")");
+const keys = new Set();
+fs.readFileSync(dir + "/index.html", "utf8").replace(/data-i18n(?:-ph|-al|-t)?="([^"]+)"/g, (m, k) => keys.add(k));
+fs.readdirSync(dir).filter(f => /^app.*\.js$/.test(f)).forEach(f => fs.readFileSync(dir + "/" + f, "utf8")
+  .replace(/(?<![\w$.])t\("([a-z0-9_]+)"\)/g, (m, k) => keys.add(k)).replace(/I18N\.(fr|en)\.([a-z0-9_]+)\s*=/g, (m, lang, k) => { I18N[lang][k] = "added"; }));
+const missing = { fr: [], en: [] };
+for (const k of keys) { if (!(k in I18N.fr)) missing.fr.push(k); if (!(k in I18N.en)) missing.en.push(k); }
+console.log(JSON.stringify({ n: keys.size, missing, onlyFr: Object.keys(I18N.fr).filter(k => !(k in I18N.en)), onlyEn: Object.keys(I18N.en).filter(k => !(k in I18N.fr)),
+  foot: [I18N.fr.side_foot_role, I18N.en.side_foot_role] }));
+'''
+    out = run_node(script, tmp_path, SOC)
+    assert out["n"] > 200 and out["missing"] == {"fr": [], "en": []} and out["onlyFr"] == [] and out["onlyEn"] == []
+    assert out["foot"] == ["Détection et corrélation SIEM", "SIEM detection and correlation"]
+    foot = re.search(r'<div class="side-foot">(.*?)</div>', read("index.html")).group(1)
+    assert re.sub(r'<span data-i18n="side_foot_(app|role)">[^<]+</span>', "", foot) == "<br>"          # no text left outside the two translated spans
+
+
+@needs_node
+def test_the_qualification_history_uses_the_time_format_of_the_console(tmp_path):
+    script = DOM + r'''
+process.env.TZ = "UTC";
+require(process.argv[2]);
+const c = { enabled: true, id: "chain-1", status: "in_progress", history: [{ ts: "2026-12-03T10:00:00+01:00", by: "alice", action: "note", motif: "A reason" }] };
+const draw = () => { const root = mk("div"); window.dlpCases.mount(root, c); return texts(root).filter(t => t.indexOf("alice") >= 0)[0]; };
+const out = {};
+document.documentElement.lang = "en"; out.en = draw();
+document.documentElement.lang = "fr"; out.fr = draw();
+window.socTimeText = d => "console:" + d.toISOString(); out.shared = draw();
+console.log(JSON.stringify(out));
+'''
+    out = run_node(script, tmp_path, SOC / "app-dlp-cases.js")
+    assert out["en"].startswith("03/12/2026") and out["fr"].startswith("03/12/2026")          # day first in both languages
+    assert out["shared"].startswith("console:2026-12-03T09:00:00.000Z")                        # the console formatter when the page provides it
+
+
+def test_filter_groups_are_named_and_the_message_close_button_gets_a_larger_hit_area():
+    segment = cut(read("app-dlp.js"), "  function segment(label, options, current, onPick) {", "  function selectFilter(")
+    assert 'seg.setAttribute("role", "group"); seg.setAttribute("aria-label", label);' in segment
+    css = re.sub(r"/\*.*?\*/", "", read("app-shell.css"), flags=re.S)
+    assert re.search(r"\.toast \.tx \{ position: relative; \}", css)
+    assert re.search(r"\.toast \.tx::after \{[^}]*width: 24px; height: 24px;", css)
+    assert "html[data-theme=light] .idulb { color: var(--ok); }" in css

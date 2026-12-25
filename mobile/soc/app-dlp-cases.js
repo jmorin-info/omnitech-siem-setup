@@ -31,7 +31,13 @@
         return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; });
       });
   }
-  function when(ts) { var t = new Date(ts); return isNaN(t.getTime()) ? String(ts || "") : t.toLocaleString(document.documentElement.lang === "en" ? "en" : "fr"); }
+  /* 25/12/2026 : même forme d'heure que le reste de la console (jj/MM/aaaa hh:mm:ss, décision du 21/12) ; en anglais l'historique
+     s'écrivait à l'américaine (mois avant le jour), seul endroit de la console dans ce cas. */
+  function when(ts) {
+    var t = new Date(ts);
+    if (isNaN(t.getTime())) return String(ts || "");
+    return typeof window.socTimeText === "function" ? window.socTimeText(t) : t.toLocaleString(document.documentElement.lang === "en" ? "en-GB" : "fr-FR");
+  }
   function verdictOptions(selected, firmOnly) {
     return Object.keys(VERDICT).filter(function (k) { return !(firmOnly && k === "undetermined"); }).map(function (k) {
       return '<option value="' + esc(k) + '"' + (k === selected ? " selected" : "") + ">" + esc(T(VERDICT[k][0], VERDICT[k][1]) + " : " + T(VERDICT[k][2], VERDICT[k][3])) + "</option>";
