@@ -120,7 +120,9 @@ self.addEventListener("fetch", (e) => {
       const lh = await lc.match(req, { ignoreSearch: true });
       if (lh) return lh;
       const lr = await fetch(req);
-      if (lr && lr.ok && lr.type === "basic") lc.put(req, lr.clone());
+      // une réponse 200 qui n'est ni un script ni une image (page d'un proxy) ne doit pas rester en cache
+      const lt = (lr && lr.headers && lr.headers.get("content-type")) || "";
+      if (lr && lr.ok && lr.type === "basic" && /javascript|^image\//.test(lt)) lc.put(req, lr.clone());
       return lr;
     }
     const c = await caches.open(SHELL_CACHE);

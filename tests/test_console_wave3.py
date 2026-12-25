@@ -168,7 +168,8 @@ const caches = {
   open: async name => { if (!store.has(name)) store.set(name, new Map()); const m = store.get(name);
     return { addAll: async list => { list.forEach(r => precached.push(key(r))); }, put: async (r, v) => { m.set(key(r), v); }, match: async r => m.get(key(r)) }; },
   delete: async name => store.delete(name), keys: async () => [...store.keys()] };
-const answer = () => ({ ok: true, type: "basic", status: 200, clone() { return this; } });
+let kind = "application/javascript";
+const answer = () => { const k = kind; return { ok: true, type: "basic", status: 200, headers: { get: () => k }, clone() { return this; } }; };
 const context = { self: { addEventListener: (t, f) => { handlers[t] = f; }, location: { origin: "https://siem.example" }, clients: {}, registration: {}, skipWaiting() {} },
   caches, fetch: async () => { network++; return answer(); }, URL, Request: function (url) { this.url = url; }, Response, Headers, Date, Promise, Set, console, setTimeout, clearTimeout };
 vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), context);
@@ -179,6 +180,9 @@ function get(path) { let p; handlers.fetch({ request: { method: "GET", mode: "no
   await get("/soc/chart.min.js"); out.firstUse = network;
   await get("/soc/chart.min.js"); out.secondUse = network;
   out.keptIn = [...store.keys()].filter(n => store.get(n).has("https://siem.example/soc/chart.min.js"));
+  kind = "text/html"; store.get("soc-libs-v1").clear(); network = 0;
+  await get("/soc/chart.min.js"); await get("/soc/chart.min.js"); out.wrongKindAsked = network;
+  out.wrongKindKept = store.get("soc-libs-v1").size;
   console.log(JSON.stringify(out));
 })();
 '''
@@ -190,6 +194,7 @@ def test_the_chart_library_is_no_longer_downloaded_with_every_console_version(tm
     out = run_node(LIBRARY, tmp_path, SOC / "sw.js")
     assert out["chartInShell"] is False and out["appInShell"] is True and out["precached"] > 30
     assert out["firstUse"] == 1 and out["secondUse"] == 1 and out["keptIn"] == ["soc-libs-v1"]
+    assert out["wrongKindAsked"] == 2 and out["wrongKindKept"] == 0          # an HTML page answered in its place is never kept
     assert 'loadScript("/soc/chart.min.js")' in read("app.js")                 # still loaded on demand by the page
 
 
