@@ -59,6 +59,7 @@ NOTES = {
     "logstash": "Logstash n'est pas redémarré automatiquement : décider du rechargement après lecture du diff.",
     "apt": "Préférences APT : aucune commande apt n'est lancée ; vérifier que la série épinglée est celle validée par la procédure de mise à jour.",
     "console": "Les routes nginx de /soc/ relèvent de tools/deploy-console.py (installation).",
+    "robots": "Les robots lisent leurs réglages par la bibliothèque commune (omni_site) : avec --filtre, garder /usr/local/lib/omni-siem/omni_site.py dans la sélection, sinon un robot plus récent que sa bibliothèque ne démarre pas.",
 }
 # Fichiers réglés par chaque site : posés s'ils sont absents (valeurs par défaut du dépôt), jamais remplacés
 # ensuite. Un écart avec le dépôt est signalé dans le plan et se traite à la main.

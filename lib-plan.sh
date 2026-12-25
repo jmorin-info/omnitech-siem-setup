@@ -39,6 +39,7 @@ omni_plan_curl() {
     case "${a}" in
       -d|--data|--data-*|--json|-F|--form|--form-string|-T|--upload-file) body=1 ;;
       -X?*) method="${a#-X}" ;;
+      --request=*) method="${a#--request=}" ;;
       http://*|https://*) url="${a}" ;;
     esac
     prev="${a}"
