@@ -14,11 +14,14 @@ const DATA_CACHE = "soc-data-v1";
 // Bibliothèques et textures lourdes (~3 Mo) : cache propre, PAS purgé quand VERSION change.
 // À renommer (soc-libs-v2) uniquement si l'un de ces fichiers est remplacé.
 const LIBS_CACHE = "soc-libs-v1";
-const LIB_RE = /^\/soc\/(?:globe\.gl\.min\.js|cytoscape\.min\.js|earth-[\w-]+\.(?:jpg|png))$/;
+// 25/12/2026 : chart.min.js rejoint ce cache. Il était dans la coquille : chaque nouvelle VERSION le retéléchargeait (205 Ko, environ 70 Ko
+// compressés) dans chaque navigateur, alors que l'affichage par défaut ne s'en sert plus (graphiques de app-charts.js) et que la page ne le
+// demande qu'à la première courbe de l'affichage classique. Il est maintenant gardé à sa première utilisation, et d'une version à l'autre.
+const LIB_RE = /^\/soc\/(?:chart\.min\.js|globe\.gl\.min\.js|cytoscape\.min\.js|earth-[\w-]+\.(?:jpg|png))$/;
 const CFG_CACHE = "soc-cfg";
 const DATA_MAX_AGE_MS = 24 * 3600 * 1000;
 const SHELL = [
-  "/soc/", "/soc/manifest.webmanifest", "/soc/chart.min.js",
+  "/soc/", "/soc/manifest.webmanifest",
   "/soc/app-boot.js?v=2026112101", "/soc/app-theme.js?v=2026122406", "/soc/app-csp.js?v=2026112101", "/soc/app-loader.js?v=2026112101", "/soc/app.js?v=2026122412", "/soc/app-soar.js?v=2026122411", "/soc/app-v3.js?v=2026122412", "/soc/app-handlers.js?v=2026112601",
   "/soc/app-tokens.css?v=2026122406", "/soc/app-base.css?v=2026122411", "/soc/app-professional.css?v=2026122411", "/soc/app-professional.js?v=2026122406", "/soc/app-admin.js?v=2026122407", "/soc/app-interactions.js?v=2026122406", "/soc/app-kpi.js?v=2026122406", "/soc/app-modules.js?v=2026122411", "/soc/app-modules.css?v=2026112401", "/soc/app-evidence.js?v=2026122211", "/soc/app-evidence.css?v=2026122211", "/soc/app-site.js?v=2026122412", "/soc/app-cases.js?v=2026122412", "/soc/app-dlp.js?v=2026122412", "/soc/app-dlp-cases.js?v=2026122412", "/soc/app-dlp.css?v=2026122412", "/soc/app-shell.css?v=2026122412", "/soc/app-cases.css?v=2026122105", "/soc/app-admin.css?v=2026122411", "/soc/app-exploit.css?v=2026122411", "/soc/app-epure.css?v=2026122408", "/soc/app-charts.css?v=2026122406", "/soc/app-exploit.js?v=2026122211", "/soc/app-epure.js?v=2026122406", "/soc/app-epure-e5.css?v=2026122406", "/soc/app-epure-e5.js?v=2026122406", "/soc/app-platform.js?v=2026122411", "/soc/app-platform.css?v=2026122406", "/soc/app-charts.js?v=2026122406",
   "/soc/icons/icon-192.png", "/soc/icons/icon-512.png", "/soc/icons/maskable-192.png",

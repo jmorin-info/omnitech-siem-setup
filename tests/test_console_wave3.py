@@ -159,3 +159,66 @@ def test_the_service_worker_does_not_store_an_answer_that_left_before_a_purge(tm
     assert out == {"plain": True, "lateAfterPurge": False, "nextRead": True, "afterDenied": False, "lateAfterDenied": False, "offlineOff": False}
 
 
+LIBRARY = r'''
+const fs = require("fs"), vm = require("vm");
+const handlers = {}, store = new Map(), precached = [];
+let network = 0;
+const key = r => typeof r === "string" ? r : r.url;
+const caches = {
+  open: async name => { if (!store.has(name)) store.set(name, new Map()); const m = store.get(name);
+    return { addAll: async list => { list.forEach(r => precached.push(key(r))); }, put: async (r, v) => { m.set(key(r), v); }, match: async r => m.get(key(r)) }; },
+  delete: async name => store.delete(name), keys: async () => [...store.keys()] };
+const answer = () => ({ ok: true, type: "basic", status: 200, clone() { return this; } });
+const context = { self: { addEventListener: (t, f) => { handlers[t] = f; }, location: { origin: "https://siem.example" }, clients: {}, registration: {}, skipWaiting() {} },
+  caches, fetch: async () => { network++; return answer(); }, URL, Request: function (url) { this.url = url; }, Response, Headers, Date, Promise, Set, console, setTimeout, clearTimeout };
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), context);
+function get(path) { let p; handlers.fetch({ request: { method: "GET", mode: "no-cors", url: "https://siem.example" + path }, respondWith: x => { p = x; } }); return p; }
+(async () => {
+  const waits = []; handlers.install({ waitUntil: w => waits.push(w) }); await Promise.all(waits);
+  const out = { precached: precached.length, chartInShell: precached.some(u => /chart\.min\.js/.test(u)), appInShell: precached.some(u => /\/soc\/app\.js\?v=/.test(u)) };
+  await get("/soc/chart.min.js"); out.firstUse = network;
+  await get("/soc/chart.min.js"); out.secondUse = network;
+  out.keptIn = [...store.keys()].filter(n => store.get(n).has("https://siem.example/soc/chart.min.js"));
+  console.log(JSON.stringify(out));
+})();
+'''
+
+
+@needs_node
+def test_the_chart_library_is_no_longer_downloaded_with_every_console_version(tmp_path):
+    """It is kept at its first use in the libraries cache, which survives a version change (the default display never asks for it)."""
+    out = run_node(LIBRARY, tmp_path, SOC / "sw.js")
+    assert out["chartInShell"] is False and out["appInShell"] is True and out["precached"] > 30
+    assert out["firstUse"] == 1 and out["secondUse"] == 1 and out["keptIn"] == ["soc-libs-v1"]
+    assert 'loadScript("/soc/chart.min.js")' in read("app.js")                 # still loaded on demand by the page
+
+
+# ---------------------------------------------------------------- one read of the site capabilities at a time
+SITE = r'''
+const handlers = {}, pendingReads = [];
+let calls = 0;
+global.window = global;
+global.document = { readyState: "complete", documentElement: { lang: "fr", setAttribute() {} }, addEventListener: (t, f) => { handlers[t] = f; },
+  querySelector: () => null, getElementById: () => null };
+global.fetch = () => { calls++; return new Promise(resolve => pendingReads.push(resolve)); };
+require(process.argv[2]);
+const pause = () => new Promise(r => setTimeout(r, 5));
+(async () => {
+  const out = { atLoad: calls };
+  handlers["soc:data-state"](); handlers["soc:data-state"]();
+  out.whileWaiting = calls;                                                   // the first read has not answered yet
+  pendingReads.shift()({ ok: false }); await pause();
+  handlers["soc:data-state"](); out.afterRefusal = calls;                    // no session yet: asked again at the next refresh
+  pendingReads.shift()({ ok: true, json: () => Promise.resolve({ pages: {}, legacy: true }) }); await pause();
+  handlers["soc:data-state"](); out.onceApplied = calls;
+  console.log(JSON.stringify(out));
+})();
+'''
+
+
+@needs_node
+def test_the_site_capabilities_are_not_asked_twice_at_the_same_time(tmp_path):
+    out = run_node(SITE, tmp_path, SOC / "app-site.js")
+    assert out == {"atLoad": 1, "whileWaiting": 1, "afterRefusal": 2, "onceApplied": 2}
+
+
