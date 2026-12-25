@@ -7994,6 +7994,11 @@ get_entity_search = cached(60)(get_entity_search)      # palette : une requête 
 def _case_incidents(limit, days):
     return get_incidents(limit, days)
 _case_incidents = cached(30)(_case_incidents)
+# 25/12/2026 : les compteurs de l'accueil sur 24 h sont demandés par deux routes à l'ouverture de la console (tuiles et tendances) :
+# les trois mêmes recherches partaient deux fois. Mémorisation très courte, le temps que les deux routes se servent. Ce sont des
+# nombres seulement (aucun nom de compte ni d'hôte), identiques pour tous les rôles ; un échec de recherche n'est jamais mémorisé.
+OVERVIEW_COUNTS_TTL = 10
+_overview_counts = cached(OVERVIEW_COUNTS_TTL)(_overview_counts)
 get_case_detail = cached(30)(get_case_detail)
 # indicateurs SOC : jusqu'à ~20 s à froid sur 90 j (délai maximal de la page : 20 s) -> valeur
 # connue rendue tout de suite, recalcul en fond ; préchauffée au démarrage (période par défaut)

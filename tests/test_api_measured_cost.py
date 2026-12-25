@@ -179,3 +179,89 @@ def test_a_page_that_fails_does_not_stop_the_warm_up(api, monkeypatch):
         monkeypatch.setattr(api, name, lambda name=name: called.append(name))
     api._warm_once()
     assert called == ["get_report", "get_siem_ops", "get_health"]
+
+
+# ---------------------------------------------------------------------------------------------- shared overview counts
+def _overview_bodies(calls, previous=False):
+    out = []
+    for body in calls:
+        clause = json.dumps(body.get("query", {}))
+        if (set(body.get("aggs") or {}) <= {"ti", "e", "h"} and body.get("aggs") and body.get("track_total_hits")
+                and ("now-24h" in clause or "now-48h" in clause)):
+            if ('"lt"' in clause) == previous:
+                out.append(json.dumps(body, sort_keys=True))
+    return out
+
+
+def _counting_search(calls, total=7):
+    def search(index, body):
+        calls.append(body)
+        return {"hits": {"total": {"value": total}, "hits": []}, "aggregations": {}}
+    return search
+
+
+def test_tiles_and_trends_share_one_reading_of_the_overview_counts(api, monkeypatch):
+    calls = []
+    monkeypatch.setattr(api, "os_search", _counting_search(calls))
+    stats = api.get_overview_stats()
+    trend = api.get_kpi_trend()
+    current = _overview_bodies(calls)
+    assert len(current) == 3 == len(set(current))                 # read once, not once per route
+    assert len(_overview_bodies(calls, previous=True)) == 3       # the previous window is another reading, never mixed up
+    assert stats["detections"]["total"] == 7 and "detections_24h" in trend
+
+
+def test_kept_overview_counts_are_numbers_only_and_short_lived(api, monkeypatch):
+    calls = []
+    monkeypatch.setattr(api, "os_search", _counting_search(calls))
+    clock = {"t": 5000.0}
+    monkeypatch.setattr(api.time, "monotonic", lambda: clock["t"])
+    first = api._overview_counts("now-24h")
+    assert api._overview_counts("now-24h") is first and len(calls) == 3
+    kept = [value for key, value in api._CACHE.items() if "_overview_counts" in key]
+    assert len(kept) == 1 and set(kept[0][1]) == {"detections", "ti", "behavior", "ueba_entities", "ueba_documents", "kev_hosts",
+                                                  "kev_findings"}
+    assert all(type(v) is int for v in kept[0][1].values())       # no account, host or address can sit in the kept value
+    assert 0 < api.OVERVIEW_COUNTS_TTL <= 10
+    clock["t"] += api.OVERVIEW_COUNTS_TTL + 0.1
+    api._overview_counts("now-24h")
+    assert len(calls) == 6                                         # expired: read again
+
+
+def test_a_failed_overview_reading_is_never_kept(api, monkeypatch):
+    def down(index, body):
+        raise api.SearchBackendError(503)
+    monkeypatch.setattr(api, "os_search", down)
+    try:
+        api._overview_counts("now-24h")
+        raise AssertionError("the failure must reach the caller")
+    except api.SearchBackendError:
+        pass
+    calls = []
+    monkeypatch.setattr(api, "os_search", _counting_search(calls, total=2))
+    assert api._overview_counts("now-24h")["detections"] == 2 and len(calls) == 3
+
+
+def test_the_shared_counts_serve_only_routes_open_to_every_role(api, monkeypatch):
+    """The kept value is not keyed by user: it must therefore feed only answers that every signed-in role may read."""
+    calls = []
+    monkeypatch.setattr(api, "os_search", _counting_search(calls))
+    monkeypatch.setattr(api, "SOC_DEFAULT_ROLE", "lecteur")
+    monkeypatch.setattr(api, "SOC_ADMINS", {"alice"})
+    assert api.role_of("reader") == "lecteur" and api.role_of("alice") == "administrateur"
+    answers = {}
+    with _serve(api.H) as base:
+        for user in ("reader", "alice"):
+            for route in ("/m/api/overview-stats", "/m/api/kpi-trend"):
+                request = urllib.request.Request(base + route, headers={"Cookie": "oms_session=" + api.sign_session(user)})
+                with urllib.request.urlopen(request) as response:
+                    assert response.status == 200
+                    body = json.load(response)
+                    body.pop("age_s", None)
+                    answers[(user, route)] = body
+        assert _status(base + "/m/api/overview-stats") == 401     # and nobody without a session
+    for route in ("/m/api/overview-stats", "/m/api/kpi-trend"):
+        assert answers[("reader", route)] == answers[("alice", route)]
+    source = (api.__file__ and open(api.__file__, encoding="utf-8").read())
+    users = [line for line in source.splitlines() if "_overview_counts(" in line and not line.lstrip().startswith(("def ", "#"))]
+    assert len(users) == 3 and all("now-" in line for line in users)      # tiles, trends (two windows): no other caller
