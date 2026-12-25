@@ -143,3 +143,39 @@ def test_only_a_request_with_a_valid_session_keeps_the_warm_up_awake(api):
         assert api._LAST_ACTIVITY["t"] == long_ago and not api._warm_due()
         assert _status(base + "/m/api/me", cookie=api.sign_session("alice")) == 200
     assert api._LAST_ACTIVITY["t"] > long_ago and api._warm_due()
+
+
+# ---------------------------------------------------------------------------------------------- list of warmed pages
+def test_without_the_setting_the_four_pages_are_warmed_in_the_historic_order(api, monkeypatch):
+    assert api.WARM_PAGES == ["get_deploy", "get_report", "get_siem_ops", "get_health"] == api.warm_pages(None)
+    called = []
+    for name in api.WARM_PAGES:
+        monkeypatch.setattr(api, name, lambda name=name: called.append(name))
+    api._warm_once()
+    assert called == ["get_deploy", "get_report", "get_siem_ops", "get_health"]
+
+
+def test_warmed_pages_follow_the_site_setting(api, monkeypatch, capsys):
+    assert api.warm_pages("health, siem-ops") == ["get_health", "get_siem_ops"]
+    assert api.warm_pages(" Health ,health") == ["get_health"]
+    assert api.warm_pages("") == [] and api.warm_pages(" , ") == []
+    assert api.warm_pages("health,get_kpis,../x") == ["get_health"]          # only the four known pages, never another function
+    assert "MOBILE_WARM_PAGES" in capsys.readouterr().err
+    called = []
+    for name in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
+        monkeypatch.setattr(api, name, lambda name=name: called.append(name))
+    monkeypatch.setattr(api, "WARM_PAGES", api.warm_pages("health"))
+    api._warm_once()
+    assert called == ["get_health"]
+
+
+def test_a_page_that_fails_does_not_stop_the_warm_up(api, monkeypatch):
+    called = []
+
+    def broken():
+        raise api.SearchBackendError(503)
+    monkeypatch.setattr(api, "get_deploy", broken)
+    for name in ("get_report", "get_siem_ops", "get_health"):
+        monkeypatch.setattr(api, name, lambda name=name: called.append(name))
+    api._warm_once()
+    assert called == ["get_report", "get_siem_ops", "get_health"]

@@ -8013,6 +8013,34 @@ except NameError:
 # secondes (défaut 2 h ; 0 = comportement d'avant, toujours préchauffer) ; la première visite suivante calcule à froid.
 WARM_IDLE_S = int(CONF.get("MOBILE_WARM_IDLE_S", "7200") or 0)
 _LAST_ACTIVITY = {"t": time.monotonic()}
+# 25/12/2026 : pages recalculées par le préchauffage. MOBILE_WARM_PAGES = liste séparée par des virgules parmi deploy, report,
+# siem-ops, health ; réglage absent = les quatre, dans cet ordre, comme avant. Une page retirée de la liste n'est plus recalculée
+# en fond : elle est calculée à la première visite (puis gardée par son cache habituel). Valeur vide = aucun préchauffage périodique.
+_WARM_PAGES_ALL = {"deploy": "get_deploy", "report": "get_report", "siem-ops": "get_siem_ops", "health": "get_health"}
+
+
+def warm_pages(value):
+    if value is None:
+        return list(_WARM_PAGES_ALL.values())
+    names = list(dict.fromkeys(part.strip().lower() for part in str(value).split(",") if part.strip()))
+    unknown = [name for name in names if name not in _WARM_PAGES_ALL]
+    if unknown:
+        print("WARN omni-mobile: MOBILE_WARM_PAGES ignore %d nom(s) inconnu(s) ; noms acceptés : %s"
+              % (len(unknown), ", ".join(_WARM_PAGES_ALL)), file=sys.stderr)
+    return [_WARM_PAGES_ALL[name] for name in names if name in _WARM_PAGES_ALL]
+
+
+WARM_PAGES = warm_pages(CONF.get("MOBILE_WARM_PAGES"))
+
+
+def _warm_once():
+    for fn in WARM_PAGES:
+        try:
+            globals()[fn]()
+        except Exception:
+            pass
+
+
 def _warm_due(now=None):
     return WARM_IDLE_S <= 0 or ((now if now is not None else time.monotonic()) - _LAST_ACTIVITY["t"]) <= WARM_IDLE_S
 def _soc_warm():
@@ -8025,11 +8053,7 @@ def _soc_warm():
             pass
     while True:
         if _warm_due():
-            for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
-                try:
-                    globals()[fn]()
-                except Exception:
-                    pass
+            _warm_once()
         _t.sleep(240)
 if __name__ == "__main__":
     threading.Thread(target=_soc_warm, daemon=True).start()
