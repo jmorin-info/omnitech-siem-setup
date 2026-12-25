@@ -145,13 +145,20 @@ class SearchBackendError(RuntimeError):
         super().__init__("search backend unavailable" if status == 503 else "search backend returned an invalid or incomplete response")
 
 
+def _hour_floor_ms(days, now=None):
+    """Début de l'heure UTC entamée il y a `days` jours, en millisecondes : l'instant que désigne « now-<days>d/h »,
+    mais écrit en clair, donc identique pendant toute l'heure (condition du cache de requêtes d'OpenSearch)."""
+    return int(((time.time() if now is None else now) - int(days) * 86400) // 3600) * 3600 * 1000
+
+
 def os_search(index: str, body: dict) -> dict:
     # Shared business-log queries include native Content Packs, which inherit
     # Graylog's default index set instead of an omni-* source-specific index.
     if index == "omni-*":
         index = LOG_INDICES
     # 23/12/2026 : le marqueur "_request_cache" (jamais envoyé à OpenSearch) demande le cache de requêtes des
-    # shards ; il ne sert que si les bornes de date sont arrondies (now-7d/h), sinon la clé change à chaque appel.
+    # shards. 25/12/2026 : il ne sert que si la requête ne contient pas « now » ; même arrondie (now-7d/h), une borne
+    # relative n'est pas servie du cache. La borne doit être écrite en clair : voir _hour_floor_ms.
     cache = ""
     if "_request_cache" in body:
         body = {k: v for k, v in body.items() if k != "_request_cache"}
@@ -530,7 +537,10 @@ def get_inputs_collect():
     # 23/12/2026 : fenêtre de 7 jours arrondie à l'heure + cache de requêtes (les shards des jours révolus sont
     # servis du cache, seuls les index actifs sont recalculés) ; le comptage des 24 h, qui ne peut pas être
     # arrondi sans fausser le chiffre, passe dans une requête à part qui ne lit que les deux derniers jours.
-    res = os_search("omni-*", {"size": 0, "_request_cache": True, "query": {"range": {"timestamp": {"gte": "now-7d/h"}}},
+    # 25/12/2026 : « now-7d/h » était recalculé en entier à chaque appel (une borne relative n'est jamais servie du cache de
+    # requêtes) ; la même borne écrite en clair l'est pendant toute l'heure pour les index qui n'ont pas changé. Même résultat.
+    res = os_search("omni-*", {"size": 0, "_request_cache": True,
+        "query": {"range": {"timestamp": {"gte": _hour_floor_ms(7), "format": "epoch_millis"}}},
         "aggs": {"inp": {"terms": {"field": "gl2_source_input", "size": 40},
                          "aggs": {"last": {"max": {"field": "timestamp"}},
                                   "src": {"terms": {"field": "source", "size": 5}},
@@ -5987,21 +5997,28 @@ def _dlp_title(rule_id):
     return (get_dlp_rules().get(rule_id) or {}).get("title", "")
 def _dlp_counts(agg):
     return [{"k": b.get("key"), "n": b.get("doc_count", 0)} for b in _dlp_buckets(agg)]
+DLP_FEEDS = ("windows_security", "sysmon", "fortigate", "m365")
+def _dlp_feed_last(window, names):
+    """Dernier message de chaque source nommée dans la fenêtre : {source: millisecondes}. Aucun nom de compte ni d'hôte."""
+    res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": window}}},
+                                                                      {"terms": {"event_source": list(names)}}]}},
+                               "aggs": {"s": {"terms": {"field": "event_source", "size": len(names)},
+                                              "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+    return {b.get("key"): (b.get("last") or {}).get("value") for b in _dlp_buckets(res["aggregations"]["s"])}
 def _dlp_feed_freshness():
-    """Fraîcheur des sources déjà collectées (lecture seule) : minutes depuis le dernier message, ou None si indisponible."""
+    """Fraîcheur des sources déjà collectées (lecture seule) : minutes depuis le dernier message, ou None si indisponible.
+    25/12/2026 : l'agrégation parcourait trois jours de tous les journaux pour connaître le dernier message de quatre sources.
+    Une source qui a écrit dans la dernière heure y a forcément son dernier message : la lecture se limite à cette heure et aux
+    quatre sources ; seules celles qui n'y figurent pas sont cherchées sur les trois jours. Même résultat."""
     try:
-        res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": "now-3d"}}}]}},
-                                   "aggs": {"s": {"terms": {"field": "event_source", "size": 60},
-                                                  "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+        last = _dlp_feed_last("now-1h", DLP_FEEDS)
+        missing = [name for name in DLP_FEEDS if not last.get(name)]
+        if missing:
+            last.update(_dlp_feed_last("now-3d", missing))
     except SearchBackendError:
         return None
     now = time.time() * 1000
-    out = {}
-    for b in _dlp_buckets(res["aggregations"]["s"]):
-        v = (b.get("last") or {}).get("value")
-        if b.get("key") in ("windows_security", "sysmon", "fortigate", "m365") and v:
-            out[b["key"]] = int(max(0, (now - v) / 60000))
-    return out
+    return {name: int(max(0, (now - last[name]) / 60000)) for name in DLP_FEEDS if last.get(name)}
 def get_dlp_status():
     """Où en est-on : état de l'index, règles, fichiers de site, sources. Sans aucun nom de compte ou d'hôte."""
     state = _dlp_state()
@@ -7000,8 +7017,18 @@ class H(BaseHTTPRequestHandler):
             return {}
         return body if isinstance(body, dict) else {}
 
+    def _note_activity(self):
+        """25/12/2026 : seule une requête qui porte une session valide tient le préchauffage éveillé. Avant, toute requête comptait,
+        y compris celles d'un onglet resté ouvert après l'expiration de sa session (refusées à intervalle régulier, jour et nuit) :
+        les pages lourdes étaient alors recalculées en continu pour personne. Lecture seule de la session, aucune décision d'accès."""
+        try:
+            if self._user():
+                _LAST_ACTIVITY["t"] = time.monotonic()
+        except Exception:
+            pass
+
     def do_GET(self):
-        _LAST_ACTIVITY["t"] = time.monotonic()
+        self._note_activity()
         try:
             return self._get()
         except SearchBackendError as exc:
@@ -7617,7 +7644,7 @@ class H(BaseHTTPRequestHandler):
             pass
     def do_POST(self):
         """Toute exception inattendue devient une réponse JSON (plus de connexion coupée sans réponse)."""
-        _LAST_ACTIVITY["t"] = time.monotonic()
+        self._note_activity()
         try:
             return self._post()
         except _BodyRefused as ex:
@@ -7967,6 +7994,11 @@ get_entity_search = cached(60)(get_entity_search)      # palette : une requête 
 def _case_incidents(limit, days):
     return get_incidents(limit, days)
 _case_incidents = cached(30)(_case_incidents)
+# 25/12/2026 : les compteurs de l'accueil sur 24 h sont demandés par deux routes à l'ouverture de la console (tuiles et tendances) :
+# les trois mêmes recherches partaient deux fois. Mémorisation très courte, le temps que les deux routes se servent. Ce sont des
+# nombres seulement (aucun nom de compte ni d'hôte), identiques pour tous les rôles ; un échec de recherche n'est jamais mémorisé.
+OVERVIEW_COUNTS_TTL = 10
+_overview_counts = cached(OVERVIEW_COUNTS_TTL)(_overview_counts)
 get_case_detail = cached(30)(get_case_detail)
 # indicateurs SOC : jusqu'à ~20 s à froid sur 90 j (délai maximal de la page : 20 s) -> valeur
 # connue rendue tout de suite, recalcul en fond ; préchauffée au démarrage (période par défaut)
@@ -7986,6 +8018,34 @@ except NameError:
 # secondes (défaut 2 h ; 0 = comportement d'avant, toujours préchauffer) ; la première visite suivante calcule à froid.
 WARM_IDLE_S = int(CONF.get("MOBILE_WARM_IDLE_S", "7200") or 0)
 _LAST_ACTIVITY = {"t": time.monotonic()}
+# 25/12/2026 : pages recalculées par le préchauffage. MOBILE_WARM_PAGES = liste séparée par des virgules parmi deploy, report,
+# siem-ops, health ; réglage absent = les quatre, dans cet ordre, comme avant. Une page retirée de la liste n'est plus recalculée
+# en fond : elle est calculée à la première visite (puis gardée par son cache habituel). Valeur vide = aucun préchauffage périodique.
+_WARM_PAGES_ALL = {"deploy": "get_deploy", "report": "get_report", "siem-ops": "get_siem_ops", "health": "get_health"}
+
+
+def warm_pages(value):
+    if value is None:
+        return list(_WARM_PAGES_ALL.values())
+    names = list(dict.fromkeys(part.strip().lower() for part in str(value).split(",") if part.strip()))
+    unknown = [name for name in names if name not in _WARM_PAGES_ALL]
+    if unknown:
+        print("WARN omni-mobile: MOBILE_WARM_PAGES ignore %d nom(s) inconnu(s) ; noms acceptés : %s"
+              % (len(unknown), ", ".join(_WARM_PAGES_ALL)), file=sys.stderr)
+    return [_WARM_PAGES_ALL[name] for name in names if name in _WARM_PAGES_ALL]
+
+
+WARM_PAGES = warm_pages(CONF.get("MOBILE_WARM_PAGES"))
+
+
+def _warm_once():
+    for fn in WARM_PAGES:
+        try:
+            globals()[fn]()
+        except Exception:
+            pass
+
+
 def _warm_due(now=None):
     return WARM_IDLE_S <= 0 or ((now if now is not None else time.monotonic()) - _LAST_ACTIVITY["t"]) <= WARM_IDLE_S
 def _soc_warm():
@@ -7998,11 +8058,7 @@ def _soc_warm():
             pass
     while True:
         if _warm_due():
-            for fn in ("get_deploy", "get_report", "get_siem_ops", "get_health"):
-                try:
-                    globals()[fn]()
-                except Exception:
-                    pass
+            _warm_once()
         _t.sleep(240)
 if __name__ == "__main__":
     threading.Thread(target=_soc_warm, daemon=True).start()
