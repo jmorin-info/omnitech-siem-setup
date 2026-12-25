@@ -10,10 +10,18 @@
 # Idempotent. Prerequis : 06 (pare-feu/redirect) + 07 (inputs) + 12.
 # =============================================================================
 set -uo pipefail
+# --plan : montre ce qu'un passage creerait ou remplacerait, sans rien ecrire (lib-plan.sh). Sans argument : inchange.
+PLAN=0
+case "$#:${1:-}" in
+  0:) ;;
+  1:--plan) PLAN=1 ;;
+  *) echo "usage: $(basename "$0") [--plan]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 source ./00-vars.env
 source ./lib-graylog.sh
 source ./lib-modules.sh
+if (( PLAN )); then source ./lib-plan.sh; fi
 [[ $EUID -eq 0 ]] || die "root requis"
 require_api
 LOOKUP_DIR="/etc/graylog/lookup"
@@ -66,6 +74,7 @@ create_input "ESET (Syslog TCP ${ESET_PORT})" "$(cat <<EOF
 EOF
 )"
 ESET_INPUT_ID="$(api_get "/system/inputs" | jq -r '.inputs[]|select(.title|startswith("ESET"))|.id' | head -1)"
+if (( PLAN )) && [[ -z "$ESET_INPUT_ID" ]]; then ESET_INPUT_ID="$OMNI_PLAN_ID"; fi
 echo "    ESET input id = ${ESET_INPUT_ID}"
 else
   echo "    module eset inactif sur ce site : entree ESET non creee"
@@ -90,6 +99,10 @@ omni_module_enabled eset && mk_stream "OMNI - ESET" "$(jq -n --arg i "$ESET_INPU
 mk_stream "OMNI - BunkerWeb" '[{"field":"filebeat_event_source","type":1,"value":"bunkerweb","inverted":false}]' "Logs WAF BunkerWeb (Filebeat)"
 ST_ESET="$(get_stream_id 'OMNI - ESET')"
 ST_BW="$(get_stream_id 'OMNI - BunkerWeb')"
+if (( PLAN )); then   # flux qu'un passage reel viendrait de creer : la suite est evaluee avec l'identifiant d'attente
+  if [[ -z "$ST_ESET" ]] && omni_module_enabled eset; then ST_ESET="$OMNI_PLAN_ID"; fi
+  if [[ -z "$ST_BW" ]]; then ST_BW="$OMNI_PLAN_ID"; fi
+fi
 
 # Index sets dedies (clone du modele omni-fortigate, retention adaptee) +
 # reaffectation des streams : ESET = 365j (forensique), BunkerWeb = 90j (volume).
@@ -428,10 +441,12 @@ for S in "$ST_ESET" "$ST_BW"; do [[ -n "$S" ]] && connect_pipeline "$S" "$PL"; d
 
 echo "==> [4/4] MITRE + couleurs (relancer 14)"
 CSV="lookups/mitre-attack.csv"
+if (( PLAN )); then plan_scratch_csv; fi
 grep -q '^eset_detection,' "$CSV" || echo 'eset_detection,T1059,Command and Scripting Interpreter,Execution,eleve,6' >> "$CSV"
 grep -q '^waf_block,' "$CSV"     || echo 'waf_block,T1190,Exploit Public-Facing Application,Initial Access,eleve,6' >> "$CSV"
+if (( PLAN )); then plan_report_csv; fi
 install -m 644 "$CSV" /etc/graylog/lookup/mitre-attack.csv; chown root:graylog /etc/graylog/lookup/mitre-attack.csv 2>/dev/null || true
-ok "MITRE eset_detection/waf_block"
+if (( ! PLAN )); then ok "MITRE eset_detection/waf_block"; fi
 echo
 echo "=== 52 termine. Cote sources : ESET=deja configure (514) ; NPS=Winlogbeat sur ${IP_NPS} ;"
 echo "    BunkerWeb=Filebeat (voir docs/modules.md). Relancer 13 + 14. ==="

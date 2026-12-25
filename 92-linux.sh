@@ -14,9 +14,17 @@
 #   VLAN interne (06-firewall.sh) ; restreindre aux IP des serveurs en prod.
 # =============================================================================
 set -uo pipefail
+# --plan : montre ce qu'un passage creerait ou remplacerait, sans rien ecrire (lib-plan.sh). Sans argument : inchange.
+PLAN=0
+case "$#:${1:-}" in
+  0:) ;;
+  1:--plan) PLAN=1 ;;
+  *) echo "usage: $(basename "$0") [--plan]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 source ./00-vars.env
 source ./lib-graylog.sh
+if (( PLAN )); then source ./lib-plan.sh; fi
 [[ $EUID -eq 0 ]] || die "root requis"
 require_api
 
@@ -34,12 +42,14 @@ if [[ -z "$(api_get '/system/inputs' | jq -r '.inputs[]|select(.title=="Linux (S
     | api_post "/system/inputs" >/dev/null && { ok "input Linux 1519 cree"; sleep 4; } || warn "input refuse"
 else skip "input Linux existe"; fi
 IID="$(api_get '/system/inputs' | jq -r '.inputs[]|select(.title=="Linux (Syslog TCP 1519)")|.id')"
+if (( PLAN )) && [[ -z "$IID" ]]; then IID="$OMNI_PLAN_ID"; fi
 IDX="$(ensure_index_set 'omni-linux' 'OMNI - Linux' 90)"
 if [[ -z "$(get_stream_id 'OMNI - Linux')" ]]; then
   jq -n --arg idx "$IDX" --arg in "$IID" '{title:"OMNI - Linux",description:"Serveurs Linux (SSH/sudo/auditd)",matching_type:"AND",remove_matches_from_default_stream:true,index_set_id:$idx,rules:[{field:"gl2_source_input",type:1,value:$in,inverted:false}]}' \
     | post_entity "/streams" | jqr '.stream_id // .id' | { read SID; [[ -n "$SID" && "$SID" != null ]] && { "${CURL[@]}" -X POST "${API}/streams/${SID}/resume" >/dev/null 2>&1; ok "stream cree"; }; }
 else skip "stream 'OMNI - Linux' existe"; fi
 ST="$(get_stream_id 'OMNI - Linux')"
+if (( PLAN )) && [[ -z "$ST" ]]; then ST="$OMNI_PLAN_ID"; fi
 
 echo "==> [2/4] Pipeline 'OMNI - Linux' (parse grok + normalisation + detections)"
 ensure_rule "omni-linux-00-base" <<'EOF'
@@ -129,7 +139,8 @@ end
 EOF
 LOOKUP_DIR="${LOOKUP_DIR:-/etc/graylog/lookup}"
 # Liste locale compte,hote (ex. "<compte>,<hote en minuscules>") : creee VIDE, jamais ecrasee. Vide = rien n'est retire.
-if [[ ! -e "${LOOKUP_DIR}/fp-sudo-admin.csv" ]]; then
+if (( PLAN )); then plan_new_file "${LOOKUP_DIR}/fp-sudo-admin.csv" "empty list, header only"
+elif [[ ! -e "${LOOKUP_DIR}/fp-sudo-admin.csv" ]]; then
   printf 'match_key,host\n' > "${LOOKUP_DIR}/fp-sudo-admin.csv"
   chmod 644 "${LOOKUP_DIR}/fp-sudo-admin.csv"
   chown root:graylog "${LOOKUP_DIR}/fp-sudo-admin.csv" 2>/dev/null || true
@@ -154,7 +165,8 @@ then
   set_field("event_action", "ssh_admin_source_inattendue");
 end
 EOF
-if [[ ! -e "${LOOKUP_DIR}/admin-ssh-source.csv" ]]; then
+if (( PLAN )); then plan_new_file "${LOOKUP_DIR}/admin-ssh-source.csv" "empty list, header only"
+elif [[ ! -e "${LOOKUP_DIR}/admin-ssh-source.csv" ]]; then
   printf 'match_key,src_ip\n' > "${LOOKUP_DIR}/admin-ssh-source.csv"
   chmod 644 "${LOOKUP_DIR}/admin-ssh-source.csv"
   chown root:graylog "${LOOKUP_DIR}/admin-ssh-source.csv" 2>/dev/null || true
@@ -187,12 +199,14 @@ PIPE
 
 echo "==> [3/4] MITRE + alerte brute-force SSH (agregation >=8 echecs / IP)"
 CSV="lookups/mitre-attack.csv"
+if (( PLAN )); then plan_scratch_csv; fi
 add_mitre() { grep -q "^$1," "$CSV" || echo "$1,$2,$3,$4,$5,$6" >> "$CSV"; }
 add_mitre linux_ssh_fail        T1110     "Brute Force (SSH)"                    "Credential Access" moyen   5
 add_mitre linux_sudo_root       T1548.003 "Sudo and Sudo Caching"               "Privilege Escalation" moyen 5
 add_mitre linux_user_added      T1136.001 "Create Account: Local Account"        "Persistence"       eleve   7
 add_mitre linux_sensitive_tamper T1098    "Account Manipulation (fichier sensible)" "Persistence"    critique 8
 add_mitre linux_admin_ssh_unexpected_source T1021.004 "Remote Services: SSH (adresse inattendue)" "Lateral Movement" eleve 7
+if (( PLAN )); then plan_report_csv; fi
 install -m 644 "$CSV" /etc/graylog/lookup/mitre-attack.csv; chown root:graylog /etc/graylog/lookup/mitre-attack.csv 2>/dev/null || true
 NMAIL="$(api_get "/events/notifications?per_page=100" | jq -r '.notifications[]?|select(.title=="OMNI - Mail equipe IT")|.id')"
 NF="$(jq -n --arg m "$NMAIL" '[{notification_id:$m,notification_parameters:null}]')"

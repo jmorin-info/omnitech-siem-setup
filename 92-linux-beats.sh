@@ -13,9 +13,17 @@
 # Idempotent. Rollback: disconnect and delete the pipeline.
 # ==============================================================================
 set -uo pipefail
+# --plan: show what a run would create or replace, write nothing (lib-plan.sh). No argument: unchanged behaviour.
+PLAN=0
+case "$#:${1:-}" in
+  0:) ;;
+  1:--plan) PLAN=1 ;;
+  *) echo "usage: $(basename "$0") [--plan]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 source ./00-vars.env
 source ./lib-graylog.sh
+if (( PLAN )); then source ./lib-plan.sh; fi
 require_api
 HOSTS="${LINUX_BEATS_HOSTS:-}"
 [[ -n "${HOSTS}" ]] || { skip "LINUX_BEATS_HOSTS is empty: nothing to route"; exit 0; }
