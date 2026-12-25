@@ -92,7 +92,13 @@ def git(repo, *args, binary=False, check=True, timeout=None):
 
 
 def read_json(path, default=None):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:   # 25/12/2026: the message was the parser's ("Expecting value: line 1 column 1")
+        raise UpdateError("State file %s is unreadable (%s): repair or remove it by hand, nothing was changed by this "
+                          "command" % (path, type(exc).__name__)) from None
 
 
 def write_json(path, data):
@@ -356,6 +362,11 @@ def stage(source, state, target):
     repo, _ = repository(source, state, target, information["base_code_revision"])
     destination = state / "releases" / target
     manifest_path = state / "releases" / (target + ".json")
+    if destination.exists() and not manifest_path.exists():
+        # 25/12/2026: a candidate without its manifest (staging cut between the two writes, before the order below
+        # was fixed) cannot be verified, and every later stage ended on "Candidate manifest missing; stage the pinned
+        # target first" without any way out. It is the updater's own copy: drop it and extract it again.
+        shutil.rmtree(destination)
     if destination.exists():
         verify_stage(state, target)
         return destination
@@ -377,8 +388,10 @@ def stage(source, state, target):
                     manifest[member.name] = sha(data)
                 else:
                     raise UpdateError("Candidate contains a symlink/submodule/unsupported archive entry")
-        os.replace(temporary, destination)
+        # Manifest first: a failure between the two writes leaves a manifest without candidate, which the next
+        # stage simply overwrites, instead of a candidate without manifest (25/12/2026).
         write_json(manifest_path, {"target": target, "files": manifest})
+        os.replace(temporary, destination)
     except BaseException:
         if temporary.exists():
             shutil.rmtree(temporary)
