@@ -59,3 +59,103 @@ def test_the_signal_sheet_keeps_its_qualification_section_to_say_why_it_is_empty
             assert "case_register_error &&" in line
 
 
+# ---------------------------------------------------------------- end of session
+FORGET = r'''
+const order = [];
+const window = { socIncForget: () => order.push("memory") };
+const localStorage = { removeItem: k => order.push("forget:" + k) };
+'''
+
+
+@needs_node
+def test_the_end_of_a_session_forgets_the_incident_search_in_storage_and_in_memory(tmp_path):
+    source = cut(read("app.js"), "function socForgetSession(){", "function logout(){")
+    out = run_node(FORGET + source + '\nsocForgetSession();window.socIncForget=undefined;socForgetSession();console.log(JSON.stringify(order));', tmp_path)
+    assert out == ["forget:soc.inc.q", "memory", "forget:soc.inc.q"]                # the page part is optional (script not loaded yet)
+    line = [x for x in read("app-cases.js").splitlines() if x.startswith("window.socIncForget = ")]
+    assert len(line) == 1
+    script = 'var QUERY = "left by the previous account", window = {}, field = { value: "left by the previous account" };\nfunction q1() { return field; }\n' + \
+        line[0] + '\nwindow.socIncForget();console.log(JSON.stringify({ query: QUERY, field: field.value }));'
+    assert run_node(script, tmp_path) == {"query": "", "field": ""}
+
+
+def test_an_expired_session_ends_like_a_sign_out():
+    app, shell = read("app.js"), read("app-v3.js")
+    assert "function logout(){socForgetSession();fetch(" in app
+    assert 'j("/me").then(d=>{if(d.user){window.SOC_ME_USER=d.user;start();}}).catch(e=>{if(e==="auth")socForgetSession();});' in app
+    branch = [x for x in shell.splitlines() if "r.status===401" in x and "/m/api/login" in x]
+    assert len(branch) == 1 and "purgeData();" in branch[0] and "socForgetSession()" in branch[0]
+
+
+GUARD = r'''
+const order = [], t0 = Date.now();
+const posted = [];
+const navigator = { serviceWorker: { controller: { postMessage: m => posted.push(m.type) } } };
+const window = { caches: true };
+const caches = { delete: name => { order.push("delete:" + name); return new Promise(() => {}); } };     // storage that never answers
+const localStorage = { removeItem() {} };
+const API = "/m/api", LANG = "fr", location = { reload() {} };
+const u = { value: "a" }, p = { value: "b" };
+function $() { return { textContent: "" }; }
+function toastWarn() {}
+function start() { order.push("start"); console.log(JSON.stringify({ order, posted, waited: Date.now() - t0, limit: SOC_PURGE_WAIT_MS })); }
+function fetch(url) { order.push("fetch:" + url); return Promise.resolve({ ok: true }); }
+'''
+
+
+@needs_node
+def test_sign_in_does_not_wait_for_ever_for_the_offline_purge_and_tells_the_service_worker(tmp_path):
+    source = cut(read("app.js"), "function login(e){", "function start(){")
+    out = run_node(GUARD + source + "\nlogin({ preventDefault() {}, target: null });", tmp_path)
+    assert out["order"] == ["fetch:/m/api/login", "delete:soc-data-v1", "start"]
+    assert 500 <= out["limit"] <= 3000 and out["limit"] - 50 <= out["waited"] < out["limit"] + 1500
+    assert out["posted"] == ["purge-data"]
+
+
+# ---------------------------------------------------------------- service worker: a late answer of the previous session is not stored
+WORKER = r'''
+const fs = require("fs"), vm = require("vm");
+const handlers = {}, store = new Map(), held = [];
+const key = r => typeof r === "string" ? r : r.url;
+const caches = {
+  open: async name => { if (!store.has(name)) store.set(name, new Map()); const m = store.get(name);
+    return { put: async (r, v) => { m.set(key(r), v); }, match: async r => m.get(key(r)), keys: async () => [...m.keys()].map(url => ({ url })), delete: async r => m.delete(key(r)) }; },
+  delete: async name => store.delete(name), keys: async () => [...store.keys()] };
+const context = { self: { addEventListener: (t, f) => { handlers[t] = f; }, location: { origin: "https://siem.example" }, clients: {}, registration: {}, skipWaiting() {} },
+  caches, fetch: request => new Promise((resolve, reject) => held.push({ request, resolve, reject })), URL, Request, Response, Headers, Date, Promise, Set, console, setTimeout, clearTimeout };
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), context);
+const pause = () => new Promise(r => setTimeout(r, 10));
+const origin = "https://siem.example";
+function read(path) { let answer; handlers.fetch({ request: { method: "GET", url: origin + path }, respondWith: p => { answer = p; } }); return answer; }
+const ok = () => new Response(JSON.stringify({ sample: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+const kept = path => !!(store.get("soc-data-v1") && store.get("soc-data-v1").has(origin + path));
+(async () => {
+  const out = {};
+  let p = read("/m/api/cases"); await pause(); held.shift().resolve(ok()); await p; await pause();
+  out.plain = kept("/m/api/cases");                                           // control: a read is kept for the offline screen
+  store.clear();
+  p = read("/m/api/cases"); await pause();
+  const waits = []; handlers.message({ data: { type: "purge-data" }, waitUntil: w => waits.push(w) }); await Promise.all(waits);
+  held.shift().resolve(ok()); await p; await pause();
+  out.lateAfterPurge = kept("/m/api/cases");
+  p = read("/m/api/kpis"); await pause(); held.shift().resolve(ok()); await p; await pause();
+  out.nextRead = kept("/m/api/kpis");                                         // the purge does not stop later reads from being kept
+  const slow = read("/m/api/entities"); await pause();
+  const denied = read("/m/api/me"); await pause();
+  held.pop().resolve(new Response("{}", { status: 401 })); await denied; await pause();
+  out.afterDenied = kept("/m/api/kpis");
+  held.shift().resolve(ok()); await slow; await pause();
+  out.lateAfterDenied = kept("/m/api/entities");
+  const off = []; handlers.message({ data: { type: "cfg", cfg: { offline: false } }, waitUntil: w => off.push(w) }); await Promise.all(off);
+  out.offlineOff = store.has("soc-data-v1");
+  console.log(JSON.stringify(out));
+})();
+'''
+
+
+@needs_node
+def test_the_service_worker_does_not_store_an_answer_that_left_before_a_purge(tmp_path):
+    out = run_node(WORKER, tmp_path, SOC / "sw.js")
+    assert out == {"plain": True, "lateAfterPurge": False, "nextRead": True, "afterDenied": False, "lateAfterDenied": False, "offlineOff": False}
+
+

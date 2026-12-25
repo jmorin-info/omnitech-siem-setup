@@ -47,10 +47,15 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("message", (e) => {
   const d = e.data || {};
   if (d.type === "skip-waiting") self.skipWaiting();
-  else if (d.type === "purge-data") e.waitUntil(caches.delete(DATA_CACHE));
+  else if (d.type === "purge-data") e.waitUntil(purgeData());
   else if (d.type === "cfg") e.waitUntil(setCfg(d.cfg || {}));
   else if (d.type === "version" && e.source) e.source.postMessage({ type: "version", version: VERSION });
 });
+
+// 25/12/2026 : numéro de purge. Une lecture partie avant une purge (déconnexion, session expirée, connexion d'un autre compte, mode hors
+// ligne coupé) et qui répond après n'est plus rangée dans le cache : elle appartenait à la session précédente.
+let DATA_EPOCH = 0;
+function purgeData() { DATA_EPOCH++; return caches.delete(DATA_CACHE); }
 
 async function getCfg() {
   try { const r = await (await caches.open(CFG_CACHE)).match("/soc/__cfg"); return r ? await r.json() : {}; } catch (_) { return {}; }
@@ -58,7 +63,7 @@ async function getCfg() {
 async function setCfg(cfg) {
   const c = await caches.open(CFG_CACHE);
   await c.put("/soc/__cfg", new Response(JSON.stringify(cfg), { headers: { "Content-Type": "application/json" } }));
-  if (cfg.offline === false) await caches.delete(DATA_CACHE);
+  if (cfg.offline === false) await purgeData();
 }
 async function purgeOldData() {
   try {
@@ -130,14 +135,16 @@ self.addEventListener("fetch", (e) => {
 async function apiNetworkFirst(req) {
   const cfg = await getCfg();
   const keep = cfg.offline !== false;
+  const epoch = DATA_EPOCH;
   try {
     const r = await fetch(req);
     if (keep && r.ok) {
       const body = await r.clone().arrayBuffer();
       const h = new Headers(r.headers); h.set("X-SOC-Date", String(Date.now()));
-      (await caches.open(DATA_CACHE)).put(req, new Response(body, { status: 200, headers: h }));
+      const store = await caches.open(DATA_CACHE);
+      if (epoch === DATA_EPOCH) store.put(req, new Response(body, { status: 200, headers: h }));
     } else if (r.status === 401) {
-      await caches.delete(DATA_CACHE); // session expirée : on ne garde rien
+      await purgeData(); // session expirée : on ne garde rien
     }
     return r;
   } catch (err) {

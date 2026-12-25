@@ -323,6 +323,10 @@ window.socIncMore = function () { if (moreOpen() && SECOND.indexOf(F) >= 0) { F 
 document.addEventListener("soc:ui", function () { if (CG) render(); });
 window.socIncSort = function (s) { SORT = s; LS.set("soc.inc.sort", s); render(); };
 window.socIncQuery = function (v) { QUERY = String(v || ""); LS.set("soc.inc.q", QUERY); render(); };
+/* 25/12/2026 : fin de session (déconnexion ou session expirée) : le texte de recherche est oublié aussi en mémoire. Ce fichier l'a lu au
+   chargement de la page ; sans cela, une connexion faite sans recharger la page le montrait au compte suivant. La liste n'est pas redessinée
+   (l'écran de connexion la remplace) : elle le sera au prochain chargement des incidents. */
+window.socIncForget = function () { QUERY = ""; var qi = q1("#incQ"); if (qi) qi.value = ""; };
 window.socCaseSel = function (ev, i) { if (ev) ev.stopPropagation(); var g = VIEW[i]; if (!g) return; if (SEL[g.key]) delete SEL[g.key]; else SEL[g.key] = true; render(); focusRow(i); };
 window.socCaseSelNone = function () { SEL = {}; render(); };
 window.socCaseEnt = function (ev, i, k) { if (ev) ev.stopPropagation(); var g = VIEW[i]; var e = g && (g.entities || [])[k]; if (e) openEntity(e, String(e).split("\\").pop()); };

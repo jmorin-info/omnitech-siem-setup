@@ -119,8 +119,19 @@ function login(e){e.preventDefault();if(login.busy)return;login.busy=1;const EN=
 /* 24/12/2026 : session. À la connexion réussie, les lectures gardées pour l'écran hors ligne (cache « soc-data-v1 » du service worker,
    commun à tous les comptes du navigateur) sont effacées AVANT les premières lectures du nouveau compte ; à la déconnexion, le texte de
    recherche des incidents n'est plus laissé au compte suivant. */
-function socPurgeOffline(){try{return window.caches?caches.delete("soc-data-v1").then(()=>true,()=>false):Promise.resolve(false);}catch(e){return Promise.resolve(false);}}
-function logout(){try{localStorage.removeItem("soc.inc.q");}catch(e){}fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload(),()=>{
+/* 25/12/2026 : la purge a un délai de garde. Si le stockage du navigateur ne répond pas (profil saturé, stockage verrouillé), la console
+   s'ouvre quand même après SOC_PURGE_WAIT_MS au lieu de rester sur l'écran de connexion ; le service worker est prévenu dans tous les cas,
+   pour qu'une lecture encore en vol de la session précédente ne soit pas rangée après la purge. */
+const SOC_PURGE_WAIT_MS=1500;
+function socPurgeOffline(){
+  try{const c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage({type:"purge-data"});}catch(e){}
+  return new Promise(res=>{let done=false;const end=v=>{if(done)return;done=true;clearTimeout(guard);res(v);};
+    const guard=setTimeout(()=>end(false),SOC_PURGE_WAIT_MS);
+    try{if(window.caches)caches.delete("soc-data-v1").then(()=>end(true),()=>end(false));else end(false);}catch(e){end(false);}});}
+/* 25/12/2026 : ce qu'une session laisse sur le poste (texte de recherche des incidents) est effacé à la déconnexion ET quand la session
+   a expiré (réponse 401), en mémoire comme dans le stockage : le compte suivant ne le retrouve pas. */
+function socForgetSession(){try{localStorage.removeItem("soc.inc.q");}catch(e){}try{if(typeof window.socIncForget==="function")window.socIncForget();}catch(e){}}
+function logout(){socForgetSession();fetch(API+"/logout",{method:"POST",credentials:"same-origin"}).then(()=>location.reload(),()=>{
   toastWarn(LANG==="en"?"Sign-out could not be confirmed: the session may still be open. On a shared computer, close the browser.":"Déconnexion non confirmée : la session peut rester ouverte. Sur un poste partagé, fermez le navigateur.",{ttl:6000});setTimeout(()=>location.reload(),6000);});}
 function start(){$("#login").style.display="none";$("#app").style.display="grid";
   document.documentElement.lang=LANG;applyI18n();updateLangBtn();
@@ -2046,7 +2057,7 @@ let CASES=[];   /* incidents à plat : rempli par app-cases.js (renderCases) */
 
 setInterval(()=>{if(!document.hidden&&$("#clock"))$("#clock").textContent=new Date().toLocaleTimeString("fr")},1000);
 document.documentElement.lang=LANG;applyI18n();updateLangBtn();
-j("/me").then(d=>{if(d.user){window.SOC_ME_USER=d.user;start();}}).catch(()=>{});
+j("/me").then(d=>{if(d.user){window.SOC_ME_USER=d.user;start();}}).catch(e=>{if(e==="auth")socForgetSession();});
 /* ===================== ACCESSIBILITE & CLAVIER (P3) ===================== */
 (function(){
   var A11Y_SEL = ".kpi,.inc,.mcell,.pi,.entMore,.georow";

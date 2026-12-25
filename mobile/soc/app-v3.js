@@ -68,7 +68,7 @@ window.fetch=function(input){
     if(!r.ok)report(false,0);
     else if(observed)r.clone().json().then(function(body){report(!(body&&body.error)&&!(body&&body.available===false),cachedAt);},function(){report(false,0);});
     if(c)setOffline(+c);else if(r.status>=500)setOffline(0);else if(r.ok)setOnline();
-    if(r.status===401&&url.indexOf("/m/api/login")<0)purgeData();
+    if(r.status===401&&url.indexOf("/m/api/login")<0){purgeData();try{if(typeof socForgetSession==="function")socForgetSession();}catch(e){}}
     if(r.ok&&/\/m\/api\/siem-ops(\?|$)/.test(url))r.clone().json().then(updCluster).catch(function(){});
     return r;
   },function(e){report(false,0);setOffline(0);throw e;});
