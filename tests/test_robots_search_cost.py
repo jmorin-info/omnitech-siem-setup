@@ -1,5 +1,6 @@
 """Search cost: private request-cache marker, input overview split, idle warm-up (23 December 2026)."""
 import json
+import time
 import urllib.request
 
 
@@ -49,7 +50,10 @@ def test_inputs_overview_rounds_the_window_and_counts_24h_separately(api, monkey
     monkeypatch.setattr(api, "site_profile", lambda: {"profile": None})
     out = api.get_inputs_collect()
     heavy = [b for b in bodies if "_request_cache" in b][0]
-    assert heavy["query"]["range"]["timestamp"]["gte"] == "now-7d/h"
+    # 25 December 2026: same instant as now-7d/h, written as an absolute value (a relative bound is never served from the cache)
+    bound = heavy["query"]["range"]["timestamp"]
+    assert bound["format"] == "epoch_millis" and bound["gte"] % 3600000 == 0 and "now" not in json.dumps(heavy)
+    assert 0 <= (time.time() - 7 * 86400) * 1000 - bound["gte"] < 3600000 + 5000
     assert "d1" not in json.dumps(heavy)
     assert out[0]["n_7d"] == 70 and out[0]["n_24h"] == 10
 

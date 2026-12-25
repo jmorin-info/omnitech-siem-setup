@@ -145,13 +145,20 @@ class SearchBackendError(RuntimeError):
         super().__init__("search backend unavailable" if status == 503 else "search backend returned an invalid or incomplete response")
 
 
+def _hour_floor_ms(days, now=None):
+    """Début de l'heure UTC entamée il y a `days` jours, en millisecondes : l'instant que désigne « now-<days>d/h »,
+    mais écrit en clair, donc identique pendant toute l'heure (condition du cache de requêtes d'OpenSearch)."""
+    return int(((time.time() if now is None else now) - int(days) * 86400) // 3600) * 3600 * 1000
+
+
 def os_search(index: str, body: dict) -> dict:
     # Shared business-log queries include native Content Packs, which inherit
     # Graylog's default index set instead of an omni-* source-specific index.
     if index == "omni-*":
         index = LOG_INDICES
     # 23/12/2026 : le marqueur "_request_cache" (jamais envoyé à OpenSearch) demande le cache de requêtes des
-    # shards ; il ne sert que si les bornes de date sont arrondies (now-7d/h), sinon la clé change à chaque appel.
+    # shards. 25/12/2026 : il ne sert que si la requête ne contient pas « now » ; même arrondie (now-7d/h), une borne
+    # relative n'est pas servie du cache. La borne doit être écrite en clair : voir _hour_floor_ms.
     cache = ""
     if "_request_cache" in body:
         body = {k: v for k, v in body.items() if k != "_request_cache"}
@@ -530,7 +537,10 @@ def get_inputs_collect():
     # 23/12/2026 : fenêtre de 7 jours arrondie à l'heure + cache de requêtes (les shards des jours révolus sont
     # servis du cache, seuls les index actifs sont recalculés) ; le comptage des 24 h, qui ne peut pas être
     # arrondi sans fausser le chiffre, passe dans une requête à part qui ne lit que les deux derniers jours.
-    res = os_search("omni-*", {"size": 0, "_request_cache": True, "query": {"range": {"timestamp": {"gte": "now-7d/h"}}},
+    # 25/12/2026 : « now-7d/h » était recalculé en entier à chaque appel (une borne relative n'est jamais servie du cache de
+    # requêtes) ; la même borne écrite en clair l'est pendant toute l'heure pour les index qui n'ont pas changé. Même résultat.
+    res = os_search("omni-*", {"size": 0, "_request_cache": True,
+        "query": {"range": {"timestamp": {"gte": _hour_floor_ms(7), "format": "epoch_millis"}}},
         "aggs": {"inp": {"terms": {"field": "gl2_source_input", "size": 40},
                          "aggs": {"last": {"max": {"field": "timestamp"}},
                                   "src": {"terms": {"field": "source", "size": 5}},
