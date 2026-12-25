@@ -28,7 +28,14 @@ def env():
 def q(index, body):
     r = urllib.request.Request(f"{OS_URL}/{index}/_search", data=json.dumps(body).encode(),
                                headers={"Content-Type": "application/json"})
-    return json.load(urllib.request.urlopen(r, timeout=120))
+    rep = json.load(urllib.request.urlopen(r, timeout=120))
+    # 25/12/2026 : une reponse partielle (fragments en echec, delai) donnait une liste d'exclusions incomplete, ecrite a la
+    # place de la precedente avec un code 0 : des adresses de VPN ou de M365 legitimes redevenaient blocables. La liste
+    # precedente est gardee et le passage echoue.
+    echecs = (rep.get("_shards") or {}).get("failed") or 0
+    if rep.get("timed_out") or echecs:
+        raise RuntimeError(f"reponse partielle d'OpenSearch pour {index} (fragments en echec : {echecs}) - liste precedente conservee")
+    return rep
 
 def public(ip):
     try: return ipaddress.ip_address(ip).version == 4 and ipaddress.ip_address(ip).is_global
