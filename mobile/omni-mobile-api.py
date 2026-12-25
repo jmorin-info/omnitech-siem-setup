@@ -5997,21 +5997,28 @@ def _dlp_title(rule_id):
     return (get_dlp_rules().get(rule_id) or {}).get("title", "")
 def _dlp_counts(agg):
     return [{"k": b.get("key"), "n": b.get("doc_count", 0)} for b in _dlp_buckets(agg)]
+DLP_FEEDS = ("windows_security", "sysmon", "fortigate", "m365")
+def _dlp_feed_last(window, names):
+    """Dernier message de chaque source nommée dans la fenêtre : {source: millisecondes}. Aucun nom de compte ni d'hôte."""
+    res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": window}}},
+                                                                      {"terms": {"event_source": list(names)}}]}},
+                               "aggs": {"s": {"terms": {"field": "event_source", "size": len(names)},
+                                              "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+    return {b.get("key"): (b.get("last") or {}).get("value") for b in _dlp_buckets(res["aggregations"]["s"])}
 def _dlp_feed_freshness():
-    """Fraîcheur des sources déjà collectées (lecture seule) : minutes depuis le dernier message, ou None si indisponible."""
+    """Fraîcheur des sources déjà collectées (lecture seule) : minutes depuis le dernier message, ou None si indisponible.
+    25/12/2026 : l'agrégation parcourait trois jours de tous les journaux pour connaître le dernier message de quatre sources.
+    Une source qui a écrit dans la dernière heure y a forcément son dernier message : la lecture se limite à cette heure et aux
+    quatre sources ; seules celles qui n'y figurent pas sont cherchées sur les trois jours. Même résultat."""
     try:
-        res = os_search("omni-*", {"size": 0, "query": {"bool": {"filter": [{"range": {"timestamp": {"gte": "now-3d"}}}]}},
-                                   "aggs": {"s": {"terms": {"field": "event_source", "size": 60},
-                                                  "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+        last = _dlp_feed_last("now-1h", DLP_FEEDS)
+        missing = [name for name in DLP_FEEDS if not last.get(name)]
+        if missing:
+            last.update(_dlp_feed_last("now-3d", missing))
     except SearchBackendError:
         return None
     now = time.time() * 1000
-    out = {}
-    for b in _dlp_buckets(res["aggregations"]["s"]):
-        v = (b.get("last") or {}).get("value")
-        if b.get("key") in ("windows_security", "sysmon", "fortigate", "m365") and v:
-            out[b["key"]] = int(max(0, (now - v) / 60000))
-    return out
+    return {name: int(max(0, (now - last[name]) / 60000)) for name in DLP_FEEDS if last.get(name)}
 def get_dlp_status():
     """Où en est-on : état de l'index, règles, fichiers de site, sources. Sans aucun nom de compte ou d'hôte."""
     state = _dlp_state()
