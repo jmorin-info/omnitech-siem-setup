@@ -31,13 +31,24 @@ def kev_map(e=None, force=False):
         return _KEV["map"]
     _KEV["t"] = time.time()          # même en échec : pas de nouvelle tentative avant le TTL
     try:
-        f = [{"term": {"vuln_type": "constat"}}, {"range": {"timestamp": {"gte": "now-7d"}}}, {"bool": {"must_not": [{"prefix": {"vuln_passage": "TEST"}}]}}]
-        r1 = _post(f"{OS}/omni-vuln*/_search", {"size": 0, "query": {"bool": {"filter": f}},
+        # 24/12/2026 : paquets Linux compris ; passages complets seulement (message « passage », envoyé en dernier)
+        f0 = [{"range": {"timestamp": {"gte": "now-7d"}}}, {"bool": {"must_not": [{"prefix": {"vuln_passage": "TEST"}}]}}]
+        r0 = _post(f"{OS}/omni-vuln*/_search", {"size": 0, "query": {"bool": {"filter": f0 + [{"term": {"vuln_type": "passage"}}]}},
+                   "aggs": {"p": {"terms": {"field": "vuln_passage_num", "size": 200}}}}, 3)
+        complets = [b["key"] for b in r0["aggregations"]["p"]["buckets"]]
+        if not complets: raise ValueError("aucun passage complet sur 7 jours")
+        f0 = f0 + [{"terms": {"vuln_passage_num": complets}}]
+        f = f0 + [{"terms": {"vuln_type": ["constat", "paquet"]}}]
+        # machine relevée : un constat, un paquet, ou son message « machine » avec vuln_couverte = 1 (machine corrigée : plus aucun paquet)
+        releve = f0 + [{"bool": {"minimum_should_match": 1, "should": [{"terms": {"vuln_type": ["constat", "paquet"]}},
+                 {"bool": {"filter": [{"term": {"vuln_type": "machine"}}, {"term": {"vuln_couverte": 1}}]}}]}}]
+        r1 = _post(f"{OS}/omni-vuln*/_search", {"size": 0, "query": {"bool": {"filter": releve}},
                    "aggs": {"m": {"terms": {"field": "vuln_machine", "size": 2000}, "aggs": {"p": {"max": {"field": "vuln_passage_num"}}}}}}, 3)
         dernier = {b["key"]: b["p"]["value"] for b in r1["aggregations"]["m"]["buckets"]}
         r2 = _post(f"{OS}/omni-vuln*/_search", {"size": 0, "query": {"bool": {"filter": f + [{"term": {"vuln_kev_present": 1}}]}},
                    "aggs": {"m": {"terms": {"field": "vuln_machine", "size": 2000}, "aggs": {"p": {"terms": {"field": "vuln_passage_num", "size": 10},
-                            "aggs": {"k": {"terms": {"field": "vuln_kev", "size": 50}}, "pr": {"terms": {"field": "vuln_produit", "size": 10}}}}}}}}, 3)
+                            "aggs": {"k": {"terms": {"field": "vuln_kev", "size": 50}}, "pr": {"terms": {"field": "vuln_produit", "size": 10}},
+                                     "pq": {"terms": {"field": "vuln_paquet", "size": 10}}}}}}}}, 3)
         m = {}
         for b in r2["aggregations"]["m"]["buckets"]:
             for p in b["p"]["buckets"]:
@@ -46,7 +57,7 @@ def kev_map(e=None, force=False):
                     for k in p["k"]["buckets"]:
                         cves += [c.strip() for c in str(k["key"]).split(",") if c.strip().upper().startswith("CVE-")]
                     if cves:
-                        m[_court(b["key"])] = {"cves": sorted(set(cves)), "produits": [x["key"] for x in p["pr"]["buckets"]]}
+                        m[_court(b["key"])] = {"cves": sorted(set(cves)), "produits": [x["key"] for x in p["pr"]["buckets"]] + ["paquet " + x["key"] for x in p["pq"]["buckets"]]}
         _KEV["map"], _KEV["ok"] = m, True
     except Exception as ex:
         print(f"[v5] carte KEV indisponible ({ex!r}) -> pas de relevement", flush=True)

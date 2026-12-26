@@ -121,6 +121,11 @@ decision and never applies to Critical alerts, kill-chains, proven false positiv
 administration, vulnerability alerts themselves or health detections (`OMNI_V5_KEV_EXCLURE`).
 The reason shows `|kev:CVE-…(host)`.
 
+The map covers workstation and server software (`vuln_type:constat`) and Linux packages (`vuln_type:paquet`). It reads
+complete runs only, that is runs whose closing `vuln_type:passage` message was received: a run still being sent never hides a
+host. A host leaves the map when a later complete run read it without any known-exploited vulnerability; a host that
+could not be read keeps its last known state, for seven days at most.
+
 ## Batching and the daily digest
 
 - **Hourly batch** (`omni-alert-lot.timer`, `*:05`): one mail with a card per alert, each with the
