@@ -82,6 +82,7 @@ class FakeSearch:
 @pytest.fixture
 def dlp(api, monkeypatch, tmp_path):
     monkeypatch.setattr(api, "DLP_SITE_DIR", str(tmp_path / "dlp-site"))
+    monkeypatch.setattr(api, "DLP_CATALOGUE", str(ROOT / "docs" / "dlp" / "rules-catalogue.json"))      # never the production checkout
     monkeypatch.setattr(api, "SOC_DEFAULT_ROLE", "analyste")
     monkeypatch.setattr(api, "SOC_ADMINS", {"admin1"})
     monkeypatch.setattr(api, "DLP_ANALYSTS", {"alice", "bob"})

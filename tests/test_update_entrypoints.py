@@ -26,6 +26,8 @@ def fake_bin(tmp_path, log):
         "systemctl": 'echo "systemctl $*" >> "$STUB_LOG"; exit 0',
         "mongodump": 'echo "mongodump $*" >> "$STUB_LOG"; exit 0',
         "findmnt": "exit 0",
+        # The script reads dbPath with sed: answer with a directory of the test, never the MongoDB of the host.
+        "sed": 'case "$*" in */etc/mongod.conf*) echo "$STUB_DBPATH";; *) exec /usr/bin/sed "$@";; esac',
         "logger": "exit 0",
         "curl": 'case "$*" in *_cluster/health*) echo \'{"status":"green"}\';; *lbstatus*) printf 200;; esac; exit 0',
     }
@@ -48,7 +50,7 @@ def run_maj(tmp_path, *args, memory_kb=8 * 1024 * 1024, extra_env=None, stubs=No
     path = os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"])
     env = {"PATH": path, "STUB_LOG": str(log), "OMS_MAJ_ETAT": str(tmp_path / "etat"),
            "OMS_MAJ_JOURNAL": str(tmp_path / "journal.log"), "OMS_MAJ_LOCK": str(tmp_path / "lock"),
-           "OMS_MAJ_MEMINFO": str(meminfo), "OMNI_SITE_VARS": str(site),
+           "OMS_MAJ_MEMINFO": str(meminfo), "OMNI_SITE_VARS": str(site), "STUB_DBPATH": str(tmp_path / "mongodb"),
            "OMS_MAJ_SAUV_MIN_MO": "1", "OMS_MAJ_VAR_MIN_MO": "1", "OMS_MAJ_DISQUE_MAX_PCT": "100", **(extra_env or {})}
     result = subprocess.run(["bash", str(MAJ), *args], env=env, capture_output=True, text=True, timeout=120)
     return result, [line for line in log.read_text().splitlines() if line]
@@ -195,7 +197,8 @@ def test_maj_normal_course_clears_the_flag_before_the_final_check_and_the_planne
 def run_snap(tmp_path, *args):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in {"curl": "exit 0", "logger": "exit 0"}.items():
+    # flock: the plan must neither need write access to /run nor take the lock of the real snapshots on a SIEM host.
+    for name, body in {"curl": "exit 0", "logger": "exit 0", "flock": "exit 0"}.items():
         (bin_dir / name).write_text("#!/bin/sh\n" + body + "\n")
         (bin_dir / name).chmod(0o755)
     env = {"PATH": os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"]), "OMS_SNAP_ETAT": str(tmp_path / "etat"),
@@ -228,6 +231,7 @@ DU_STUB = 'case "$1" in -sm) printf "%s\\t%s\\n" "$STUB_DU_MO" "$2";; *) exit 1;
 @needs_tools
 @pytest.mark.parametrize("factor,expected", [(None, 200001024), ("3", 300001024), ("0", 200001024), ("abc", 200001024)])
 def test_maj_backup_estimate_uses_the_mongodump_factor(tmp_path, factor, expected):
+    (tmp_path / "mongodb").mkdir()
     env = {"STUB_DU_MO": "100000000", "OMS_MAJ_SAUV_MIN_MO": "1"}
     if factor is not None:
         env["OMS_MAJ_MONGODUMP_FACTOR"] = factor
@@ -236,11 +240,13 @@ def test_maj_backup_estimate_uses_the_mongodump_factor(tmp_path, factor, expecte
     assert result.returncode == 1 and f"< {expected} Mo necessaires" in journal, journal
 @needs_tools
 def test_maj_backup_estimate_factor_can_come_from_the_site_file(tmp_path):
+    (tmp_path / "mongodb").mkdir()
     result, _ = run_maj(tmp_path, "--simuler", extra_env={"STUB_DU_MO": "100000000", "OMS_MAJ_SAUV_MIN_MO": "1"},
                         stubs={"du": DU_STUB}, site_extra="OMS_MAJ_MONGODUMP_FACTOR=4\n")
     assert "< 400001024 Mo necessaires" in (tmp_path / "journal.log").read_text()
 @needs_tools
 def test_maj_small_mongodb_is_still_governed_by_the_floor(tmp_path):
+    (tmp_path / "mongodb").mkdir()
     result, _ = run_maj(tmp_path, "--simuler", extra_env={"STUB_DU_MO": "678", "OMS_MAJ_SAUV_MIN_MO": "999999999"}, stubs={"du": DU_STUB})
     assert "< 999999999 Mo necessaires" in (tmp_path / "journal.log").read_text()
 
